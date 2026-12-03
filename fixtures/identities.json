@@ -1,0 +1,20 @@
+{
+  "meera": {
+    "credential_type": "demo.identity.v1",
+    "full_name": "Meera Demo TEST_PRIVATE_NAME_7F2A",
+    "date_of_birth": "1964-05-12",
+    "residential_address": "Synthetic Address TEST_PRIVATE_ADDRESS_9C31",
+    "gender": "female",
+    "residency_region": "Demo Region TEST_PRIVATE_REGION_4D17",
+    "age_over_18": true
+  },
+  "tara": {
+    "credential_type": "demo.identity.v1",
+    "full_name": "Tara Demo TEST_PRIVATE_NAME_8B3C",
+    "date_of_birth": "1996-09-23",
+    "residential_address": "Synthetic Address TEST_PRIVATE_ADDRESS_A245",
+    "gender": "female",
+    "residency_region": "Demo Region TEST_PRIVATE_REGION_4D17",
+    "age_over_18": true
+  }
+}

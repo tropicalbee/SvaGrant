@@ -1,0 +1,11 @@
+**/node_modules/**
+**/dist/**
+**/coverage/**
+**/*.egg-info/**
+.scratch/**
+.venv/**
+docs/**
+story.md
+AGENTS.md
+CLAUDE.md
+CONSTRAINTS.md

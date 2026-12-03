@@ -1,0 +1,33 @@
+{
+  "name": "svagrant",
+  "version": "0.0.0",
+  "private": true,
+  "workspaces": [
+    "services/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "test": "npm run test --workspaces",
+    "typecheck": "npm run typecheck --workspaces",
+    "lint": "npm run lint --workspaces && npm run python:lint",
+    "format": "prettier --write package.json package-lock.json tsconfig.base.json eslint.config.js .prettierrc.json README.md .github/workflows/ci.yml && npm run format --workspaces && .venv\\Scripts\\python.exe -m ruff format python/gateway",
+    "format:check": "prettier --check package.json package-lock.json tsconfig.base.json eslint.config.js .prettierrc.json README.md .github/workflows/ci.yml && npm run format:check --workspaces && .venv\\Scripts\\python.exe -m ruff format --check python/gateway",
+    "test:coverage": "npm run test:coverage --workspaces",
+    "python:lint": ".venv\\Scripts\\python.exe -m ruff check python/gateway",
+    "python:test": "node -e \"const {spawnSync}=require('node:child_process');const r=spawnSync('.venv/Scripts/python.exe',['-m','pytest','-c','python/gateway/pyproject.toml','python/gateway/tests','--cov=svagrant_gateway','--cov-fail-under=80','--basetemp','.scratch/pytest-runs/check-'+Date.now()],{stdio:'inherit',env:{...process.env,COVERAGE_FILE:'.scratch/coverage/gateway/.coverage'}});process.exit(r.status??1)\"",
+    "python:audit": ".venv\\Scripts\\python.exe -m uv --cache-dir .scratch/uv-cache --quiet export --project python/gateway --locked --no-emit-project --format requirements-txt --output-file .scratch/gateway-audit-requirements.txt && .venv\\Scripts\\python.exe -m pip_audit --requirement .scratch/gateway-audit-requirements.txt --require-hashes --disable-pip --cache-dir .scratch/pip-audit-cache",
+    "check:fast": "npm run typecheck && npm run lint && npm run format:check",
+    "check:task": "npm run test:coverage && npm run python:test && npm audit --audit-level=high && npm run python:audit",
+    "check:full": "npm run check:fast && npm run check:task"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "25.9.12",
+    "@vitest/coverage-v8": "4.1.12",
+    "eslint": "10.16.0",
+    "prettier": "3.10.2",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0",
+    "vitest": "4.1.12"
+  }
+}

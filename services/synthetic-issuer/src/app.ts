@@ -1,0 +1,115 @@
+import type { Writable } from "node:stream";
+
+import Fastify from "fastify";
+
+import { loadIssuerKey } from "./keys.js";
+import { registerIssuance } from "./issuance.js";
+
+export interface IssuerAppOptions {
+  keyDirectory: string;
+  logStream?: Writable;
+  issuer?: string;
+  credentialTtlSeconds?: number;
+  clock?: () => Date;
+}
+
+export async function buildIssuerApp(options: IssuerAppOptions) {
+  const privateJwk = await loadIssuerKey(options.keyDirectory);
+  const publicJwk = {
+    kty: privateJwk.kty,
+    crv: privateJwk.crv,
+    x: privateJwk.x,
+    y: privateJwk.y,
+    kid: privateJwk.kid,
+    alg: "ES256",
+    use: "sig",
+  };
+  const app = Fastify({
+    ajv: {
+      customOptions: {
+        removeAdditional: false,
+        coerceTypes: false,
+        useDefaults: false,
+      },
+    },
+    logger: {
+      level: "info",
+      ...(options.logStream ? { stream: options.logStream } : {}),
+      serializers: {
+        req(request) {
+          return { method: request.method };
+        },
+      },
+    },
+  });
+  app.setErrorHandler((error, _request, reply) => {
+    const statusCode =
+      error instanceof Error && "statusCode" in error
+        ? error.statusCode
+        : undefined;
+    const validation = error instanceof Error && "validation" in error;
+    const status =
+      typeof statusCode === "number" &&
+      Number.isInteger(statusCode) &&
+      statusCode >= 400 &&
+      statusCode < 500
+        ? statusCode
+        : validation
+          ? 400
+          : 500;
+    return reply
+      .code(status)
+      .send({ error: status === 500 ? "Issuance failed" : "Invalid request" });
+  });
+  app.setNotFoundHandler((_request, reply) =>
+    reply.code(404).send({ error: "Not found" }),
+  );
+  app.get(
+    "/.well-known/jwks.json",
+    {
+      bodyLimit: 1024,
+      schema: {
+        querystring: {
+          type: "object",
+          additionalProperties: false,
+          properties: {},
+        },
+        response: {
+          200: {
+            type: "object",
+            additionalProperties: false,
+            required: ["keys"],
+            properties: {
+              keys: {
+                type: "array",
+                minItems: 1,
+                maxItems: 1,
+                items: {
+                  type: "object",
+                  additionalProperties: false,
+                  required: ["kty", "crv", "x", "y", "kid", "alg", "use"],
+                  properties: {
+                    kty: { type: "string", const: "EC" },
+                    crv: { type: "string", const: "P-256" },
+                    x: { type: "string" },
+                    y: { type: "string" },
+                    kid: { type: "string", pattern: "^dev-" },
+                    alg: { type: "string", const: "ES256" },
+                    use: { type: "string", const: "sig" },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    (_request, reply) => reply.send({ keys: [publicJwk] }),
+  );
+  await registerIssuance(app, privateJwk, {
+    issuer: options.issuer ?? "https://issuer.synthetic.test",
+    credentialTtlSeconds: options.credentialTtlSeconds ?? 30 * 24 * 60 * 60,
+    clock: options.clock ?? (() => new Date()),
+  });
+  return app;
+}

@@ -1,0 +1,37 @@
+story.md
+docs/
+
+# Internal agent setup (not committed)
+AGENTS.md
+CLAUDE.md
+.claude/
+
+# Local scratch and environments
+.scratch/
+.venv/
+.claude/settings.local.json
+
+# Secrets (commit .env.example only)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.keys/
+
+# Python
+__pycache__/
+*.egg-info/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
