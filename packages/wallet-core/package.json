@@ -1,0 +1,17 @@
+{
+  "name": "@svagrant/wallet-core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --project tsconfig.json",
+    "lint": "eslint .",
+    "format": "prettier --write . --ignore-path ../../.prettierignore",
+    "format:check": "prettier --check . --ignore-path ../../.prettierignore",
+    "test:coverage": "vitest run --coverage --coverage.include=src/**/*.ts --coverage.thresholds.lines=80 --coverage.clean=false --coverage.reportsDirectory=../../.scratch/coverage/wallet-core"
+  },
+  "devDependencies": {
+    "fake-indexeddb": "6.2.8"
+  }
+}
