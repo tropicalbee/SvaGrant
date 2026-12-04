@@ -192,6 +192,18 @@ def test_db03_connect_grant_only_on_own_database(domain):
 
 
 @pytest.mark.parametrize("domain", DOMAINS)
+def test_db03_temporary_grant_only_on_own_database(domain):
+    result = domain_psql(
+        role(domain),
+        database(domain),
+        password(domain),
+        "SELECT datname FROM pg_database "
+        "WHERE has_database_privilege(datname, 'TEMPORARY') ORDER BY datname",
+    )
+    assert rows(result) == [database(domain)]
+
+
+@pytest.mark.parametrize("domain", DOMAINS)
 @pytest.mark.parametrize("target", ["postgres", "template1"])
 def test_db04_system_databases_refused(domain, target):
     result = domain_psql(role(domain), target, password(domain), "SELECT 1")
@@ -199,10 +211,9 @@ def test_db04_system_databases_refused(domain, target):
     assert "no pg_hba.conf entry" in result.stderr
 
 
-def test_db05_superuser_refused_over_tcp():
-    result = domain_psql(
-        "postgres", "postgres", SECRETS["POSTGRES_PASSWORD"], "SELECT 1"
-    )
+@pytest.mark.parametrize("target", ["postgres", *(database(d) for d in DOMAINS)])
+def test_db05_superuser_refused_over_tcp(target):
+    result = domain_psql("postgres", target, SECRETS["POSTGRES_PASSWORD"], "SELECT 1")
     assert result.returncode != 0
     assert "no pg_hba.conf entry" in result.stderr
 
@@ -243,22 +254,19 @@ def test_db07_mounted_hba_file_is_in_use():
     assert rows(superuser_psql("postgres", "SHOW hba_file")) == [HBA_PATH]
 
 
-def test_db07_hba_rules_have_no_trust_or_wildcard_host():
+def test_db07_hba_rules_match_exact_trust_domain_rules():
     result = superuser_psql(
         "postgres",
         "SELECT type, array_to_string(database, ','), "
-        "array_to_string(user_name, ','), auth_method, coalesce(error, '') "
+        "array_to_string(user_name, ','), coalesce(address, ''), "
+        "auth_method, coalesce(error, '') "
         "FROM pg_hba_file_rules ORDER BY rule_number",
     )
     rules = [line.split("|") for line in rows(result)]
-    assert rules, "pg_hba_file_rules returned no rows"
-    for kind, databases, users, method, error in rules:
-        assert error == ""
-        assert method != "trust"
-        if kind != "local":
-            assert "all" not in databases.split(",")
-            assert "all" not in users.split(",")
-            assert method == "scram-sha-256"
+    assert rules == [
+        ["local", "all", "postgres", "", "peer", ""],
+        *(["host", database(d), role(d), "all", "scram-sha-256", ""] for d in DOMAINS),
+    ]
 
 
 def test_db08_domain_roles_hold_no_predefined_roles():

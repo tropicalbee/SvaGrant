@@ -36,6 +36,33 @@ export function createChallengeStore(pool: Pool, options: ChallengeOptions) {
 
   return {
     migrate: () => migrate(pool),
+    async consumeHash(
+      requestedVerifierId: string,
+      nonceSha256: string,
+      at: Date,
+    ): Promise<ConsumeResult> {
+      if (
+        requestedVerifierId !== verifierId ||
+        typeof nonceSha256 !== "string" ||
+        !/^[0-9a-f]{64}$/.test(nonceSha256) ||
+        !(at instanceof Date) ||
+        !Number.isFinite(at.getTime())
+      )
+        return { ok: false, code: "NONCE_REPLAY" };
+      try {
+        const requestRef = await consumeRow(
+          pool,
+          verifierId,
+          nonceSha256,
+          new Date(at),
+        );
+        return requestRef === undefined
+          ? { ok: false, code: "NONCE_REPLAY" }
+          : { ok: true, requestRef };
+      } catch {
+        return { ok: false, code: "NONCE_REPLAY" };
+      }
+    },
     async issue(
       requestRef: string,
     ): Promise<{ nonce: string; expiresAt: Date }> {

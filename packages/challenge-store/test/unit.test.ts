@@ -132,3 +132,86 @@ test("VC-08: invalid clock and request refs fail without querying storage", asyn
   });
   expect(calls).toEqual([]);
 });
+
+test("VC-08: consumeHash passes the stored digest unchanged and maps the returned request", async () => {
+  const calls: unknown[][] = [];
+  const pool = {
+    query(...args: unknown[]) {
+      calls.push(args);
+      return Promise.resolve({ rows: [{ request_ref: "hash-request" }] });
+    },
+  } as unknown as Pool;
+  const store = createChallengeStore(pool, {
+    verifierId: "hospital",
+    ttlSeconds: 60,
+  });
+  const now = new Date("2026-12-04T00:00:00Z");
+  const hash = createHash("sha256").update("a".repeat(43)).digest("hex");
+  expect(await store.consumeHash("hospital", hash, now)).toEqual({
+    ok: true,
+    requestRef: "hash-request",
+  });
+  expect(calls).toHaveLength(1);
+  expect(calls[0]![1]).toEqual(["hospital", hash, now]);
+});
+
+test("VC-08: consumeHash refuses invalid hash, verifier or time before storage", async () => {
+  const { pool, calls } = recorder();
+  const store = createChallengeStore(pool, {
+    verifierId: "hospital",
+    ttlSeconds: 60,
+  });
+  const now = new Date("2026-12-04T00:00:00Z");
+  for (const hash of [
+    "",
+    "a".repeat(63),
+    "a".repeat(65),
+    "G".repeat(64),
+    null,
+    1,
+  ])
+    expect(await store.consumeHash("hospital", hash as string, now)).toEqual({
+      ok: false,
+      code: "NONCE_REPLAY",
+    });
+  expect(await store.consumeHash("attendant", "a".repeat(64), now)).toEqual({
+    ok: false,
+    code: "NONCE_REPLAY",
+  });
+  expect(
+    await store.consumeHash("hospital", "a".repeat(64), new Date(NaN)),
+  ).toEqual({ ok: false, code: "NONCE_REPLAY" });
+  expect(
+    await store.consumeHash(
+      "hospital",
+      "a".repeat(64),
+      null as unknown as Date,
+    ),
+  ).toEqual({ ok: false, code: "NONCE_REPLAY" });
+  expect(calls).toEqual([]);
+});
+
+test("VC-08: consumeHash maps an empty storage answer or error to fixed rejection", async () => {
+  const now = new Date("2026-12-04T00:00:00Z");
+  const { pool } = recorder();
+  const empty = createChallengeStore(pool, {
+    verifierId: "hospital",
+    ttlSeconds: 60,
+  });
+  expect(await empty.consumeHash("hospital", "a".repeat(64), now)).toEqual({
+    ok: false,
+    code: "NONCE_REPLAY",
+  });
+  const broken = createChallengeStore(
+    {
+      query() {
+        return Promise.reject(new Error("TEST_PRIVATE_DATABASE"));
+      },
+    } as unknown as Pool,
+    { verifierId: "hospital", ttlSeconds: 60 },
+  );
+  expect(await broken.consumeHash("hospital", "a".repeat(64), now)).toEqual({
+    ok: false,
+    code: "NONCE_REPLAY",
+  });
+});

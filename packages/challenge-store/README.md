@@ -7,3 +7,11 @@
 `npm test -w packages/challenge-store` and `test:coverage` run only the non-database tests. The latter excludes only `src/sql.ts`; these tests record issued parameters and exercise validation, not database atomicity. With PostgreSQL available, set `SVAGRANT_TEST_DATABASE_URL` to the hospital database using hospital_app and run `npm run test:db -w packages/challenge-store`. This includes all source at an 80% line floor, uses a fresh random schema and closes pools without dropping data. Missing configuration is a failure, never a skip.
 
 The caller must consume the challenge before presentation verification. This library does not authorize disclosure, establish eligibility, or execute transactions.
+
+`consumeHash(verifierId, nonceSha256, now)` consumes an already stored digest
+through the same atomic SQL operation. The verifier must match this store's
+configured verifier, the digest must be 64 lowercase hexadecimal characters,
+and the supplied time must be a valid Date. Its success and rejection shapes
+match `consume(nonce)`; both APIs consume the same record. A verifier using this
+method must consume before parsing a presentation, then compare the KB-JWT
+nonce's digest to its stored digest before calling the presentation verifier.

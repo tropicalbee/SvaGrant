@@ -128,3 +128,100 @@ test("VC-08: database stores SHA-256 and no plaintext nonce in any column", asyn
   for (const value of Object.values(result.rows[0]!))
     expect(String(value).includes(nonce)).toBe(false);
 });
+
+test("VC-08: consumeHash atomically allows one of twenty competing callers", async () => {
+  const service = store();
+  const { nonce } = await service.issue("hash-race");
+  const hash = createHash("sha256").update(nonce).digest("hex");
+  const results = await Promise.all(
+    Array.from({ length: 20 }, () =>
+      service.consumeHash("hospital", hash, clock()),
+    ),
+  );
+  expect(results.filter((result) => result.ok)).toEqual([
+    { ok: true, requestRef: "hash-race" },
+  ]);
+  expect(results.filter((result) => !result.ok)).toEqual(
+    Array.from({ length: 19 }, () => ({ ok: false, code: "NONCE_REPLAY" })),
+  );
+});
+
+test("VC-08: consumeHash refuses unknown hashes and replays across both APIs", async () => {
+  const service = store();
+  expect(
+    await service.consumeHash(
+      "hospital",
+      randomBytes(32).toString("hex"),
+      clock(),
+    ),
+  ).toEqual({ ok: false, code: "NONCE_REPLAY" });
+  const first = await service.issue("hash-first");
+  const firstHash = createHash("sha256").update(first.nonce).digest("hex");
+  expect(await service.consumeHash("hospital", firstHash, clock())).toEqual({
+    ok: true,
+    requestRef: "hash-first",
+  });
+  expect(await service.consumeHash("hospital", firstHash, clock())).toEqual({
+    ok: false,
+    code: "NONCE_REPLAY",
+  });
+  expect(await service.consume(first.nonce)).toEqual({
+    ok: false,
+    code: "NONCE_REPLAY",
+  });
+  const second = await service.issue("raw-first");
+  expect(await service.consume(second.nonce)).toEqual({
+    ok: true,
+    requestRef: "raw-first",
+  });
+  expect(
+    await service.consumeHash(
+      "hospital",
+      createHash("sha256").update(second.nonce).digest("hex"),
+      clock(),
+    ),
+  ).toEqual({ ok: false, code: "NONCE_REPLAY" });
+});
+
+test("VC-08: consumeHash refuses expiry at the boundary and accepts just before", async () => {
+  const service = store();
+  const valid = await service.issue("hash-before-expiry");
+  const expired = await service.issue("hash-at-expiry");
+  expect(
+    await service.consumeHash(
+      "hospital",
+      createHash("sha256").update(valid.nonce).digest("hex"),
+      new Date(valid.expiresAt.getTime() - 1),
+    ),
+  ).toEqual({ ok: true, requestRef: "hash-before-expiry" });
+  expect(
+    await service.consumeHash(
+      "hospital",
+      createHash("sha256").update(expired.nonce).digest("hex"),
+      expired.expiresAt,
+    ),
+  ).toEqual({ ok: false, code: "NONCE_REPLAY" });
+});
+
+test("VC-08: consumeHash cannot consume another verifier's challenge", async () => {
+  const service = store();
+  const { nonce } = await service.issue("hash-other-verifier");
+  const hash = createHash("sha256").update(nonce).digest("hex");
+  const other = createChallengeStore(pool, {
+    verifierId: "attendant",
+    ttlSeconds: 60,
+    now: clock,
+  });
+  expect(await other.consumeHash("hospital", hash, clock())).toEqual({
+    ok: false,
+    code: "NONCE_REPLAY",
+  });
+  expect(await other.consumeHash("attendant", hash, clock())).toEqual({
+    ok: false,
+    code: "NONCE_REPLAY",
+  });
+  expect(await service.consumeHash("hospital", hash, clock())).toEqual({
+    ok: true,
+    requestRef: "hash-other-verifier",
+  });
+});
