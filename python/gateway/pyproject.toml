@@ -2,7 +2,16 @@
 name = "svagrant-gateway"
 version = "0.0.0"
 requires-python = ">=3.13,<3.14"
-dependencies = ["fastapi==0.165.1"]
+dependencies = [
+    "alembic==1.20.1",
+    "cryptography==51.0.0",
+    "fastapi==0.165.1",
+    "psycopg[binary]==3.3.9",
+    "pydantic==2.14.4",
+    "pyjwt==2.15.1",
+    "pyyaml==6.0.4",
+    "sqlalchemy==2.1.9",
+]
 
 [dependency-groups]
 dev = ["httpx==0.29.0", "pytest==9.2.0", "ruff==0.17.6", "pytest-cov==7.1.0", "pip-audit==2.10.1"]
@@ -11,6 +20,8 @@ dev = ["httpx==0.29.0", "pytest==9.2.0", "ruff==0.17.6", "pytest-cov==7.1.0", "p
 testpaths = ["tests"]
 pythonpath = ["src"]
 addopts = "-p no:cacheprovider"
+# Database integration tests run only when tests/db is explicitly selected.
+norecursedirs = ["db"]
 
 [tool.ruff]
 target-version = "py313"

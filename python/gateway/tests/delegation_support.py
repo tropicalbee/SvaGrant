@@ -1,0 +1,176 @@
+"""Test-only in-memory repository; production rules, routes and policy always run."""
+
+import secrets
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
+from datetime import datetime
+from pathlib import Path
+from threading import RLock
+from uuid import UUID, uuid4
+
+from auth_support import AuthFixture
+
+from svagrant_gateway.auth.config import AgentRecord
+from svagrant_gateway.auth.principals import digest
+from svagrant_gateway.auth.repository import Identity
+from svagrant_gateway.delegation.idempotency import IdempotencyStore
+from svagrant_gateway.delegation.records import (
+    GrantRecord,
+    OperationRecord,
+    WorkflowRecord,
+)
+from svagrant_gateway.delegation.repository import OPEN_GRANT_STATES
+from svagrant_gateway.main import create_app
+from svagrant_gateway.policy import PolicyEngine, load_policies
+from svagrant_gateway.registry import load_registry
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+class MemoryTransaction:
+    def __init__(self, store: "MemoryDelegationRepository") -> None:
+        self.store = store
+
+    def user_exists(self, ref: UUID) -> bool:
+        return ref in self.store.users
+
+    def workflow(
+        self, workflow_id: UUID, *, lock: bool = False
+    ) -> WorkflowRecord | None:
+        return self.store.workflows.get(workflow_id)
+
+    def operations(self, workflow_id: UUID) -> list[OperationRecord]:
+        return [
+            item
+            for item in self.store.operations.values()
+            if item.workflow_id == workflow_id
+        ]
+
+    def participant_refs(self, workflow_id: UUID) -> frozenset[UUID]:
+        return frozenset(item.subject_ref for item in self.operations(workflow_id))
+
+    def grant(self, grant_id: UUID, *, lock: bool = False) -> GrantRecord | None:
+        return self.store.grants.get(grant_id)
+
+    def open_grants(self, workflow_id: UUID, operation: str) -> list[GrantRecord]:
+        return [
+            item
+            for item in self.store.grants.values()
+            if item.workflow_id == workflow_id
+            and item.operation == operation
+            and item.state in OPEN_GRANT_STATES
+        ]
+
+    def add_workflow(
+        self, workflow: WorkflowRecord, operation: OperationRecord
+    ) -> None:
+        self.store.workflows[workflow.id] = workflow
+        self.store.operations[operation.id] = operation
+
+    def add_grant(self, grant: GrantRecord) -> None:
+        self.store.grants[grant.id] = grant
+
+    def set_workflow_state(self, workflow_id: UUID, state: str) -> None:
+        self.store.workflows[workflow_id] = replace(
+            self.store.workflows[workflow_id], state=state
+        )
+
+    def set_grant_state(
+        self, grant_id: UUID, state: str, revoked_at: datetime | None = None
+    ) -> None:
+        self.store.grants[grant_id] = replace(
+            self.store.grants[grant_id],
+            state=state,
+            revoked_at=revoked_at or self.store.grants[grant_id].revoked_at,
+        )
+
+
+class MemoryDelegationRepository:
+    def __init__(self) -> None:
+        self.users: set[UUID] = set()
+        self.workflows: dict[UUID, WorkflowRecord] = {}
+        self.operations: dict[UUID, OperationRecord] = {}
+        self.grants: dict[UUID, GrantRecord] = {}
+        self.lock = RLock()
+        self.closed = False
+
+    @contextmanager
+    def transaction(self) -> Iterator[MemoryTransaction]:
+        with self.lock:
+            yield MemoryTransaction(self)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+@dataclass
+class Citizen:
+    wallet_account: UUID
+    user_id: UUID
+
+
+class DelegationFixture:
+    """Owner citizen, a second citizen, the demo agent and a second agent."""
+
+    def __init__(self) -> None:
+        self.auth = AuthFixture()
+        self.owner = Citizen(self.auth.wallet_account, self.auth.user_id)
+        self.other = Citizen(uuid4(), uuid4())
+        self.auth.repository.users[self.other.wallet_account] = Identity(
+            self.other.user_id, True
+        )
+        self.agent_id = self.auth.agent_id
+        self.agent_token = self.auth.tokens["agent"]
+        second_ref, self.other_agent_id = uuid4(), uuid4()
+        self.other_agent_token = "sga_" + secrets.token_urlsafe(32)
+        self.auth.repository.agents[second_ref] = Identity(self.other_agent_id, True)
+        self.auth.config = replace(
+            self.auth.config,
+            agents=(
+                *self.auth.config.agents,
+                AgentRecord(
+                    principal_ref=second_ref,
+                    credential_sha256=digest(self.other_agent_token),
+                ),
+            ),
+        )
+        self.repository = MemoryDelegationRepository()
+        self.repository.users |= {self.owner.user_id, self.other.user_id}
+        registry = load_registry(ROOT / "registry/services")
+        self.engine = PolicyEngine(
+            registry.public_list(), load_policies(ROOT / "policies", registry)
+        )
+
+    @property
+    def now(self) -> datetime:
+        return self.auth.now
+
+    def advance(self, delta) -> None:
+        self.auth.now += delta
+
+    def app(self):
+        return create_app(
+            auth_repository=self.auth.repository,
+            auth_config=self.auth.config,
+            auth_clock=self.auth.clock,
+            delegation_repository=self.repository,
+            idempotency_store=IdempotencyStore(),
+        )
+
+    def agent_headers(
+        self, *, other: bool = False, key: UUID | None = None, keyed: bool = True
+    ) -> dict:
+        token = self.other_agent_token if other else self.agent_token
+        headers = {"Authorization": "Bearer " + token}
+        if keyed:
+            headers["Idempotency-Key"] = str(key or uuid4())
+        return headers
+
+    def login(self, client, citizen: Citizen) -> dict:
+        response = client.post(
+            "/api/v1/citizen-sessions",
+            json={"assertion": self.auth.assertion(sub=str(citizen.wallet_account))},
+        )
+        assert response.status_code == 201
+        return {"X-CSRF-Token": response.json()["csrf_token"]}

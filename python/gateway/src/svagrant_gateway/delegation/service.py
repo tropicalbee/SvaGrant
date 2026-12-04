@@ -1,0 +1,135 @@
+"""Delegation use cases. Only the grant's subject decides; the backend sets limits."""
+
+from dataclasses import replace
+from datetime import timedelta
+from typing import Literal
+from uuid import UUID, uuid4
+
+from svagrant_gateway.auth import AgentPrincipal, CitizenPrincipal
+from svagrant_gateway.auth.authorization import can_view_workflow, require_visible
+from svagrant_gateway.registry.errors import ApiError
+
+from .context import Context, workflow_access
+from .records import WORKFLOW_DELEGATION, GrantRecord
+from .rules import effective_grant_state, move, workflow_is_open
+from .schemas import DelegationRequest, GrantResponse, grant_response
+
+Decision = Literal["approve", "reject", "revoke"]
+BLOCKING_STATES = frozenset({"PROPOSED", "ACTIVE", "RESERVED"})
+
+
+def request_delegation(
+    ctx: Context, agent: AgentPrincipal, body: DelegationRequest
+) -> UUID:
+    with ctx.repository.transaction() as tx:
+        workflow = tx.workflow(body.workflow_id, lock=True)
+        if workflow is None:
+            raise ApiError("NOT_FOUND")
+        require_visible(can_view_workflow(agent, workflow_access(tx, workflow)))
+        operations = tx.operations(workflow.id)
+        planned = next(
+            (item for item in operations if item.operation == body.operation), None
+        )
+        if planned is None:
+            raise ApiError("NOT_FOUND")
+        decision = ctx.engine.check_delegation_request(
+            planned.service_id, planned.operation, planned.participant_role
+        )
+        if not decision.allowed:
+            raise ApiError(decision.code or "POLICY_DENIED")
+        service = ctx.registry.public(planned.service_id)
+        policy = ctx.policies[
+            (planned.service_id, planned.operation, service.policy_version)
+        ]
+        if body.purpose != policy.purpose:
+            raise ApiError("POLICY_DENIED")
+        if planned.policy_version != policy.version:
+            raise ApiError("POLICY_CHANGED")
+        if not workflow_is_open(workflow, ctx.now):
+            raise ApiError("CONFLICT")
+        pending = [
+            item
+            for item in tx.open_grants(workflow.id, planned.operation)
+            if effective_grant_state(item, ctx.now) in BLOCKING_STATES
+        ]
+        if pending:
+            raise ApiError("CONFLICT")
+        if workflow.state == "DRAFT":
+            tx.set_workflow_state(
+                workflow.id, move("workflow", workflow.state, "AWAITING_DELEGATION")
+            )
+        grant = GrantRecord(
+            id=uuid4(),
+            subject_ref=planned.subject_ref,
+            agent_ref=agent.ref,
+            workflow_id=workflow.id,
+            operation_ref=planned.id,
+            participant_id=planned.participant_id,
+            service_id=planned.service_id,
+            operation=planned.operation,
+            purpose=policy.purpose,
+            grant_type=WORKFLOW_DELEGATION,
+            policy_version=policy.version,
+            max_executions=policy.delegation.max_executions,
+            execution_count=0,
+            state="PROPOSED",
+            issued_at=ctx.now,
+            expires_at=min(
+                ctx.now + timedelta(seconds=policy.delegation.ttl_seconds),
+                workflow.expires_at,
+            ),
+        )
+        tx.add_grant(grant)
+        return grant.id
+
+
+def read_grant(
+    ctx: Context, principal: AgentPrincipal | CitizenPrincipal, grant_id: UUID
+) -> GrantResponse:
+    with ctx.repository.transaction() as tx:
+        grant = tx.grant(grant_id)
+    if grant is None:
+        raise ApiError("NOT_FOUND")
+    owner = (
+        grant.agent_ref if isinstance(principal, AgentPrincipal) else grant.subject_ref
+    )
+    require_visible(principal.ref == owner)
+    return grant_response(grant, effective_grant_state(grant, ctx.now))
+
+
+def decide_grant(
+    ctx: Context, citizen: CitizenPrincipal, grant_id: UUID, action: Decision
+) -> GrantResponse:
+    with ctx.repository.transaction() as tx:
+        grant = tx.grant(grant_id, lock=True)
+        if grant is None:
+            raise ApiError("NOT_FOUND")
+        require_visible(grant.subject_ref == citizen.ref)
+        status = effective_grant_state(grant, ctx.now)
+        if action == "approve":
+            target = move("grant", status, "ACTIVE")
+            workflow = tx.workflow(grant.workflow_id, lock=True)
+            if (
+                workflow is None
+                or workflow.state != "AWAITING_DELEGATION"
+                or not workflow_is_open(workflow, ctx.now)
+            ):
+                raise ApiError("CONFLICT")
+            try:
+                current = ctx.registry.public(grant.service_id).policy_version
+            except KeyError:
+                raise ApiError("POLICY_DENIED") from None
+            if current != grant.policy_version:
+                raise ApiError("POLICY_CHANGED")
+            tx.set_workflow_state(
+                workflow.id, move("workflow", workflow.state, "ACTIVE")
+            )
+            tx.set_grant_state(grant.id, target)
+            return grant_response(replace(grant, state=target), target)
+        if action == "reject":
+            target = move("grant", status, "CANCELLED")
+            tx.set_grant_state(grant.id, target)
+            return grant_response(replace(grant, state=target), target)
+        target = move("grant", status, "REVOKED")
+        tx.set_grant_state(grant.id, target, ctx.now)
+        return grant_response(replace(grant, state=target, revoked_at=ctx.now), target)

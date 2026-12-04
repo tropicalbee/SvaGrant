@@ -1,0 +1,53 @@
+"""Plain row snapshots for workflows, planned branches and delegation grants."""
+
+from dataclasses import dataclass
+from datetime import datetime
+from uuid import UUID
+
+WORKFLOW_DELEGATION = "WORKFLOW_DELEGATION"
+OWNER_ROLE = "workflow_owner"
+
+
+@dataclass(frozen=True)
+class WorkflowRecord:
+    id: UUID
+    owner_ref: UUID
+    agent_ref: UUID
+    state: str
+    created_at: datetime
+    expires_at: datetime
+
+
+@dataclass(frozen=True)
+class OperationRecord:
+    id: UUID
+    workflow_id: UUID
+    participant_id: UUID
+    participant_role: str
+    subject_ref: UUID
+    service_id: str
+    operation: str
+    policy_version: str
+    state: str
+    expires_at: datetime
+
+
+@dataclass(frozen=True)
+class GrantRecord:
+    id: UUID
+    subject_ref: UUID
+    agent_ref: UUID
+    workflow_id: UUID
+    operation_ref: UUID
+    participant_id: UUID
+    service_id: str
+    operation: str
+    purpose: str
+    grant_type: str
+    policy_version: str
+    max_executions: int
+    execution_count: int
+    state: str
+    issued_at: datetime
+    expires_at: datetime
+    revoked_at: datetime | None = None

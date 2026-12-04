@@ -1,0 +1,31 @@
+# Synthetic demo configuration; reviewed like code.
+service_id: demo-attendant
+display_name: Demo Attendant
+type: ATTENDANT
+status: ACTIVE
+operations:
+  - issue_attendant_pass
+policy_version: "1.0.0"
+accepted_issuers:
+  - https://issuer.synthetic.test
+trusted_origin: http://attendant.svagrant.localhost
+verification_endpoint: http://attendant.svagrant.localhost/verifications/challenges
+execution_endpoint: http://attendant.svagrant.localhost/operations/execute
+status_endpoint: http://attendant.svagrant.localhost/operations/status
+# Placeholder public receipt JWK only; P3 replaces this with the service's real key.
+receipt_public_jwk:
+  kty: EC
+  crv: P-256
+  x: "ziS7ACPlu9Q9yYeFoDLfbrPEkGvijeMyirHKJ-NMUqE"
+  y: "xnW-DOsCUU19qOo1xuhR8KcRmHxG3VHAoao3vM0E5pg"
+  kid: dev-placeholder-attendant
+  alg: ES256
+  use: sig
+credential_formats:
+  - dc+sd-jwt
+allowed_callbacks:
+  - http://gateway.svagrant.localhost/api/v1/verifications/receipt
+timeout_seconds: 10
+service_auth_env: SVAGRANT_ATTENDANT_SERVICE_TOKEN_SHA256
+# Environment variable holding the gateway's outbound sgg_ token for this service.
+gateway_auth_env: SVAGRANT_GATEWAY_ATTENDANT_TOKEN
