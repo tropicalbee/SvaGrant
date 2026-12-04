@@ -29,6 +29,16 @@ $env:UV_PYTHON_DOWNLOADS = 'never'
 .venv\Scripts\python.exe -m uv sync --project python/gateway --locked --inexact
 ```
 
+Install the gitleaks 8.30.1 secret scanner into the same environment. The hash check stops on a tampered download:
+
+```powershell
+$zip = '.venv\gitleaks.zip'
+Invoke-WebRequest https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_windows_x64.zip -OutFile $zip
+if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'D29144DEFF3A68AA93CED33DDDF84B7FDC26070ADD4AA0F4513094C8332AFC4E') { throw 'gitleaks checksum mismatch' }
+tar -xf $zip -C .venv\Scripts gitleaks.exe
+Remove-Item $zip
+```
+
 `--inexact` retains other tools in the shared environment. Package install scripts stay disabled by `.npmrc`. Add local database URLs to an untracked `.env`; `.env.example` contains the empty placeholders.
 
 ## Checks
@@ -40,7 +50,7 @@ npm.cmd test
 npm.cmd run format
 ```
 
-`check:fast` runs TypeScript checking, ESLint, Ruff, and format checks. `check:task` runs workspace tests with an 80% line-coverage floor, gateway tests with the same floor, npm audit at high severity, and pip-audit against the gateway lock export. A failing command stops the check. Coverage and audit artifacts go under `.scratch`.
+`check:fast` runs TypeScript checking, ESLint, Ruff, and format checks. `check:task` runs workspace tests with an 80% line-coverage floor, gateway tests with the same floor, npm audit at high severity, and pip-audit against the gateway lock export. `check:fast` also runs `secrets:scan`, which scans every commit with gitleaks. Run `npm.cmd run secrets:staged` before a commit to scan only the staged changes. Known false positives go in `.gitleaksignore` by fingerprint. A failing command stops the check. Coverage and audit artifacts go under `.scratch`.
 
 To check the Python project directly:
 

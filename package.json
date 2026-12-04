@@ -18,7 +18,9 @@
     "python:test:db": "node -e \"const {spawnSync}=require('node:child_process');const r=spawnSync('.venv/Scripts/python.exe',['-m','pytest','-c','python/gateway/pyproject.toml','python/gateway/tests/db','--basetemp','.scratch/pytest-runs/P2-DB-'+Date.now()],{stdio:'inherit'});process.exit(r.status??1)\"",
     "python:audit": ".venv\\Scripts\\python.exe -m uv --cache-dir .scratch/uv-cache --quiet export --project python/gateway --locked --no-emit-project --format requirements-txt --output-file .scratch/gateway-audit-requirements.txt && .venv\\Scripts\\python.exe -m pip_audit --requirement .scratch/gateway-audit-requirements.txt --require-hashes --disable-pip --cache-dir .scratch/pip-audit-cache",
     "test:infra": ".venv\\Scripts\\python.exe -m pytest -c infra/tests/pytest.ini infra/tests",
-    "check:fast": "npm run typecheck && npm run lint && npm run format:check",
+    "secrets:scan": ".venv\\Scripts\\gitleaks.exe git --redact --no-banner",
+    "secrets:staged": ".venv\\Scripts\\gitleaks.exe git --pre-commit --staged --redact --no-banner",
+    "check:fast": "npm run typecheck && npm run lint && npm run format:check && npm run secrets:scan",
     "check:task": "npm run test:coverage && npm run python:test && npm audit --audit-level=high && npm run python:audit",
     "check:full": "npm run check:fast && npm run check:task"
   },

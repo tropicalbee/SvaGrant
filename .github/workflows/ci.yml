@@ -18,6 +18,7 @@ jobs:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version-file: .nvmrc
@@ -33,7 +34,15 @@ jobs:
           python -m venv .venv
           .venv/Scripts/python.exe -m pip install --cache-dir .scratch/pip-cache uv==0.13.12
           .venv/Scripts/python.exe -m uv sync --project python/gateway --locked --inexact
+      - name: Install gitleaks 8.30.1 into the environment
+        run: |
+          $zip = '.venv\gitleaks.zip'
+          Invoke-WebRequest https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_windows_x64.zip -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'D29144DEFF3A68AA93CED33DDDF84B7FDC26070ADD4AA0F4513094C8332AFC4E') { throw 'gitleaks checksum mismatch' }
+          tar -xf $zip -C .venv\Scripts gitleaks.exe
+          Remove-Item $zip
       - run: npm ci --ignore-scripts
+      - run: npm run secrets:scan
       - run: npm run lint
       - run: npm run format:check
       - run: npm run typecheck
