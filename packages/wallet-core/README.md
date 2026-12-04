@@ -11,3 +11,13 @@ Locking drops active key references and rejects results from operations started 
 If a credential write has already committed when locking occurs, the pending call can report a locked failure even though the encrypted record exists. The caller can list it after unlocking; locking cannot undo a committed write.
 
 All credentials must be synthetic. Password protection and non-extractability do not protect against a malicious extension, a compromised device, or same-origin script compromise. This is not hardware-backed storage or production-grade wallet security. Passwords must not be shared between adults.
+
+## Issuance and presentation
+
+`requestCredential(store, profileId, { url, fetch? })` posts to the configured issuer's `/credentials` endpoint with the profile ID and only the four public holder coordinates, then stores the returned credential encrypted. `buildPresentation(store, profileId, { approvedClaims, audience, nonce })` snapshots the approved claim list, requires a nonempty unique set of available selectively disclosable claims, and builds the SD-JWT with a holder-bound ES256 proof covering audience, nonce, current issuance time and presentation hash. Signing uses `WalletStore.sign`; the non-extractable private key never leaves the store.
+
+`withUnlockedProfile` composes these asynchronous operations using public coordinates and a check of the current unlocked session. Locking or switching/re-unlocking cancels pending results; issuance checks the original session before storing a response. Public coordinates come from the authenticated decrypted holder record, not unauthenticated public metadata. Existing storage/signing APIs retain their behavior.
+
+`sendPresentation(presentation, verifierId, trusted, fetchImpl?)` posts `{ presentation }` only to that ID's own-property URL in trusted service configuration. Unknown IDs, unsafe URL schemes, embedded URL credentials and redirects are refused. Both issuer and verifier requests use `redirect: "error"`. Transport errors return fixed messages; response bodies cannot supply another destination. Trusted URLs must be HTTP or HTTPS and carry no fragment.
+
+This headless module accepts an already approved claim set. Wallet-auth approval validation and atomic challenge consumption join the service flow later; this function alone grants neither consent nor transaction authority. In-process tests use the actual synthetic issuer and verifier without a browser or external network.

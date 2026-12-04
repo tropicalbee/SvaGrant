@@ -20,6 +20,7 @@ interface ActiveProfile {
   profileId: string;
   encryptionKey: CryptoKey;
   signingKey: CryptoKey;
+  publicJwk: JsonWebKey;
 }
 
 export interface WalletStoreOptions {
@@ -215,7 +216,17 @@ export class WalletStore {
         ["sign"],
       );
       if (this.epoch !== epoch) throw new Error("Wallet locked");
-      this.active = { profileId, encryptionKey, signingKey };
+      this.active = {
+        profileId,
+        encryptionKey,
+        signingKey,
+        publicJwk: {
+          kty: privateJwk.kty,
+          crv: privateJwk.crv,
+          x: privateJwk.x,
+          y: privateJwk.y,
+        },
+      };
     } catch {
       if (this.epoch === epoch) this.lock();
       throw new Error("Unable to unlock wallet");
@@ -225,6 +236,23 @@ export class WalletStore {
   lock(): void {
     this.epoch += 1;
     this.active = undefined;
+  }
+
+  async withUnlockedProfile<T>(
+    profileId: string,
+    operation: (publicJwk: JsonWebKey, ensureCurrent: () => void) => Promise<T>,
+  ): Promise<T> {
+    const session = this.requireActive(profileId);
+    const epoch = this.epoch;
+    const ensureCurrent = () => this.ensureCurrent(session, epoch);
+    try {
+      const result = await operation({ ...session.publicJwk }, ensureCurrent);
+      ensureCurrent();
+      return result;
+    } catch (error) {
+      ensureCurrent();
+      throw error;
+    }
   }
 
   async storeCredential(profileId: string, sdJwt: string): Promise<void> {
@@ -304,3 +332,9 @@ export class WalletStore {
     if (database) (await database).close();
   }
 }
+
+export {
+  requestCredential,
+  buildPresentation,
+  sendPresentation,
+} from "./present.js";

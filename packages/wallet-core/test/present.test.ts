@@ -1,0 +1,380 @@
+import { mkdir, mkdtemp, readFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { Writable } from "node:stream";
+import { fileURLToPath } from "node:url";
+
+import { IDBFactory } from "fake-indexeddb";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  test,
+} from "vitest";
+
+import { verifyPresentation } from "../../verifier-core/src/index.js";
+import { buildIssuerApp } from "../../../services/synthetic-issuer/src/app.js";
+import {
+  WalletStore,
+  requestCredential,
+  buildPresentation,
+  sendPresentation,
+} from "../src/index.js";
+
+let issuer: Awaited<ReturnType<typeof buildIssuerApp>>;
+let issuerKey: JsonWebKey;
+let store: WalletStore;
+let factory: IDBFactory;
+let databaseName: string;
+let publicJwk: JsonWebKey;
+const issuerUrl = "https://issuer.synthetic.test";
+const audience = "urn:svagrant:hospital";
+const nonce = crypto.randomUUID();
+const approvedClaims = ["full_name", "age_over_18"];
+const password = "TEST_PRIVATE_PRESENT_PASSWORD_51C3";
+const publicOnly = (key: JsonWebKey) => ({
+  kty: key.kty,
+  crv: key.crv,
+  x: key.x,
+  y: key.y,
+});
+let sentIssuance: { profile_id: string; holder_jwk: JsonWebKey }[];
+
+const issuerFetch: typeof fetch = async (_input, init) => {
+  const payload = JSON.parse(init!.body as string) as {
+    profile_id: string;
+    holder_jwk: JsonWebKey;
+  };
+  sentIssuance.push(payload);
+  const response = await issuer.inject({
+    method: "POST",
+    url: "/credentials",
+    payload,
+  });
+  return new Response(response.body, {
+    status: response.statusCode,
+    headers: { "content-type": "application/json" },
+  });
+};
+const config = () => ({
+  audience,
+  nonce,
+  requiredClaims: approvedClaims,
+  trustedIssuers: { [issuerUrl]: [issuerKey] },
+});
+
+beforeAll(async () => {
+  const scratch = resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    "../../../.scratch",
+  );
+  await mkdir(scratch, { recursive: true });
+  issuer = await buildIssuerApp({
+    keyDirectory: await mkdtemp(join(scratch, "P1-WALLET-PRESENT-")),
+    issuer: issuerUrl,
+    logStream: new Writable({
+      write(_chunk, _encoding, callback) {
+        callback();
+      },
+    }),
+  });
+  const response = await issuer.inject({
+    method: "GET",
+    url: "/.well-known/jwks.json",
+  });
+  issuerKey = response.json<{ keys: JsonWebKey[] }>().keys[0]!;
+});
+beforeEach(async () => {
+  factory = new IDBFactory();
+  databaseName = crypto.randomUUID();
+  store = new WalletStore({ indexedDB: factory, databaseName });
+  publicJwk = await store.createProfile("meera", password);
+  await store.unlock("meera", password);
+  sentIssuance = [];
+});
+afterEach(async () => {
+  await store.close();
+});
+afterAll(async () => {
+  await issuer.close();
+});
+
+async function issue() {
+  await requestCredential(store, "meera", {
+    url: issuerUrl,
+    fetch: issuerFetch,
+  });
+}
+async function present(overrides = {}) {
+  return buildPresentation(store, "meera", {
+    approvedClaims,
+    audience,
+    nonce,
+    ...overrides,
+  });
+}
+
+test("WP-01: issue encrypted holder-bound credential and present exactly the approved claims", async () => {
+  await issue();
+  expect(sentIssuance).toEqual([
+    { profile_id: "meera", holder_jwk: publicOnly(publicJwk) },
+  ]);
+  const presentation = await present();
+  const result = await verifyPresentation(presentation, config());
+  expect(result.ok).toBe(true);
+  if (!result.ok) throw new Error("Expected a valid synthetic presentation");
+  expect(Object.keys(result.claims).sort()).toEqual([
+    "age_over_18",
+    "full_name",
+  ]);
+  expect(result.claims.full_name === "Meera Demo TEST_PRIVATE_NAME_7F2A").toBe(
+    true,
+  );
+  expect(result.claims.age_over_18).toBe(true);
+  expect(result.holderJwk).toEqual(publicOnly(publicJwk));
+  const credential = (await store.listCredentials("meera"))[0]!;
+  const open = factory.open(databaseName, 1);
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = () => reject(new Error("Test storage unavailable"));
+  });
+  try {
+    const records = await new Promise<{ ciphertext: ArrayBuffer }[]>(
+      (resolve, reject) => {
+        const tx = db.transaction("credentials", "readonly");
+        const query = tx.objectStore("credentials").getAll();
+        tx.oncomplete = () =>
+          resolve(query.result as { ciphertext: ArrayBuffer }[]);
+        tx.onabort = () => reject(new Error("Test storage unavailable"));
+      },
+    );
+    expect(records).toHaveLength(1);
+    expect(
+      new TextDecoder().decode(records[0]!.ciphertext).includes(credential),
+    ).toBe(false);
+  } finally {
+    db.close();
+  }
+});
+
+test("WP-02: every disclosure is approved and withheld marker values appear nowhere", async () => {
+  await issue();
+  const presentation = await present();
+  const parts = presentation.split("~");
+  const disclosures = parts
+    .slice(1, -1)
+    .map(
+      (part) =>
+        JSON.parse(Buffer.from(part, "base64url").toString()) as [
+          string,
+          string,
+          unknown,
+        ],
+    );
+  expect(disclosures.map((disclosure) => disclosure[1]).sort()).toEqual([
+    "age_over_18",
+    "full_name",
+  ]);
+  const encoded = JSON.stringify([
+    JSON.parse(
+      Buffer.from(parts[0]!.split(".")[1]!, "base64url").toString(),
+    ) as unknown,
+    ...disclosures,
+    JSON.parse(
+      Buffer.from(parts.at(-1)!.split(".")[1]!, "base64url").toString(),
+    ) as unknown,
+  ]);
+  const profiles = JSON.parse(
+    await readFile(
+      new URL("../../../fixtures/identities.json", import.meta.url),
+      "utf8",
+    ),
+  ) as Record<string, Record<string, unknown>>;
+  for (const [name, value] of Object.entries(profiles.meera!)) {
+    if (
+      !approvedClaims.includes(name) &&
+      typeof value === "string" &&
+      value.includes("TEST_PRIVATE_")
+    ) {
+      expect(presentation.includes(value)).toBe(false);
+      expect(encoded.includes(value)).toBe(false);
+    }
+  }
+});
+
+test("WP-03: a locked profile cannot request build or sign and makes no issuance call", async () => {
+  store.lock();
+  await expect(issue()).rejects.toThrow("Wallet locked");
+  await expect(present()).rejects.toThrow("Wallet locked");
+  await expect(store.sign("meera", new Uint8Array([1]))).rejects.toThrow(
+    "Wallet locked",
+  );
+  expect(sentIssuance).toEqual([]);
+});
+
+test("WP-04: empty duplicate unknown and metadata claims never produce a presentation", async () => {
+  await issue();
+  for (const approvedClaims of [
+    [],
+    ["full_name", "full_name"],
+    ["not_a_claim"],
+    ["iss"],
+    [" "],
+  ]) {
+    await expect(present({ approvedClaims })).rejects.toThrow(
+      "Unable to build presentation",
+    );
+  }
+});
+
+test("WP-05: only an own-property trusted verifier destination receives one post with redirects forbidden", async () => {
+  const calls: { url: string; init: RequestInit | undefined }[] = [];
+  const fetchImpl: typeof fetch = (input, init) => {
+    calls.push({
+      url:
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.href
+            : input.url,
+      init,
+    });
+    return Promise.resolve(new Response(null, { status: 204 }));
+  };
+  const trusted = { hospital: "https://hospital.synthetic.test/verify" };
+  for (const id of ["unknown", "https://attacker.invalid/verify", "toString"]) {
+    await expect(
+      sendPresentation("synthetic-presentation", id, trusted, fetchImpl),
+    ).rejects.toThrow("Unable to send presentation");
+  }
+  expect(calls).toEqual([]);
+  expect(
+    await sendPresentation(
+      "synthetic-presentation",
+      "hospital",
+      trusted,
+      fetchImpl,
+    ),
+  ).toEqual({ status: 204 });
+  expect(calls).toHaveLength(1);
+  expect(calls[0]!.url).toBe(trusted.hospital);
+  expect(calls[0]!.init).toMatchObject({
+    method: "POST",
+    redirect: "error",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ presentation: "synthetic-presentation" }),
+  });
+});
+
+test("WP-06: Meera cannot request or decrypt Tara's credentials", async () => {
+  await store.createProfile("tara", "TEST_PRIVATE_TARA_PASSWORD_2B9");
+  await store.unlock("tara", "TEST_PRIVATE_TARA_PASSWORD_2B9");
+  await store.storeCredential("tara", "TEST_PRIVATE_TARA_CREDENTIAL_4F2");
+  await store.unlock("meera", password);
+  await expect(
+    buildPresentation(store, "tara", { approvedClaims, audience, nonce }),
+  ).rejects.toThrow("Wallet locked");
+  await expect(
+    requestCredential(store, "tara", { url: issuerUrl, fetch: issuerFetch }),
+  ).rejects.toThrow("Wallet locked");
+  expect(sentIssuance).toEqual([]);
+});
+
+test("WP-07: holder proof cannot be reused for another nonce or audience", async () => {
+  await issue();
+  const presentation = await present();
+  expect(
+    await verifyPresentation(presentation, {
+      ...config(),
+      nonce: crypto.randomUUID(),
+    }),
+  ).toEqual({ ok: false, code: "INVALID_SIGNATURE" });
+  expect(
+    await verifyPresentation(presentation, {
+      ...config(),
+      audience: "urn:svagrant:attendant",
+    }),
+  ).toEqual({ ok: false, code: "VERIFIER_MISMATCH" });
+});
+
+test("WP-04: caller mutation cannot broaden the approved claim snapshot", async () => {
+  await issue();
+  const mutableClaims = [...approvedClaims];
+  const pending = present({ approvedClaims: mutableClaims });
+  mutableClaims.push("gender");
+  const result = await verifyPresentation(await pending, config());
+  expect(result.ok).toBe(true);
+  if (result.ok)
+    expect(Object.keys(result.claims).sort()).toEqual([
+      "age_over_18",
+      "full_name",
+    ]);
+});
+
+test("WP-03: lock and re-unlock cancels pending issuance before any credential is stored", async () => {
+  let ready!: () => void;
+  let release!: () => void;
+  const started = new Promise<void>((resolve) => {
+    ready = resolve;
+  });
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const pending = requestCredential(store, "meera", {
+    url: issuerUrl,
+    fetch: async (input, init) => {
+      const response = await issuerFetch(input, init);
+      ready();
+      await waiting;
+      return response;
+    },
+  });
+  await started;
+  store.lock();
+  await store.unlock("meera", password);
+  release();
+  await expect(pending).rejects.toThrow("Wallet locked");
+  expect(await store.listCredentials("meera")).toEqual([]);
+});
+
+test("WP-05: redirects invalid destinations and transport errors fail with fixed messages", async () => {
+  const redirect: typeof fetch = () =>
+    Promise.resolve(
+      new Response(null, {
+        status: 307,
+        headers: { location: "https://attacker.invalid" },
+      }),
+    );
+  await expect(
+    sendPresentation(
+      "synthetic-presentation",
+      "hospital",
+      { hospital: "https://hospital.synthetic.test/verify" },
+      redirect,
+    ),
+  ).rejects.toThrow("Unable to send presentation");
+  let calls = 0;
+  const failing: typeof fetch = () => {
+    calls++;
+    return Promise.reject(new Error("TEST_PRIVATE_TRANSPORT_ERROR_7D2"));
+  };
+  await expect(
+    sendPresentation(
+      "synthetic-presentation",
+      "hospital",
+      { hospital: "file:///private" },
+      failing,
+    ),
+  ).rejects.toThrow("Unable to send presentation");
+  expect(calls).toBe(0);
+  await expect(
+    sendPresentation(
+      "synthetic-presentation",
+      "hospital",
+      { hospital: "https://hospital.synthetic.test/verify" },
+      failing,
+    ),
+  ).rejects.toThrow("Unable to send presentation");
+  expect(calls).toBe(1);
+});
