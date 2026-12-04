@@ -4,17 +4,23 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "vitest run",
+    "test": "vitest run --exclude test/db.test.ts",
     "typecheck": "tsc --project tsconfig.json",
     "lint": "eslint .",
     "format": "prettier --write . --ignore-path ../../.prettierignore",
     "format:check": "prettier --check . --ignore-path ../../.prettierignore",
-    "test:coverage": "vitest run --coverage --coverage.include=src/**/*.ts --coverage.thresholds.lines=80 --coverage.clean=false --coverage.reportsDirectory=../../.scratch/coverage/wallet-auth"
+    "test:coverage": "vitest run --exclude test/db.test.ts --coverage --coverage.include=src/**/*.ts --coverage.exclude=src/repository.ts --coverage.thresholds.lines=80 --coverage.clean=false --coverage.reportsDirectory=../../.scratch/coverage/wallet-auth",
+    "test:db": "vitest run test/db.test.ts --coverage --coverage.include=src/repository.ts --coverage.thresholds.lines=80 --coverage.clean=false --coverage.reportsDirectory=../../.scratch/coverage/wallet-auth-db"
   },
   "dependencies": {
-    "@sd-jwt/sd-jwt-vc": "0.25.1",
-    "@sd-jwt/core": "0.25.1",
     "@owf/crypto": "0.9.0",
-    "jose": "6.2.19"
+    "@sd-jwt/core": "0.25.1",
+    "@sd-jwt/sd-jwt-vc": "0.25.1",
+    "fastify": "5.12.8",
+    "jose": "6.2.19",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1"
   }
 }
