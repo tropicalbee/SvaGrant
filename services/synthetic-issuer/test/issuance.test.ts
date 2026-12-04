@@ -18,6 +18,7 @@ const issuer = "https://issuer.synthetic.test";
 const now = new Date("2026-12-04T00:00:00Z");
 const apps: Awaited<ReturnType<typeof buildIssuerApp>>[] = [];
 const claimNames = [
+  "identity_number",
   "full_name",
   "date_of_birth",
   "residential_address",
@@ -33,7 +34,7 @@ const privateValues = [
   "TEST_PRIVATE_REGION_4D17",
   "1964-05-12",
   "1996-09-23",
-  "female",
+  '"gender":"F"',
   "TEST_PRIVATE_EXTRA",
   "TEST_PRIVATE_HOLDER_METADATA",
   "TEST_PRIVATE_MALFORMED",
@@ -46,6 +47,9 @@ async function appAt(clock = now, logStream?: Writable) {
     issuer,
     clock: () => clock,
     logStream,
+    profilesFile: fileURLToPath(
+      new URL("../../../fixtures/identities.test.json", import.meta.url),
+    ),
   });
   apps.push(app);
   return app;
@@ -150,15 +154,15 @@ test.each(["meera", "tara"])(
     });
     const fixtures = JSON.parse(
       await readFile(
-        new URL("../../../fixtures/identities.json", import.meta.url),
+        new URL("../../../fixtures/identities.test.json", import.meta.url),
         "utf8",
       ),
     ) as Record<string, Record<string, unknown>>;
     for (const name of claimNames)
       expect(
-        result.payload[name] === fixtures[profileId]![name],
+        result.payload[name],
         `${name} matches the independent fixture`,
-      ).toBe(true);
+      ).toEqual(fixtures[profileId]![name]);
     expect(result.payload.age_over_18).toBe(true);
     expect(result.payload.exp! - result.payload.iat!).toBe(30 * 24 * 60 * 60);
     const jwt = credential.split("~")[0]!;
@@ -183,7 +187,7 @@ test.each(["meera", "tara"])(
     expect(disclosures.map((disclosure) => disclosure[1]).sort()).toEqual(
       [...claimNames].sort(),
     );
-    expect(disclosures).toHaveLength(6);
+    expect(disclosures).toHaveLength(7);
   },
 );
 

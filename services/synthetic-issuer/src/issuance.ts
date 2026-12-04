@@ -1,22 +1,15 @@
-import { readFile } from "node:fs/promises";
-
 import { ES256, generateSalt, hasher } from "@owf/crypto";
 import { SdJwtVcInstance } from "@sd-jwt/sd-jwt-vc";
 import type { FastifyInstance } from "fastify";
 import type { JWK } from "jose";
 
-interface DemoProfile {
-  full_name: string;
-  date_of_birth: string;
-  residential_address: string;
-  gender: string;
-  residency_region: string;
-}
+import { loadProfiles } from "./profiles.js";
 
 interface IssuanceOptions {
   issuer: string;
   credentialTtlSeconds: number;
   clock: () => Date;
+  profilesFile?: string;
 }
 
 interface IssuanceRequest {
@@ -25,6 +18,7 @@ interface IssuanceRequest {
 }
 
 const claims = [
+  "identity_number",
   "full_name",
   "date_of_birth",
   "residential_address",
@@ -56,28 +50,7 @@ export async function registerIssuance(
     options.credentialTtlSeconds <= 0
   )
     throw new Error("Invalid issuer configuration");
-  let profiles: Record<string, DemoProfile>;
-  try {
-    profiles = JSON.parse(
-      await readFile(
-        new URL("../../../fixtures/identities.json", import.meta.url),
-        "utf8",
-      ),
-    ) as Record<string, DemoProfile>;
-    for (const name of ["meera", "tara"]) {
-      const profile = profiles[name];
-      if (
-        !profile ||
-        !/^\d{4}-\d{2}-\d{2}$/.test(profile.date_of_birth) ||
-        new Date(`${profile.date_of_birth}T00:00:00Z`)
-          .toISOString()
-          .slice(0, 10) !== profile.date_of_birth
-      )
-        throw new Error("Invalid profile date");
-    }
-  } catch {
-    throw new Error("Invalid synthetic identity fixtures");
-  }
+  const profiles = await loadProfiles(options.profilesFile);
   const sdjwt = new SdJwtVcInstance({
     hasher,
     saltGenerator: generateSalt,
@@ -156,6 +129,7 @@ export async function registerIssuance(
           iat,
           exp: iat + options.credentialTtlSeconds,
           cnf: { jwk: holderKey },
+          identity_number: profile.identity_number,
           full_name: profile.full_name,
           date_of_birth: profile.date_of_birth,
           residential_address: profile.residential_address,

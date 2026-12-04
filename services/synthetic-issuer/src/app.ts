@@ -11,6 +11,7 @@ export interface IssuerAppOptions {
   issuer?: string;
   credentialTtlSeconds?: number;
   clock?: () => Date;
+  profilesFile?: string;
 }
 
 export async function buildIssuerApp(options: IssuerAppOptions) {
@@ -110,6 +111,7 @@ export async function buildIssuerApp(options: IssuerAppOptions) {
     issuer: options.issuer ?? "https://issuer.synthetic.test",
     credentialTtlSeconds: options.credentialTtlSeconds ?? 30 * 24 * 60 * 60,
     clock: options.clock ?? (() => new Date()),
+    profilesFile: options.profilesFile,
   });
   return app;
 }

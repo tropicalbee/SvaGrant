@@ -1,20 +1,40 @@
 {
   "meera": {
     "credential_type": "demo.identity.v1",
-    "full_name": "Meera Demo TEST_PRIVATE_NAME_7F2A",
+    "identity_number": "234567890125",
+    "full_name": "Meera Raman",
     "date_of_birth": "1964-05-12",
-    "residential_address": "Synthetic Address TEST_PRIVATE_ADDRESS_9C31",
-    "gender": "female",
-    "residency_region": "Demo Region TEST_PRIVATE_REGION_4D17",
+    "residential_address": {
+      "care_of": "C/O R. Raman",
+      "house": "24",
+      "street": "Jasmine Street",
+      "locality": "Adyar",
+      "vtc": "Chennai",
+      "district": "Chennai",
+      "state": "Tamil Nadu",
+      "pincode": "600020"
+    },
+    "gender": "F",
+    "residency_region": "Tamil Nadu",
     "age_over_18": true
   },
   "tara": {
     "credential_type": "demo.identity.v1",
-    "full_name": "Tara Demo TEST_PRIVATE_NAME_8B3C",
+    "identity_number": "345678901239",
+    "full_name": "Tara Raman",
     "date_of_birth": "1996-09-23",
-    "residential_address": "Synthetic Address TEST_PRIVATE_ADDRESS_A245",
-    "gender": "female",
-    "residency_region": "Demo Region TEST_PRIVATE_REGION_4D17",
+    "residential_address": {
+      "care_of": "D/O Meera Raman",
+      "house": "24",
+      "street": "Jasmine Street",
+      "locality": "Adyar",
+      "vtc": "Chennai",
+      "district": "Chennai",
+      "state": "Tamil Nadu",
+      "pincode": "600020"
+    },
+    "gender": "F",
+    "residency_region": "Tamil Nadu",
     "age_over_18": true
   }
 }

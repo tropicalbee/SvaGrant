@@ -55,6 +55,9 @@ export async function issuedFixture(clock = now): Promise<CredentialFixture> {
   const app = await buildIssuerApp({
     keyDirectory: await mkdtemp(join(scratch, "P1-VERIFIER-CORE-")),
     issuer: issuerId,
+    profilesFile: fileURLToPath(
+      new URL("../../../fixtures/identities.test.json", import.meta.url),
+    ),
     clock: () => clock,
     logStream,
   });
