@@ -55,6 +55,18 @@ Pop-Location
 
 Use a new, empty `--basetemp` directory for every manual pytest run. The npm Python-test script chooses a timestamped directory automatically. Pytest's cache plugin is disabled because pytest 9.2.0 rejects the configured relative cache path; `--lf` and `--ff` are unavailable.
 
+## Local database
+
+`infra/docker-compose.yml` runs one PostgreSQL 18 server with a separate database and login role for each trust domain: gateway, issuer, wallet-auth, hospital and attendant. Each role can reach only its own database. Set `POSTGRES_PASSWORD` and the five `DB_PASSWORD_*` values in `.env` first; each needs at least 16 characters, and Compose refuses to start without them.
+
+```powershell
+docker compose -f infra/docker-compose.yml --env-file .env up -d --wait
+npm.cmd run test:infra
+docker compose -f infra/docker-compose.yml --env-file .env stop
+```
+
+`test:infra` needs Docker and a running stack, so it is not part of `check:full`. Set `SVAGRANT_ENV_FILE` to test against a different env file. The roles and databases are created only when the data volume is empty, so changing them later means removing the `svagrant_pgdata` volume. The port is published on `127.0.0.1` only. Passwords sit in the container environment, where `docker inspect` can read them; that is acceptable for local development only.
+
 ## Repository layout
 
 ```text

@@ -16,6 +16,7 @@
     "python:lint": ".venv\\Scripts\\python.exe -m ruff check python/gateway",
     "python:test": "node -e \"const {spawnSync}=require('node:child_process');const r=spawnSync('.venv/Scripts/python.exe',['-m','pytest','-c','python/gateway/pyproject.toml','python/gateway/tests','--cov=svagrant_gateway','--cov-fail-under=80','--basetemp','.scratch/pytest-runs/check-'+Date.now()],{stdio:'inherit',env:{...process.env,COVERAGE_FILE:'.scratch/coverage/gateway/.coverage'}});process.exit(r.status??1)\"",
     "python:audit": ".venv\\Scripts\\python.exe -m uv --cache-dir .scratch/uv-cache --quiet export --project python/gateway --locked --no-emit-project --format requirements-txt --output-file .scratch/gateway-audit-requirements.txt && .venv\\Scripts\\python.exe -m pip_audit --requirement .scratch/gateway-audit-requirements.txt --require-hashes --disable-pip --cache-dir .scratch/pip-audit-cache",
+    "test:infra": ".venv\\Scripts\\python.exe -m pytest -c infra/tests/pytest.ini infra/tests",
     "check:fast": "npm run typecheck && npm run lint && npm run format:check",
     "check:task": "npm run test:coverage && npm run python:test && npm audit --audit-level=high && npm run python:audit",
     "check:full": "npm run check:fast && npm run check:task"

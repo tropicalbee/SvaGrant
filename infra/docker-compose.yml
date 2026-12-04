@@ -1,0 +1,35 @@
+name: svagrant
+
+services:
+  db:
+    image: postgres:18.7-alpine3.24@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    command:
+      - postgres
+      - -c
+      - hba_file=/etc/svagrant/pg_hba.conf
+      - -c
+      - password_encryption=scram-sha-256
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      DB_PASSWORD_GATEWAY: ${DB_PASSWORD_GATEWAY:?set DB_PASSWORD_GATEWAY in .env}
+      DB_PASSWORD_ISSUER: ${DB_PASSWORD_ISSUER:?set DB_PASSWORD_ISSUER in .env}
+      DB_PASSWORD_WALLET_AUTH: ${DB_PASSWORD_WALLET_AUTH:?set DB_PASSWORD_WALLET_AUTH in .env}
+      DB_PASSWORD_HOSPITAL: ${DB_PASSWORD_HOSPITAL:?set DB_PASSWORD_HOSPITAL in .env}
+      DB_PASSWORD_ATTENDANT: ${DB_PASSWORD_ATTENDANT:?set DB_PASSWORD_ATTENDANT in .env}
+    ports:
+      - "127.0.0.1:${SVAGRANT_DB_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./db/pg_hba.conf:/etc/svagrant/pg_hba.conf:ro
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # TCP only: the init server listens on the socket alone, so this stays
+      # unhealthy until the init scripts have finished. pg_isready sends no
+      # password; a role with a host rule avoids a FATAL log line per probe.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "gateway_app", "-d", "svagrant_gateway"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  pgdata:
