@@ -59,6 +59,8 @@ Use a new, empty `--basetemp` directory for every manual pytest run. The npm Pyt
 
 `infra/docker-compose.yml` runs one PostgreSQL 18 server with a separate database and login role for each trust domain: gateway, issuer, wallet-auth, hospital and attendant. Each role can reach only its own database. Set `POSTGRES_PASSWORD` and the five `DB_PASSWORD_*` values in `.env` first; each needs at least 16 characters, and Compose refuses to start without them.
 
+For the infra tests, values must be plain, unquoted or simply quoted, with no `$` interpolation, escape sequences or inline comments.
+
 ```powershell
 docker compose -f infra/docker-compose.yml --env-file .env up -d --wait
 npm.cmd run test:infra

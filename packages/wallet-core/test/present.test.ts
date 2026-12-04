@@ -73,6 +73,9 @@ beforeAll(async () => {
   issuer = await buildIssuerApp({
     keyDirectory: await mkdtemp(join(scratch, "P1-WALLET-PRESENT-")),
     issuer: issuerUrl,
+    profilesFile: fileURLToPath(
+      new URL("../../../fixtures/identities.test.json", import.meta.url),
+    ),
     logStream: new Writable({
       write(_chunk, _encoding, callback) {
         callback();
@@ -187,7 +190,7 @@ test("WP-02: every disclosure is approved and withheld marker values appear nowh
   ]);
   const profiles = JSON.parse(
     await readFile(
-      new URL("../../../fixtures/identities.json", import.meta.url),
+      new URL("../../../fixtures/identities.test.json", import.meta.url),
       "utf8",
     ),
   ) as Record<string, Record<string, unknown>>;
@@ -240,12 +243,21 @@ test("WP-05: only an own-property trusted verifier destination receives one post
             : input.url,
       init,
     });
-    return Promise.resolve(new Response(null, { status: 204 }));
+    return Promise.resolve(
+      Response.json({ result: "VERIFIED" }, { status: 200 }),
+    );
   };
+  const challengeRef = crypto.randomUUID();
   const trusted = { hospital: "https://hospital.synthetic.test/verify" };
   for (const id of ["unknown", "https://attacker.invalid/verify", "toString"]) {
     await expect(
-      sendPresentation("synthetic-presentation", id, trusted, fetchImpl),
+      sendPresentation(
+        "synthetic-presentation",
+        id,
+        trusted,
+        challengeRef,
+        fetchImpl,
+      ),
     ).rejects.toThrow("Unable to send presentation");
   }
   expect(calls).toEqual([]);
@@ -254,16 +266,20 @@ test("WP-05: only an own-property trusted verifier destination receives one post
       "synthetic-presentation",
       "hospital",
       trusted,
+      challengeRef,
       fetchImpl,
     ),
-  ).toEqual({ status: 204 });
+  ).toEqual({ status: 200, result: "VERIFIED" });
   expect(calls).toHaveLength(1);
   expect(calls[0]!.url).toBe(trusted.hospital);
   expect(calls[0]!.init).toMatchObject({
     method: "POST",
     redirect: "error",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ presentation: "synthetic-presentation" }),
+    body: JSON.stringify({
+      challenge_ref: challengeRef,
+      presentation: "synthetic-presentation",
+    }),
   });
 });
 
@@ -339,6 +355,7 @@ test("WP-03: lock and re-unlock cancels pending issuance before any credential i
 });
 
 test("WP-05: redirects invalid destinations and transport errors fail with fixed messages", async () => {
+  const challengeRef = crypto.randomUUID();
   const redirect: typeof fetch = () =>
     Promise.resolve(
       new Response(null, {
@@ -351,6 +368,7 @@ test("WP-05: redirects invalid destinations and transport errors fail with fixed
       "synthetic-presentation",
       "hospital",
       { hospital: "https://hospital.synthetic.test/verify" },
+      challengeRef,
       redirect,
     ),
   ).rejects.toThrow("Unable to send presentation");
@@ -364,6 +382,7 @@ test("WP-05: redirects invalid destinations and transport errors fail with fixed
       "synthetic-presentation",
       "hospital",
       { hospital: "file:///private" },
+      challengeRef,
       failing,
     ),
   ).rejects.toThrow("Unable to send presentation");
@@ -373,8 +392,75 @@ test("WP-05: redirects invalid destinations and transport errors fail with fixed
       "synthetic-presentation",
       "hospital",
       { hospital: "https://hospital.synthetic.test/verify" },
+      challengeRef,
       failing,
     ),
   ).rejects.toThrow("Unable to send presentation");
   expect(calls).toBe(1);
+});
+
+test("WP-05: the challenge reference is checked and sent with the presentation", async () => {
+  const trusted = { hospital: "https://hospital.synthetic.test/verify" };
+  const bodies: unknown[] = [];
+  const reply =
+    (body: unknown, status = 200): typeof fetch =>
+    (_input, init) => {
+      bodies.push(JSON.parse(init?.body as string));
+      return Promise.resolve(Response.json(body, { status }));
+    };
+  for (const bad of [
+    "",
+    "not-a-uuid",
+    "TEST_PRIVATE_REF",
+    `${crypto.randomUUID()}x`,
+  ]) {
+    await expect(
+      sendPresentation(
+        "synthetic-presentation",
+        "hospital",
+        trusted,
+        bad,
+        reply({ result: "VERIFIED" }),
+      ),
+    ).rejects.toThrow("Unable to send presentation");
+  }
+  expect(bodies).toEqual([]);
+  const challengeRef = crypto.randomUUID();
+  expect(
+    await sendPresentation(
+      "synthetic-presentation",
+      "hospital",
+      trusted,
+      challengeRef,
+      reply({ result: "REJECTED" }),
+    ),
+  ).toEqual({ status: 200, result: "REJECTED" });
+  expect(bodies).toEqual([
+    { challenge_ref: challengeRef, presentation: "synthetic-presentation" },
+  ]);
+});
+
+test("WP-05: a verifier reply other than VERIFIED or REJECTED throws", async () => {
+  const trusted = { hospital: "https://hospital.synthetic.test/verify" };
+  const challengeRef = crypto.randomUUID();
+  const replies: Response[] = [
+    Response.json({ result: "OK" }),
+    Response.json({ result: "verified" }),
+    Response.json({}),
+    Response.json("VERIFIED"),
+    Response.json(null),
+    new Response("not json", { status: 200 }),
+    new Response(null, { status: 204 }),
+    Response.json({ error: "TEST_PRIVATE_VERIFIER_TEXT" }, { status: 502 }),
+  ];
+  for (const response of replies)
+    await expect(
+      sendPresentation(
+        "synthetic-presentation",
+        "hospital",
+        trusted,
+        challengeRef,
+        () => Promise.resolve(response),
+      ),
+    ).rejects.toThrow("Unable to send presentation");
 });

@@ -117,16 +117,21 @@ export async function buildPresentation(
   );
 }
 
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function sendPresentation(
   presentation: string,
   verifierId: string,
   trusted: Readonly<Record<string, string>>,
+  challengeRef: string,
   fetchImpl: typeof fetch = fetch,
-): Promise<{ status: number }> {
+): Promise<{ status: number; result: "VERIFIED" | "REJECTED" }> {
   try {
     if (
       typeof presentation !== "string" ||
       !presentation ||
+      typeof challengeRef !== "string" ||
+      !uuid.test(challengeRef) ||
       !Object.hasOwn(trusted, verifierId)
     )
       throw new Error("Invalid presentation destination");
@@ -135,14 +140,21 @@ export async function sendPresentation(
       method: "POST",
       redirect: "error",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ presentation }),
+      body: JSON.stringify({ challenge_ref: challengeRef, presentation }),
     });
     if (
       response.redirected ||
       (response.status >= 300 && response.status < 400)
     )
       throw new Error("Redirect refused");
-    return { status: response.status };
+    const body: unknown = await response.json();
+    const result =
+      body !== null && typeof body === "object" && !Array.isArray(body)
+        ? (body as { result?: unknown }).result
+        : undefined;
+    if (result !== "VERIFIED" && result !== "REJECTED")
+      throw new Error("Invalid verifier reply");
+    return { status: response.status, result };
   } catch {
     throw new Error("Unable to send presentation");
   }

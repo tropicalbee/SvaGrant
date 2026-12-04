@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Writable } from "node:stream";
 
 import Fastify, {
@@ -7,9 +7,19 @@ import Fastify, {
   type HookHandlerDoneFunction,
 } from "fastify";
 
+import { SignJWT } from "jose";
+
+import type { GatewayConfig } from "./config.js";
+import {
+  createGatewayClient,
+  GatewayRefusal,
+  UpstreamError,
+} from "./gateway.js";
 import { hashPassword, verifyPassword } from "./passwords.js";
-import { activeSession } from "./policy.js";
+import { activeSession, freshReauth } from "./policy.js";
 import type { Repository } from "./repository.js";
+
+export type { GatewayConfig } from "./config.js";
 
 export const tokenHash = (token: string): string =>
   createHash("sha256").update(token).digest("hex");
@@ -31,7 +41,32 @@ const errors = {
   404: errorSchema,
   500: errorSchema,
 };
+const objectError = {
+  type: "object",
+  additionalProperties: false,
+  required: ["error"],
+  properties: {
+    error: {
+      type: "object",
+      additionalProperties: false,
+      required: ["code", "message"],
+      properties: { code: { type: "string" }, message: { type: "string" } },
+    },
+  },
+};
+const objectErrors = Object.fromEntries(
+  [400, 401, 403, 404, 409, 422, 500, 502].map((status) => [
+    status,
+    objectError,
+  ]),
+);
+const uuidPattern =
+  "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$";
+const nullableString = { type: ["string", "null"] };
 const string = { type: "string" };
+// The gateway-facing routes use the structured error body; earlier routes keep theirs.
+const structured = (url: string) =>
+  /^\/v1\/(gateway-assertions|consents\/)/.test(url.split("?")[0]!);
 const password = { type: "string", minLength: 1, maxLength: 256 };
 // One process-local dummy hash uses the same parameters as real account hashes.
 // Every login awaits initialization and performs exactly one password check.
@@ -50,6 +85,7 @@ export function buildWalletAuthApp(options: {
   repository: Repository;
   now?: () => Date;
   logStream?: Writable;
+  gateway?: GatewayConfig;
 }) {
   const { repository } = options;
   const app = Fastify({
@@ -83,16 +119,22 @@ export function buildWalletAuthApp(options: {
     );
     return match ? tokenHash(match[1]!) : undefined;
   }
-  app.setErrorHandler((error, _request, reply) => {
+  app.setErrorHandler((error, request, reply) => {
     const code =
       error instanceof Error && "statusCode" in error
         ? error.statusCode
         : undefined;
     const status =
       typeof code === "number" && code >= 400 && code < 500 ? code : 500;
-    return reply
-      .code(status)
-      .send({ error: status === 500 ? "INTERNAL_ERROR" : "INVALID_REQUEST" });
+    const label = status === 500 ? "INTERNAL_ERROR" : "INVALID_REQUEST";
+    if (structured(request.url))
+      return reply.code(status).send({
+        error: {
+          code: label,
+          message: status === 500 ? "Internal error" : "Invalid request",
+        },
+      });
+    return reply.code(status).send({ error: label });
   });
   app.setNotFoundHandler((_request, reply) =>
     reply.code(404).send({ error: "NOT_FOUND" }),
@@ -294,5 +336,205 @@ export function buildWalletAuthApp(options: {
       return reply.code(201).send({ approvalEventId: result.approvalEventId });
     },
   );
+
+  if (options.gateway) registerGatewayRoutes(options.gateway);
   return app;
+
+  function registerGatewayRoutes(config: GatewayConfig) {
+    const gateway = createGatewayClient(config);
+    const fail = (
+      reply: FastifyReply,
+      status: number,
+      code: string,
+      message: string,
+    ) => reply.code(status).send({ error: { code, message } });
+    const upstream = (reply: FastifyReply) =>
+      fail(reply, 502, "UPSTREAM_ERROR", "Upstream request failed");
+    const invalidSession = (reply: FastifyReply) =>
+      fail(reply, 401, "SESSION_INVALID", "Session invalid");
+    // The account comes only from the bearer session, never from the request.
+    async function sessionAccount(request: FastifyRequest) {
+      const hash = bearer(request);
+      const session = hash ? await repository.findSession(hash) : undefined;
+      const now = clock();
+      if (!activeSession(session, now)) return undefined;
+      return { accountId: session.accountId, session, now };
+    }
+
+    app.post(
+      "/v1/gateway-assertions",
+      {
+        preValidation: optionalEmptyBody,
+        schema: {
+          querystring: emptyObject,
+          body: emptyObject,
+          response: {
+            ...objectErrors,
+            200: {
+              type: "object",
+              additionalProperties: false,
+              required: ["assertion"],
+              properties: { assertion: string },
+            },
+          },
+        },
+      },
+      async (request, reply) => {
+        const context = await sessionAccount(request);
+        if (!context) return invalidSession(reply);
+        const iat = Math.floor(context.now.getTime() / 1000);
+        const assertion = await new SignJWT({})
+          .setProtectedHeader({ alg: "ES256", kid: config.kid })
+          .setIssuer("wallet-auth")
+          .setAudience("svagrant-gateway")
+          .setSubject(context.accountId)
+          .setJti(randomUUID())
+          .setIssuedAt(iat)
+          .setExpirationTime(iat + 60)
+          .sign(config.signingKey);
+        return { assertion };
+      },
+    );
+
+    app.get(
+      "/v1/consents/pending",
+      {
+        schema: {
+          querystring: emptyObject,
+          response: {
+            ...objectErrors,
+            200: {
+              type: "object",
+              additionalProperties: false,
+              required: ["items", "next_cursor"],
+              properties: {
+                items: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    additionalProperties: false,
+                    required: [
+                      "request_id",
+                      "workflow_id",
+                      "service_id",
+                      "purpose",
+                      "requested_claims",
+                      "policy_version",
+                      "verifier_challenge_ref",
+                      "status",
+                      "expires_at",
+                      "audience",
+                    ],
+                    properties: {
+                      request_id: string,
+                      workflow_id: string,
+                      service_id: string,
+                      purpose: string,
+                      requested_claims: { type: "array", items: string },
+                      policy_version: string,
+                      verifier_challenge_ref: string,
+                      status: string,
+                      expires_at: string,
+                      audience: string,
+                    },
+                  },
+                },
+                next_cursor: nullableString,
+              },
+            },
+          },
+        },
+      },
+      async (request, reply) => {
+        const context = await sessionAccount(request);
+        if (!context) return invalidSession(reply);
+        try {
+          return await gateway.pending(context.accountId);
+        } catch {
+          return upstream(reply);
+        }
+      },
+    );
+
+    app.post<{
+      Params: { requestId: string };
+      Body: { decision: "APPROVED" | "REJECTED"; approved_claims: string[] };
+    }>(
+      "/v1/consents/:requestId/decision",
+      {
+        schema: {
+          querystring: emptyObject,
+          params: {
+            type: "object",
+            additionalProperties: false,
+            required: ["requestId"],
+            properties: { requestId: { type: "string", pattern: uuidPattern } },
+          },
+          body: {
+            type: "object",
+            additionalProperties: false,
+            required: ["decision", "approved_claims"],
+            properties: {
+              decision: { type: "string", enum: ["APPROVED", "REJECTED"] },
+              approved_claims: {
+                type: "array",
+                maxItems: 32,
+                items: { type: "string", pattern: "^[a-z][a-z0-9_-]{0,63}$" },
+              },
+            },
+          },
+          response: {
+            ...objectErrors,
+            200: {
+              type: "object",
+              additionalProperties: false,
+              required: [
+                "request_id",
+                "status",
+                "challenge_ref",
+                "nonce",
+                "audience",
+                "expires_at",
+              ],
+              properties: {
+                request_id: string,
+                status: string,
+                challenge_ref: nullableString,
+                nonce: nullableString,
+                audience: nullableString,
+                expires_at: nullableString,
+              },
+            },
+          },
+        },
+      },
+      async (request, reply) => {
+        const context = await sessionAccount(request);
+        if (!context) return invalidSession(reply);
+        if (
+          request.body.decision === "APPROVED" &&
+          !freshReauth(context.session, context.now)
+        )
+          return fail(
+            reply,
+            403,
+            "REAUTH_REQUIRED",
+            "Reauthentication required",
+          );
+        try {
+          return await gateway.decide(request.params.requestId, {
+            wallet_account_ref: context.accountId,
+            wallet_event_ref: randomUUID(),
+            decision: request.body.decision,
+            approved_claims: request.body.approved_claims,
+          });
+        } catch (error) {
+          if (error instanceof GatewayRefusal)
+            return fail(reply, error.status, error.code, error.fixedMessage);
+          if (error instanceof UpstreamError) return upstream(reply);
+          throw error;
+        }
+      },
+    );
+  }
 }

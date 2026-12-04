@@ -16,6 +16,14 @@ export function activeSession(
   );
 }
 
+export function freshReauth(session: Session, now: Date): boolean {
+  return (
+    !!session.reauthenticatedAt &&
+    now.getTime() - session.reauthenticatedAt.getTime() <= 300000 &&
+    session.reauthenticatedAt.getTime() <= now.getTime()
+  );
+}
+
 export function approvalError(
   session: Session | undefined,
   request: ApprovalRequest | undefined,
@@ -29,11 +37,6 @@ export function approvalError(
   )
     return "REQUEST_NOT_FOUND";
   if (session.accountId !== request.subjectAccountId) return "NOT_SUBJECT";
-  if (
-    !session.reauthenticatedAt ||
-    now.getTime() - session.reauthenticatedAt.getTime() > 300000 ||
-    session.reauthenticatedAt.getTime() > now.getTime()
-  )
-    return "REAUTH_REQUIRED";
+  if (!freshReauth(session, now)) return "REAUTH_REQUIRED";
   return undefined;
 }
