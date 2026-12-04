@@ -50,7 +50,7 @@ npm.cmd test
 npm.cmd run format
 ```
 
-`check:fast` runs TypeScript checking, ESLint, Ruff, and format checks. `check:task` runs workspace tests with an 80% line-coverage floor, gateway tests with the same floor, npm audit at high severity, and pip-audit against the gateway lock export. `check:fast` also runs `secrets:scan`, which scans every commit with gitleaks. Run `npm.cmd run secrets:staged` before a commit to scan only the staged changes. Known false positives go in `.gitleaksignore` by fingerprint. A failing command stops the check. Coverage and audit artifacts go under `.scratch`.
+`check:fast` runs TypeScript checking, ESLint, Ruff, and format checks. `check:task` runs workspace tests with an 80% line-coverage floor, gateway tests with the same floor, npm audit at high severity, and pip-audit against the gateway lock export. `check:fast` also runs `secrets:scan`, which scans every commit with gitleaks. Run `git config core.hooksPath .githooks` once, and every `git commit` then scans the staged changes and stops on a secret. `npm.cmd run secrets:staged` runs the same scan by hand. Known false positives go in `.gitleaksignore` by fingerprint. A failing command stops the check. Coverage and audit artifacts go under `.scratch`.
 
 To check the Python project directly:
 

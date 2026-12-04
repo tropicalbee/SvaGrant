@@ -1,0 +1,3 @@
+#!/bin/sh
+# Blocks a commit when gitleaks finds a secret in the staged changes.
+exec ./.venv/Scripts/gitleaks.exe git --pre-commit --staged --redact --no-banner
