@@ -1,0 +1,28 @@
+policy_id: hospital-patient-registration
+version: 1.0.0
+service_id: demo-hospital
+operation: book_appointment
+purpose: patient_registration
+credential_type: demo.identity.v1
+credential_requirements:
+  required_claims:
+    - full_name
+    - date_of_birth
+  prohibited_claims:
+    - residential_address
+    - gender
+    - identity_number
+    - biometric_data
+delegation:
+  max_executions: 1
+  requires_explicit_approval: true
+  subject_role: workflow_owner
+  ttl_seconds: 900
+consent:
+  ttl_seconds: 900
+verification:
+  accepted_issuers:
+    - https://issuer.synthetic.test
+  holder_binding_required: true
+alternatives:
+  - assisted_manual_registration
