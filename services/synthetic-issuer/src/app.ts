@@ -107,6 +107,7 @@ export async function buildIssuerApp(options: IssuerAppOptions) {
     },
     (_request, reply) => reply.send({ keys: [publicJwk] }),
   );
+  app.get("/healthz", () => ({ status: "ok" }));
   await registerIssuance(app, privateJwk, {
     issuer: options.issuer ?? "https://issuer.synthetic.test",
     credentialTtlSeconds: options.credentialTtlSeconds ?? 30 * 24 * 60 * 60,

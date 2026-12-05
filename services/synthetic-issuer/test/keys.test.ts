@@ -36,6 +36,13 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.close();
 });
 
+test("PRIV-01 health endpoint returns only fixed public status", async () => {
+  const app = await build(await freshKeyDirectory());
+  const response = await app.inject({ method: "GET", url: "/healthz" });
+  expect(response.statusCode).toBe(200);
+  expect(response.json()).toEqual({ status: "ok" });
+});
+
 test("JWKS returns exactly one ES256 public key with a development kid", async () => {
   const app = await build(await freshKeyDirectory());
   const response = await app.inject({
