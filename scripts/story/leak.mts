@@ -1,0 +1,41 @@
+export interface AgentResponse {
+  body: string;
+  headers: Record<string, string>;
+}
+
+function expanded(value: unknown): string[] {
+  if (typeof value === "string") {
+    const result = [value];
+    try {
+      const parsed: unknown = JSON.parse(value);
+      if (parsed !== value) result.push(...expanded(parsed));
+    } catch {
+      /* Ordinary strings need no decoding. */
+    }
+    return result;
+  }
+  if (value && typeof value === "object")
+    return Object.entries(value).flatMap(([key, child]) => [
+      key,
+      ...expanded(child),
+    ]);
+  return [];
+}
+
+export function scanTranscript(
+  responses: AgentResponse[],
+  forbiddenValues: string[],
+): void {
+  const needles = ["service_subject_ref", ...forbiddenValues.filter(Boolean)];
+  for (const response of responses) {
+    const values = [...expanded(response.body), ...expanded(response.headers)];
+    if (
+      values.some((value) =>
+        needles.some((needle) =>
+          needle.length < 4 ? value === needle : value.includes(needle),
+        ),
+      )
+    )
+      throw new Error("Agent privacy check failed");
+  }
+}

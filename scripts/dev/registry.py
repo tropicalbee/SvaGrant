@@ -1,0 +1,42 @@
+"""Write private development copies; never change reviewed registry files."""
+
+import json
+import sys
+from pathlib import Path
+
+import yaml
+
+
+def main() -> None:
+    data = json.load(sys.stdin)
+    destination = Path(data["directory"]) / "registry" / "services"
+    destination.mkdir(parents=True, exist_ok=True)
+    for source in Path("registry/services").glob("*.yaml"):
+        record = yaml.safe_load(source.read_text(encoding="utf-8"))
+        hospital = record["service_id"] == "demo-hospital"
+        origin = (
+            "http://hospital.svagrant.localhost:3003"
+            if hospital
+            else "http://attendant.svagrant.localhost:3004"
+        )
+        record["trusted_origin"] = origin
+        for field, path in (
+            ("verification_endpoint", "/verifications/challenges"),
+            ("execution_endpoint", "/operations/execute"),
+            ("status_endpoint", "/operations/status"),
+        ):
+            record[field] = origin + path
+        record["allowed_callbacks"] = [
+            data["env"]["SVAGRANT_HOSPITAL_GATEWAY_RECEIPT_URL"]
+        ]
+        record["receipt_public_jwk"] = data["hospital" if hospital else "attendant"]
+        from svagrant_gateway.registry.models import ServiceRecord
+
+        ServiceRecord.model_validate(record)
+        (destination / source.name).write_text(
+            yaml.safe_dump(record, sort_keys=False), encoding="utf-8"
+        )
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": true,
+    "rootDir": "..",
+    "outDir": "../.scratch/dev/build"
+  },
+  "include": [
+    "dev/**/*.mts",
+    "story/**/*.mts",
+    "../services/wallet-auth/src/server.ts"
+  ],
+  "exclude": ["**/test/**"]
+}
