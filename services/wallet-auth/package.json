@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "start": "npm run scripts:build --prefix ../.. && node ../../.scratch/dev/build/services/wallet-auth/src/server.js",
     "test": "vitest run --exclude test/db.test.ts",
     "typecheck": "tsc --project tsconfig.json",
     "lint": "eslint .",
