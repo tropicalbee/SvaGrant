@@ -1,0 +1,60 @@
+[project]
+name = "svagrant-mcp"
+version = "0.0.0"
+requires-python = ">=3.13,<3.14"
+dependencies = ["mcp==2.3.0", "httpx==0.29.0", "pydantic==2.14.4", "cryptography==51.0.0"]
+
+[dependency-groups]
+dev = ["pytest==9.2.0", "ruff==0.17.6", "pytest-cov==7.1.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "../agent/src"]
+addopts = "-p no:cacheprovider"
+norecursedirs = ["live"]
+
+[tool.ruff]
+target-version = "py313"
+cache-dir = "../../.scratch/ruff-cache-mcp"
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"
+
+[tool.coverage.run]
+source = ["svagrant_mcp"]
+data_file = "../../.scratch/coverage/mcp/.coverage"
+
+[tool.coverage.report]
+fail_under = 80
+
+# Keep shared .venv dependencies compatible with gateway and agent locks.
+[tool.uv]
+constraint-dependencies = [
+    "annotated-types==0.8.0",
+    "anyio==4.16.0",
+    "certifi==2026.11.20",
+    "cffi==2.1.1",
+    "click==8.5.1",
+    "colorama==0.4.6",
+    "coverage==7.18.0",
+    "h11==0.16.0",
+    "httpcore==1.0.9",
+    "idna==3.20",
+    "iniconfig==2.3.1",
+    "opentelemetry-api==1.45.3",
+    "packaging==26.4",
+    "pluggy==1.7.0",
+    "pycparser==3.12",
+    "pydantic-core==2.50.5",
+    "pygments==2.21.0",
+    "pyjwt==2.15.1",
+    "starlette==1.10.0",
+    "typing-extensions==4.16.0",
+    "typing-inspection==0.4.5",
+    "uvicorn==0.55.0",
+]
