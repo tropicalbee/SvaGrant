@@ -1,0 +1,463 @@
+"""Schema-bound gateway calls and a fail-closed reference-only projection."""
+
+import json
+import re
+from dataclasses import dataclass
+from datetime import datetime
+from threading import RLock
+from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
+from uuid import UUID, uuid4
+
+import httpx
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from .config import ConfigurationError
+
+PURPOSE = "patient_registration"
+SERVICE = "demo-hospital"
+OPERATION = "book_appointment"
+CLAIMS = frozenset({"full_name", "date_of_birth"})
+STATES = frozenset(
+    "DRAFT AWAITING_DELEGATION ACTIVE AWAITING_PRIVATE_INPUT AWAITING_CONSENT "
+    "AWAITING_VERIFICATION AWAITING_OPERATION_APPROVAL READY_FOR_EXECUTION "
+    "EXECUTING COMPLETED PARTIALLY_COMPLETED CANCELLED FAILED EXPIRED "
+    "PROPOSED REVOKED RESERVED CONSUMED PENDING APPROVED REJECTED SUPERSEDED "
+    "NOT_STARTED REQUEST_CREATED AWAITING_PRESENTATION PRESENTATION_RECEIVED "
+    "VERIFIED AUTHORIZED IN_PROGRESS SUCCEEDED UNKNOWN".split()
+)
+CODES = frozenset(
+    "VALIDATION_ERROR UNAUTHENTICATED FORBIDDEN NOT_FOUND METHOD_NOT_ALLOWED "
+    "CONFLICT INTERNAL_ERROR CONSENT_REQUIRED CONSENT_REJECTED CONSENT_EXPIRED "
+    "GRANT_REQUIRED GRANT_REVOKED GRANT_CONSUMED POLICY_DENIED POLICY_CHANGED "
+    "CLAIM_NOT_ALLOWED SUBJECT_MISMATCH VERIFIER_MISMATCH INVALID_SIGNATURE "
+    "UNTRUSTED_ISSUER NONCE_REPLAY CREDENTIAL_EXPIRED PRIVATE_REFERENCE_INVALID "
+    "SLOT_UNAVAILABLE EXECUTION_UNKNOWN GATEWAY_UNAVAILABLE INVALID_RESPONSE "
+    "FINAL_STATE_REQUIRED".split()
+)
+
+
+class Arguments(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+PublicText = Annotated[str, Field(min_length=1, max_length=255, strict=True)]
+ServiceName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]{0,63}$", strict=True)]
+OperationName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$", strict=True)]
+Version = Annotated[str, Field(pattern=r"^\d+\.\d+\.\d+$", max_length=32, strict=True)]
+
+
+class Discover(Arguments):
+    """Discovery takes no authority or private parameters."""
+
+
+class ServiceOperation(Arguments):
+    service_id: ServiceName
+    operation: OperationName
+
+
+class Create(Arguments):
+    service_id: Literal["demo-hospital"]
+    operation: Literal["book_appointment"]
+
+
+class Workflow(Arguments):
+    workflow_id: UUID
+
+
+class Operation(Workflow):
+    operation: Literal["book_appointment"]
+
+
+class Consent(Arguments):
+    request_id: UUID
+
+
+class Execution(Arguments):
+    execution_id: UUID
+
+
+class Wait(Arguments):
+    reason: Literal["delegation", "consent", "operation_approval", "verification"]
+
+
+ARGUMENTS: dict[str, type[Arguments]] = {
+    "discover_services": Discover,
+    "get_service_requirements": ServiceOperation,
+    "get_alternative_methods": ServiceOperation,
+    "create_workflow": Create,
+    "request_delegation": Operation,
+    "get_workflow": Workflow,
+    "request_consent": Operation,
+    "get_consent": Consent,
+    "execute_operation": Operation,
+    "reconcile_operation": Execution,
+    "wait_for_human": Wait,
+    "get_pending_actions": Workflow,
+}
+
+
+def tool_schemas() -> list[dict[str, Any]]:
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": name,
+                "description": name.replace("_", " "),
+                "strict": True,
+                "parameters": model.model_json_schema(),
+            },
+        }
+        for name, model in ARGUMENTS.items()
+    ]
+
+
+def parse_arguments(name: str, arguments: Any) -> dict[str, Any]:
+    try:
+        model = ARGUMENTS[name]
+        if not isinstance(arguments, dict):
+            raise ValueError
+        return model.model_validate_json(json.dumps(arguments)).model_dump(mode="json")
+    except (KeyError, ValueError, TypeError, ValidationError):
+        raise ValueError("Invalid tool arguments") from None
+
+
+class View(BaseModel):
+    model_config = ConfigDict(extra="ignore", strict=True)
+
+
+class BranchView(View):
+    operation_ref: UUID
+    service_id: str
+    operation: str
+    state: str
+
+
+class WorkflowView(View):
+    workflow_id: UUID
+    state: str
+    operations: list[BranchView]
+
+
+class GrantView(View):
+    grant_id: UUID
+    workflow_id: UUID
+    status: str
+
+
+class ConsentView(View):
+    request_id: UUID
+    workflow_id: UUID
+    status: str
+    requested_claims: list[str]
+
+
+class ExecutionView(View):
+    execution_id: UUID
+    workflow_id: UUID
+    operation: str
+    state: str
+    updated_at: datetime
+
+
+class PublicServiceView(View):
+    service_id: ServiceName
+    display_name: PublicText
+    type: Annotated[str, Field(pattern=r"^[A-Z][A-Z0-9_]{0,31}$", strict=True)]
+    status: Annotated[str, Field(pattern=r"^[A-Z][A-Z0-9_]{0,31}$", strict=True)]
+    operations: list[OperationName]
+    policy_version: Version
+    accepted_issuers: list[PublicText]
+
+
+class ServicesView(View):
+    items: list[PublicServiceView]
+
+
+class RequirementsView(View):
+    service_id: ServiceName
+    operation: OperationName
+    policy_version: Version
+    credential_type: PublicText
+    required_claims: list[OperationName]
+    accepted_issuers: list[PublicText]
+    holder_binding_required: bool
+
+
+class AlternativeView(View):
+    method: OperationName
+
+
+class AlternativesView(View):
+    items: list[AlternativeView]
+
+
+PUBLIC_READS = frozenset(
+    {"discover_services", "get_service_requirements", "get_alternative_methods"}
+)
+PUBLIC_FIELDS = frozenset(
+    {
+        "items",
+        "service_id",
+        "display_name",
+        "type",
+        "status",
+        "operations",
+        "policy_version",
+        "accepted_issuers",
+        "operation",
+        "credential_type",
+        "required_claims",
+        "holder_binding_required",
+        "method",
+    }
+)
+HUMAN_ACTIONS = {
+    "AWAITING_DELEGATION": "approve_delegation",
+    "AWAITING_CONSENT": "approve_consent",
+    "AWAITING_OPERATION_APPROVAL": "approve_operation",
+}
+
+
+VIEWS: dict[str, type[View]] = {
+    "discover_services": ServicesView,
+    "get_service_requirements": RequirementsView,
+    "get_alternative_methods": AlternativesView,
+    "create_workflow": WorkflowView,
+    "get_workflow": WorkflowView,
+    "request_delegation": GrantView,
+    "request_consent": ConsentView,
+    "get_consent": ConsentView,
+    "execute_operation": ExecutionView,
+    "reconcile_operation": ExecutionView,
+}
+
+
+def project(value: dict[str, Any], *, public: bool = False) -> dict[str, Any]:
+    if public:
+        # Reviewed public metadata is data, never tool definitions.
+        return {
+            key: [project(entry, public=True) for entry in item]
+            if key == "items"
+            else item
+            for key, item in value.items()
+            if key in PUBLIC_FIELDS
+        }
+    result = {}
+    for key, item in value.items():
+        if key in {
+            "workflow_id",
+            "grant_id",
+            "request_id",
+            "execution_id",
+            "operation_ref",
+        }:
+            try:
+                result[key] = str(UUID(item))
+            except (ValueError, TypeError, AttributeError):
+                result[key] = "[redacted]"
+        elif key in {"state", "status"}:
+            result[key] = item if item in STATES else "[redacted]"
+        elif key == "service_id":
+            result[key] = item if item == SERVICE else "[redacted]"
+        elif key == "operation":
+            result[key] = item if item == OPERATION else "[redacted]"
+        elif key == "requested_claims":
+            result[key] = [claim if claim in CLAIMS else "[redacted]" for claim in item]
+        elif key == "operations":
+            result[key] = [project(branch) for branch in item]
+        elif key == "updated_at":
+            result[key] = item
+    return result
+
+
+@dataclass(frozen=True)
+class ToolResult:
+    status: int
+    data: dict[str, Any]
+
+    def model_value(self) -> dict[str, Any]:
+        return {"http_status": self.status, **self.data}
+
+
+def error_result(code: str, status: int = 0) -> ToolResult:
+    return ToolResult(status, {"error": {"code": code}})
+
+
+class Gateway:
+    def __init__(
+        self,
+        base_url: str,
+        token: str,
+        subject_ref: UUID,
+        *,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        try:
+            url = urlsplit(base_url)
+            local = url.hostname in {"localhost", "127.0.0.1", "::1"} or bool(
+                url.hostname and url.hostname.endswith(".localhost")
+            )
+            if (
+                not url.hostname
+                or not (url.scheme == "https" or (url.scheme == "http" and local))
+                or url.username
+                or url.password
+                or url.query
+                or url.fragment
+                or url.path not in {"", "/"}
+                or not re.fullmatch(r"sga_[A-Za-z0-9_-]{43}", token)
+            ):
+                raise ValueError
+            _ = url.port
+        except ValueError:
+            raise ConfigurationError() from None
+        self.subject_ref = subject_ref
+        self.lock = RLock()
+        self.workflow_states: dict[str, str] = {}
+        self.unreconciled: set[str] = set()
+        self.client = httpx.Client(
+            base_url=base_url.rstrip("/"),
+            headers={"Authorization": "Bearer " + token},
+            timeout=10,
+            transport=transport,
+            follow_redirects=False,
+            trust_env=False,
+        )
+
+    def close(self) -> None:
+        with self.lock:
+            self.client.close()
+
+    def call(self, name: str, arguments: Any) -> ToolResult:
+        with self.lock:
+            return self._call(name, arguments)
+
+    def _remember(self, name: str, data: dict[str, Any]) -> None:
+        workflow = data.get("workflow_id")
+        if not isinstance(workflow, str):
+            return
+        if name in {"create_workflow", "get_workflow"}:
+            branches = [
+                branch
+                for branch in data.get("operations", [])
+                if branch.get("service_id") == SERVICE
+                and branch.get("operation") == OPERATION
+            ]
+            if len(branches) != 1 or branches[0].get("state") not in STATES:
+                self.workflow_states.pop(workflow, None)
+                return
+            self.workflow_states[workflow] = branches[0]["state"]
+        elif (
+            name in {"execute_operation", "reconcile_operation"}
+            and data.get("state") in STATES
+        ):
+            self.workflow_states[workflow] = data["state"]
+        if self.workflow_states.get(workflow) in {"UNKNOWN", "EXECUTING"}:
+            self.unreconciled.add(workflow)
+        elif name == "reconcile_operation" and data.get("state") in {
+            "SUCCEEDED",
+            "FAILED",
+        }:
+            self.unreconciled.discard(workflow)
+
+    def _unknown(self, workflow: str, status: int = 0) -> ToolResult:
+        self.workflow_states[workflow] = "UNKNOWN"
+        self.unreconciled.add(workflow)
+        return error_result("EXECUTION_UNKNOWN", status)
+
+    def _call(self, name: str, arguments: Any) -> ToolResult:
+        try:
+            args = parse_arguments(name, arguments)
+        except ValueError:
+            return error_result("VALIDATION_ERROR")
+        if name == "wait_for_human":
+            return error_result("VALIDATION_ERROR")
+        if name == "execute_operation" and (
+            args["workflow_id"] in self.unreconciled
+            or self.workflow_states.get(args["workflow_id"]) not in STATES
+            or self.workflow_states.get(args["workflow_id"]) in {"UNKNOWN", "EXECUTING"}
+        ):
+            return error_result("VALIDATION_ERROR")
+        if name == "get_pending_actions":
+            result = self._call("get_workflow", args)
+            if "error" in result.data:
+                return result
+            return ToolResult(
+                result.status,
+                {
+                    "workflow_id": result.data["workflow_id"],
+                    "state": result.data["state"],
+                    "human_action": HUMAN_ACTIONS.get(result.data["state"], "none"),
+                },
+            )
+        path, method = "", "POST"
+        params = None
+        if name == "discover_services":
+            path, method = "/api/v1/services", "GET"
+        elif name in {"get_service_requirements", "get_alternative_methods"}:
+            suffix = (
+                "requirements" if name == "get_service_requirements" else "alternatives"
+            )
+            path, method = f"/api/v1/services/{args['service_id']}/{suffix}", "GET"
+            params = {"operation": args["operation"]}
+        elif name == "create_workflow":
+            path = "/api/v1/workflows"
+            args["subject_ref"] = str(self.subject_ref)
+        elif name == "request_delegation":
+            path = "/api/v1/delegations/request"
+            args["purpose"] = PURPOSE
+        elif name == "request_consent":
+            path = "/api/v1/consents/request"
+        elif name == "execute_operation":
+            path = "/api/v1/operations/execute"
+        elif name == "get_workflow":
+            path, method = f"/api/v1/workflows/{args['workflow_id']}", "GET"
+        elif name == "get_consent":
+            path, method = f"/api/v1/consents/{args['request_id']}", "GET"
+        elif name == "reconcile_operation":
+            path = f"/api/v1/operations/{args['execution_id']}/reconcile"
+            args = {}
+        try:
+            response = self.client.request(
+                method,
+                path,
+                headers={"Idempotency-Key": str(uuid4())} if method == "POST" else {},
+                json=args if method == "POST" else None,
+                params=params,
+            )
+        except httpx.RequestError:
+            if name == "execute_operation":
+                return self._unknown(args["workflow_id"])
+            if name == "get_workflow":
+                self.workflow_states.pop(args["workflow_id"], None)
+            return error_result("GATEWAY_UNAVAILABLE")
+        if name == "execute_operation" and response.status_code >= 500:
+            return self._unknown(args["workflow_id"], response.status_code)
+        if response.status_code >= 400:
+            try:
+                code = response.json()["error"]["code"]
+                if not isinstance(code, str) or code not in CODES:
+                    code = "INTERNAL_ERROR"
+            except (ValueError, KeyError, TypeError):
+                code = "INTERNAL_ERROR"
+            if "workflow_id" in args and code == "EXECUTION_UNKNOWN":
+                return self._unknown(args["workflow_id"], response.status_code)
+            if name == "get_workflow":
+                self.workflow_states.pop(args["workflow_id"], None)
+            return error_result(code, response.status_code)
+        if response.status_code not in {200, 201}:
+            if name == "execute_operation":
+                return self._unknown(args["workflow_id"], response.status_code)
+            return error_result("INVALID_RESPONSE", response.status_code)
+        try:
+            parsed = VIEWS[name].model_validate_json(response.content)
+            data = project(parsed.model_dump(mode="json"), public=name in PUBLIC_READS)
+            self._remember(name, data)
+            return ToolResult(response.status_code, data)
+        except (ValueError, ValidationError):
+            if name == "execute_operation":
+                return self._unknown(args["workflow_id"], response.status_code)
+            if name == "get_workflow":
+                self.workflow_states.pop(args["workflow_id"], None)
+            return error_result("INVALID_RESPONSE", response.status_code)
