@@ -109,6 +109,8 @@ class MemoryConsentRepository(MemoryDelegationRepository):
     def transaction(self) -> Iterator[MemoryConsentTransaction]:
         with self.lock:
             names = (
+                "audit_events",
+                "audit_service_ids",
                 "users",
                 "workflows",
                 "operations",
@@ -137,6 +139,7 @@ class FakeVerifier:
         self.fail = False
         self.audience: str | None = None
         self.expires_at: datetime | None = None
+        self.nonce = "TEST_NONCE_" + "n" * 32
 
     def create_challenge(
         self, service: ServiceRecord, request: ChallengeRequest
@@ -145,7 +148,7 @@ class FakeVerifier:
         if self.fail:
             raise VerifierError
         return Challenge(
-            nonce="TEST_NONCE_" + "n" * 32,
+            nonce=self.nonce,
             audience=self.audience or service.service_id,
             expires_at=self.expires_at or self.fixture.now + timedelta(minutes=5),
         )

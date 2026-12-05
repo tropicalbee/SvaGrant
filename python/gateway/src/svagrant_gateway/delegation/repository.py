@@ -10,7 +10,13 @@ from sqlalchemy import Engine, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from svagrant_gateway.audit import EventType, References, record
+from svagrant_gateway.audit.activity import CATEGORY_EVENTS, Activity
+from svagrant_gateway.audit.transactions import AuditTransaction
 from svagrant_gateway.db.models import (
+    AuditEvent,
+    ConsentRequest,
+    ConsentRequestClaim,
     DelegationGrant,
     Participant,
     Service,
@@ -25,7 +31,7 @@ from .records import GrantRecord, OperationRecord, WorkflowRecord
 OPEN_GRANT_STATES = ("PROPOSED", "ACTIVE", "RESERVED")
 
 
-class Transaction(Protocol):
+class Transaction(AuditTransaction, Protocol):
     def user_exists(self, ref: UUID) -> bool: ...
     def workflow(
         self, workflow_id: UUID, *, lock: bool = False
@@ -55,6 +61,44 @@ class SqlTransaction:
         self.services = services
         self._ids: dict[str, UUID] = {}
         self._names: dict[UUID, str] = {}
+
+    def audit(self, event_type: EventType, refs: References) -> None:
+        service_ref = self._service_ref(refs.service_id) if refs.service_id else None
+        record(self.db, event_type, **refs.database_refs(service_ref))
+
+    def activity(self, subject_ref: UUID) -> list[Activity]:
+        rows = self.db.execute(
+            select(AuditEvent, Service.service_id)
+            .outerjoin(Service, AuditEvent.service_ref == Service.id)
+            .where(AuditEvent.subject_ref == subject_ref)
+        )
+        result = []
+        for row, service_id in rows:
+            kind = EventType(row.event_type)
+            claims = ()
+            if kind in CATEGORY_EVENTS and row.consent_request_id is not None:
+                claims = tuple(
+                    sorted(
+                        self.db.scalars(
+                            select(ConsentRequestClaim.claim_name)
+                            .join(
+                                ConsentRequest,
+                                ConsentRequest.id
+                                == ConsentRequestClaim.consent_request_id,
+                            )
+                            .where(
+                                ConsentRequest.id == row.consent_request_id,
+                                ConsentRequest.subject_ref == subject_ref,
+                            )
+                        )
+                    )
+                )
+            result.append(
+                Activity(
+                    row.id, kind, row.occurred_at, row.workflow_id, service_id, claims
+                )
+            )
+        return result
 
     def _service_ref(self, service_id: str) -> UUID:
         if service_id not in self._ids:

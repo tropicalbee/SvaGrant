@@ -31,8 +31,8 @@ class DecisionBody(BaseModel):
     approved_claims: list[ClaimName] = Field(default_factory=list, max_length=32)
 
 
-class ConsentView(BaseModel):
-    """Agent and citizen view: no nonce, no claim values."""
+class AgentConsentView(BaseModel):
+    """Agent view: no challenge capability, nonce or claim values."""
 
     request_id: UUID
     workflow_id: UUID
@@ -40,9 +40,14 @@ class ConsentView(BaseModel):
     purpose: str
     requested_claims: list[str]
     policy_version: str
-    verifier_challenge_ref: UUID
     status: str
     expires_at: datetime
+
+
+class ConsentView(AgentConsentView):
+    """Citizen view retains the wallet's challenge reference."""
+
+    verifier_challenge_ref: UUID
 
 
 class WalletConsentView(ConsentView):

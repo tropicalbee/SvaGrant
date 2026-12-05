@@ -3,14 +3,18 @@
 import secrets
 from collections.abc import Iterator
 from contextlib import contextmanager
+from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from threading import RLock
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from auth_support import AuthFixture
 
+from svagrant_gateway.audit import EventType, References
+from svagrant_gateway.audit.activity import CATEGORY_EVENTS, Activity
+from svagrant_gateway.audit.events import event
 from svagrant_gateway.auth.config import AgentRecord
 from svagrant_gateway.auth.principals import digest
 from svagrant_gateway.auth.repository import Identity
@@ -31,6 +35,42 @@ ROOT = Path(__file__).resolve().parents[3]
 class MemoryTransaction:
     def __init__(self, store: "MemoryDelegationRepository") -> None:
         self.store = store
+
+    def audit(self, event_type: EventType, refs: References) -> None:
+        service_ref = uuid5(NAMESPACE_URL, refs.service_id) if refs.service_id else None
+        if service_ref:
+            self.store.audit_service_ids[service_ref] = refs.service_id
+        self.store.audit_events.append(
+            event(event_type, **refs.database_refs(service_ref))
+        )
+
+    def activity(self, subject_ref: UUID) -> list[Activity]:
+        result = []
+        for row in self.store.audit_events:
+            if row.subject_ref != subject_ref:
+                continue
+            kind = EventType(row.event_type)
+            consent = getattr(self.store, "consents", {}).get(row.consent_request_id)
+            claims = (
+                consent.claims
+                if (
+                    kind in CATEGORY_EVENTS
+                    and consent is not None
+                    and consent.subject_ref == subject_ref
+                )
+                else ()
+            )
+            result.append(
+                Activity(
+                    row.id,
+                    kind,
+                    row.occurred_at,
+                    row.workflow_id,
+                    self.store.audit_service_ids.get(row.service_ref),
+                    claims,
+                )
+            )
+        return result
 
     def user_exists(self, ref: UUID) -> bool:
         return ref in self.store.users
@@ -92,13 +132,29 @@ class MemoryDelegationRepository:
         self.workflows: dict[UUID, WorkflowRecord] = {}
         self.operations: dict[UUID, OperationRecord] = {}
         self.grants: dict[UUID, GrantRecord] = {}
+        self.audit_events = []
+        self.audit_service_ids = {}
         self.lock = RLock()
         self.closed = False
 
     @contextmanager
     def transaction(self) -> Iterator[MemoryTransaction]:
         with self.lock:
-            yield MemoryTransaction(self)
+            names = (
+                "users",
+                "workflows",
+                "operations",
+                "grants",
+                "audit_events",
+                "audit_service_ids",
+            )
+            previous = {name: deepcopy(getattr(self, name)) for name in names}
+            try:
+                yield MemoryTransaction(self)
+            except BaseException:
+                for name, value in previous.items():
+                    setattr(self, name, value)
+                raise
 
     def close(self) -> None:
         self.closed = True

@@ -37,7 +37,7 @@ class ExecutionFlow(Flow):
             "workflow_id": workflow["workflow_id"],
             "consent_request_id": consent["request_id"],
             "verification_request_id": str(verification.id),
-            "challenge_ref": consent["verifier_challenge_ref"],
+            "challenge_ref": str(stored.verifier_challenge_ref),
             "operation": "book_appointment",
             "service_subject_ref": str(uuid4()),
             "policy_version": "1.0.0",

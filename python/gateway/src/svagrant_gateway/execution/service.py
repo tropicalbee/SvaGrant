@@ -7,6 +7,8 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
+from svagrant_gateway.audit import EventType, References
+from svagrant_gateway.audit.transactions import denials
 from svagrant_gateway.consent.service import policy_consent_view
 from svagrant_gateway.delegation.authorize import authorize_operation
 from svagrant_gateway.delegation.records import GrantRecord
@@ -91,6 +93,21 @@ def accept_receipt(ctx: ExecutionContext, service: str, token: str) -> dict:
         tx.set_verification_state(
             verification.id, move("verification", received, receipt.result)
         )
+        workflow = tx.workflow(consent.workflow_id)
+        tx.audit(
+            EventType.VERIFICATION_SUCCEEDED
+            if receipt.result == "VERIFIED"
+            else EventType.VERIFICATION_FAILED,
+            References(
+                subject_ref=consent.subject_ref,
+                agent_ref=workflow.agent_ref if workflow else None,
+                workflow_id=consent.workflow_id,
+                operation_ref=branch.id,
+                service_id=consent.service_id,
+                consent_request_id=consent.id,
+                verification_request_id=verification.id,
+            ),
+        )
         if receipt.result == "VERIFIED":
             tx.set_operation_state(
                 branch.id, move("branch", branch.state, "AWAITING_OPERATION_APPROVAL")
@@ -153,6 +170,17 @@ def approve(ctx: ExecutionContext, subject_ref: UUID, operation_ref: UUID) -> di
         )
         tx.add_grant(grant)
         tx.bind_intent(grant.id, tx.intent(branch.id))
+        tx.audit(
+            EventType.OPERATION_AUTHORIZED,
+            References(
+                subject_ref=subject_ref,
+                agent_ref=workflow.agent_ref,
+                workflow_id=workflow.id,
+                operation_ref=branch.id,
+                service_id=branch.service_id,
+                grant_id=grant.id,
+            ),
+        )
         tx.set_operation_state(
             branch.id, move("branch", branch.state, "READY_FOR_EXECUTION")
         )
@@ -173,7 +201,7 @@ class LockedRepository:
 def reserve(
     ctx: ExecutionContext, agent_ref: UUID, workflow_id: UUID, operation: str, key: UUID
 ) -> tuple[ExecutionRecord, ReceiptRecord, Intent] | ExecutionRecord:
-    with ctx.repository.transaction() as tx:
+    with denials(ctx.repository) as denial, ctx.repository.transaction() as tx:
         workflow = tx.workflow(workflow_id, lock=True)
         if workflow is None or workflow.agent_ref != agent_ref:
             raise ApiError("NOT_FOUND")
@@ -182,6 +210,13 @@ def reserve(
         )
         if branch is None:
             raise ApiError("NOT_FOUND")
+        denial.references = References(
+            subject_ref=branch.subject_ref,
+            agent_ref=agent_ref,
+            workflow_id=workflow_id,
+            operation_ref=branch.id,
+            service_id=branch.service_id,
+        )
         grants = tx.grants(branch.id)
         # Recover a reclaimed reservation without dispatching twice.
         existing = next(
@@ -363,6 +398,19 @@ def apply_result(
                 )
             ),
         )
+
+        refs = References(
+            subject_ref=grant.subject_ref,
+            agent_ref=grant.agent_ref,
+            workflow_id=branch.workflow_id,
+            operation_ref=branch.id,
+            service_id=branch.service_id,
+            grant_id=grant.id,
+            execution_id=execution.id,
+        )
+        tx.audit(EventType.OPERATION_EXECUTED, refs)
+        if state == "SUCCEEDED":
+            tx.audit(EventType.GRANT_CONSUMED, refs)
 
 
 def read(ctx: ExecutionContext, agent_ref: UUID, execution_id: UUID) -> dict:

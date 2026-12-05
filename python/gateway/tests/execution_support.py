@@ -116,6 +116,8 @@ class MemoryExecutionRepository(MemoryConsentRepository):
             self.on_transaction_attempt()
         with self.lock:
             names = (
+                "audit_events",
+                "audit_service_ids",
                 "workflows",
                 "operations",
                 "grants",

@@ -5,6 +5,8 @@ from datetime import timedelta
 from typing import Literal
 from uuid import UUID, uuid4
 
+from svagrant_gateway.audit import EventType, References
+from svagrant_gateway.audit.transactions import denials
 from svagrant_gateway.auth import AgentPrincipal, CitizenPrincipal
 from svagrant_gateway.auth.authorization import can_view_workflow, require_visible
 from svagrant_gateway.registry.errors import ApiError
@@ -21,7 +23,7 @@ BLOCKING_STATES = frozenset({"PROPOSED", "ACTIVE", "RESERVED"})
 def request_delegation(
     ctx: Context, agent: AgentPrincipal, body: DelegationRequest
 ) -> UUID:
-    with ctx.repository.transaction() as tx:
+    with denials(ctx.repository) as denial, ctx.repository.transaction() as tx:
         workflow = tx.workflow(body.workflow_id, lock=True)
         if workflow is None:
             raise ApiError("NOT_FOUND")
@@ -32,6 +34,14 @@ def request_delegation(
         )
         if planned is None:
             raise ApiError("NOT_FOUND")
+        refs = References(
+            subject_ref=planned.subject_ref,
+            agent_ref=agent.ref,
+            workflow_id=workflow.id,
+            operation_ref=planned.id,
+            service_id=planned.service_id,
+        )
+        denial.references = refs
         decision = ctx.engine.check_delegation_request(
             planned.service_id, planned.operation, planned.participant_role
         )
@@ -80,6 +90,10 @@ def request_delegation(
             ),
         )
         tx.add_grant(grant)
+        tx.audit(
+            EventType.DELEGATION_REQUESTED,
+            replace(refs, grant_id=grant.id),
+        )
         return grant.id
 
 
@@ -100,11 +114,20 @@ def read_grant(
 def decide_grant(
     ctx: Context, citizen: CitizenPrincipal, grant_id: UUID, action: Decision
 ) -> GrantResponse:
-    with ctx.repository.transaction() as tx:
+    with denials(ctx.repository) as denial, ctx.repository.transaction() as tx:
         grant = tx.grant(grant_id, lock=True)
         if grant is None:
             raise ApiError("NOT_FOUND")
         require_visible(grant.subject_ref == citizen.ref)
+        refs = References(
+            subject_ref=grant.subject_ref,
+            agent_ref=grant.agent_ref,
+            workflow_id=grant.workflow_id,
+            operation_ref=grant.operation_ref,
+            service_id=grant.service_id,
+            grant_id=grant.id,
+        )
+        denial.references = refs
         status = effective_grant_state(grant, ctx.now)
         if action == "approve":
             target = move("grant", status, "ACTIVE")
@@ -125,11 +148,20 @@ def decide_grant(
                 workflow.id, move("workflow", workflow.state, "ACTIVE")
             )
             tx.set_grant_state(grant.id, target)
+            tx.audit(
+                EventType.DELEGATION_APPROVED,
+                refs,
+            )
             return grant_response(replace(grant, state=target), target)
         if action == "reject":
             target = move("grant", status, "CANCELLED")
             tx.set_grant_state(grant.id, target)
+            tx.audit(
+                EventType.DELEGATION_REJECTED,
+                refs,
+            )
             return grant_response(replace(grant, state=target), target)
         target = move("grant", status, "REVOKED")
         tx.set_grant_state(grant.id, target, ctx.now)
+        tx.audit(EventType.GRANT_REVOKED, refs)
         return grant_response(replace(grant, state=target, revoked_at=ctx.now), target)

@@ -9,6 +9,7 @@ from uuid import UUID
 from sqlalchemy import Engine, select, update
 from sqlalchemy.orm import Session
 
+from svagrant_gateway.audit.transactions import AuditTransaction
 from svagrant_gateway.db.models import (
     ConsentEvent,
     ConsentRequest,
@@ -27,7 +28,7 @@ from svagrant_gateway.registry.models import PublicService
 from .records import ConsentEventRecord, ConsentRecord, VerificationRecord
 
 
-class ConsentTransaction(Protocol):
+class ConsentTransaction(AuditTransaction, Protocol):
     def workflow(
         self, workflow_id: UUID, *, lock: bool = False
     ) -> WorkflowRecord | None: ...

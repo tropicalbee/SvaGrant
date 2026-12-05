@@ -29,6 +29,7 @@ EXPECTED = {
     "verification_requests",
     "verification_receipts",
     "operation_executions",
+    "idempotency_keys",
     "invitations",
     "audit_events",
 }

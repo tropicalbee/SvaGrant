@@ -1,8 +1,11 @@
 """Consent use cases. Claims come from policy; only the wallet service decides."""
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
+from svagrant_gateway.audit import EventType, References
+from svagrant_gateway.audit.transactions import denials
 from svagrant_gateway.auth import AgentPrincipal, CitizenPrincipal
 from svagrant_gateway.auth.authorization import (
     ConsentAccess,
@@ -21,6 +24,7 @@ from .context import ConsentContext
 from .records import ConsentEventRecord, ConsentRecord, VerificationRecord
 from .repository import ConsentTransaction
 from .schemas import (
+    AgentConsentView,
     ConsentRequestBody,
     ConsentView,
     DecisionBody,
@@ -84,7 +88,7 @@ def active_grant(
 def request_consent(
     ctx: ConsentContext, agent: AgentPrincipal, body: ConsentRequestBody
 ) -> UUID:
-    with ctx.repository.transaction() as tx:
+    with denials(ctx.repository) as denial, ctx.repository.transaction() as tx:
         workflow = tx.workflow(body.workflow_id, lock=True)
         if workflow is None:
             raise ApiError("NOT_FOUND")
@@ -101,6 +105,14 @@ def request_consent(
         )
         if planned is None:
             raise ApiError("NOT_FOUND")
+        refs = References(
+            subject_ref=planned.subject_ref,
+            agent_ref=agent.ref,
+            workflow_id=workflow.id,
+            operation_ref=planned.id,
+            service_id=planned.service_id,
+        )
+        denial.references = refs
         try:
             service = ctx.registry.public(planned.service_id)
             policy = ctx.policies[
@@ -176,6 +188,14 @@ def request_consent(
             expires_at=expires_at,
         )
         tx.add_consent(consent, verification)
+        tx.audit(
+            EventType.CONSENT_REQUESTED,
+            replace(
+                refs,
+                consent_request_id=consent.id,
+                verification_request_id=verification.id,
+            ),
+        )
         if planned.state == "ACTIVE":
             tx.set_operation_state(
                 planned.id, move("branch", planned.state, "AWAITING_CONSENT")
@@ -185,7 +205,7 @@ def request_consent(
 
 def read_agent_consent(
     ctx: ConsentContext, agent: AgentPrincipal, request_id: UUID
-) -> ConsentView:
+) -> AgentConsentView:
     with ctx.repository.transaction() as tx:
         consent = tx.consent(request_id)
         if consent is None:
@@ -196,7 +216,7 @@ def read_agent_consent(
         require_visible(
             can_agent_view_consent_request(agent, workflow_access(tx, workflow))
         )
-    return ConsentView(
+    return AgentConsentView(
         **consent_fields(consent, effective_consent_state(consent, ctx.now))
     )
 
@@ -238,7 +258,7 @@ def decide_consent(
 ) -> DecisionResult:
     late: ApiError | None = None
     result: DecisionResult | None = None
-    with ctx.repository.transaction() as tx:
+    with denials(ctx.repository) as denial, ctx.repository.transaction() as tx:
         consent = tx.consent(request_id, lock=True)
         if consent is None:
             raise ApiError("NOT_FOUND")
@@ -260,6 +280,15 @@ def decide_consent(
                 or identity.ref != consent.subject_ref
             ):
                 raise ApiError("SUBJECT_MISMATCH")
+            workflow = tx.workflow(consent.workflow_id)
+            denial.references = References(
+                subject_ref=consent.subject_ref,
+                agent_ref=workflow.agent_ref if workflow else None,
+                workflow_id=consent.workflow_id,
+                service_id=consent.service_id,
+                operation_ref=consent.operation_ref,
+                consent_request_id=consent.id,
+            )
             approved = body.decision == "APPROVED"
             if approved and (
                 len(set(body.approved_claims)) != len(body.approved_claims)
@@ -347,6 +376,21 @@ def _commit_decision(
             target,
             ctx.now,
         )
+    )
+    workflow = tx.workflow(consent.workflow_id)
+    tx.audit(
+        EventType.CONSENT_APPROVED
+        if body.decision == "APPROVED"
+        else EventType.CONSENT_REJECTED,
+        References(
+            subject_ref=consent.subject_ref,
+            agent_ref=workflow.agent_ref if workflow else None,
+            workflow_id=consent.workflow_id,
+            operation_ref=consent.operation_ref,
+            service_id=consent.service_id,
+            consent_request_id=consent.id,
+            verification_request_id=verification.id,
+        ),
     )
     if challenge is None:
         return DecisionResult(request_id=consent.id, status=target)

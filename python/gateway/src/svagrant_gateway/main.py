@@ -7,6 +7,7 @@ from pathlib import Path
 from fastapi import FastAPI, Query, Request
 from sqlalchemy import create_engine
 
+from svagrant_gateway.audit.routes import install_audit_routes
 from svagrant_gateway.auth import (
     AuthConfig,
     AuthConfigurationError,
@@ -227,6 +228,7 @@ def create_app(
             next_cursor=None,
         )
 
+    install_audit_routes(app)
     return app
 
 

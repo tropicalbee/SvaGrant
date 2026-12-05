@@ -1,5 +1,6 @@
 """CONS-01..04, 06..08, CONS-10 and AUTH-11: real routes, rules and policy engine."""
 
+import json
 from dataclasses import replace
 from datetime import timedelta
 from uuid import UUID, uuid4
@@ -102,6 +103,31 @@ def env():
         flow.close()
 
 
+def test_PRIV_01_agent_consent_views_hide_wallet_challenge(env: Flow) -> None:
+    _, created = env.consent()
+    request_id = created["request_id"]
+    challenge = str(env.stored(request_id).verifier_challenge_ref)
+    read = env.client.get(
+        f"/api/v1/consents/{request_id}", headers=env.data.agent_headers()
+    )
+    assert read.status_code == 200
+    for body in (created, read.json()):
+        assert "verifier_challenge_ref" not in body
+        assert challenge not in json.dumps(body)
+    citizen = env.client.get(
+        f"/api/v1/citizen/consents/{request_id}", headers=env.owner_headers
+    )
+    assert citizen.status_code == 200
+    assert citizen.json()["verifier_challenge_ref"] == challenge
+    wallet = env.client.get(
+        "/api/v1/wallet/consents/pending",
+        params={"account_ref": str(env.data.owner.wallet_account)},
+        headers=env.data.wallet_headers,
+    )
+    assert wallet.status_code == 200
+    assert wallet.json()["items"][0]["verifier_challenge_ref"] == challenge
+
+
 def test_CONS_01_request_builds_claims_from_policy_and_asks_no_verifier(
     env: Flow,
 ) -> None:
@@ -112,7 +138,8 @@ def test_CONS_01_request_builds_claims_from_policy_and_asks_no_verifier(
     assert view["purpose"] == "patient_registration"
     assert view["policy_version"] == "1.0.0"
     assert view["workflow_id"] == workflow["workflow_id"]
-    assert UUID(view["verifier_challenge_ref"])
+    challenge = str(env.stored(view["request_id"]).verifier_challenge_ref)
+    assert UUID(challenge)
     assert set(view) == {
         "request_id",
         "workflow_id",
@@ -120,7 +147,6 @@ def test_CONS_01_request_builds_claims_from_policy_and_asks_no_verifier(
         "purpose",
         "requested_claims",
         "policy_version",
-        "verifier_challenge_ref",
         "status",
         "expires_at",
     }
@@ -131,7 +157,7 @@ def test_CONS_01_request_builds_claims_from_policy_and_asks_no_verifier(
     assert stored.verifier_id == "demo-hospital"
     verification = next(iter(env.data.repository.verifications.values()))
     assert verification.state == "REQUEST_CREATED"
-    assert str(verification.verifier_challenge_ref) == view["verifier_challenge_ref"]
+    assert str(verification.verifier_challenge_ref) == challenge
 
 
 def test_CONS_01_subject_wallet_approves_exact_claims_and_gets_the_challenge(
@@ -144,7 +170,9 @@ def test_CONS_01_subject_wallet_approves_exact_claims_and_gets_the_challenge(
     assert result["status"] == "APPROVED"
     assert result["nonce"] == "TEST_NONCE_" + "n" * 32
     assert result["audience"] == "demo-hospital"
-    assert result["challenge_ref"] == view["verifier_challenge_ref"]
+    assert result["challenge_ref"] == str(
+        env.stored(view["request_id"]).verifier_challenge_ref
+    )
     assert env.stored(view["request_id"]).state == "APPROVED"
     assert [item.decision for item in env.data.repository.events] == ["APPROVED"]
     assert env.branch_state(workflow["workflow_id"]) == "AWAITING_VERIFICATION"
@@ -153,7 +181,9 @@ def test_CONS_01_subject_wallet_approves_exact_claims_and_gets_the_challenge(
     assert verification.state == "AWAITING_PRESENTATION"
     service, call = env.data.verifier.calls[0]
     assert service.service_id == "demo-hospital"
-    assert str(call.challenge_ref) == view["verifier_challenge_ref"]
+    assert str(call.challenge_ref) == str(
+        env.stored(view["request_id"]).verifier_challenge_ref
+    )
     assert call.consent_request_id == UUID(view["request_id"])
     assert call.verification_request_id == verification.id
     assert str(call.workflow_id) == workflow["workflow_id"]
@@ -254,7 +284,10 @@ def test_CONS_02_rejection_stores_event_and_a_new_request_can_follow(env: Flow) 
     again = env.request(workflow["workflow_id"])
     assert again.status_code == 201
     assert again.json()["request_id"] != view["request_id"]
-    assert again.json()["verifier_challenge_ref"] != view["verifier_challenge_ref"]
+    assert (
+        env.stored(again.json()["request_id"]).verifier_challenge_ref
+        != env.stored(view["request_id"]).verifier_challenge_ref
+    )
 
 
 def test_CONS_03_decision_after_expiry_is_consent_expired_and_approves_nothing(

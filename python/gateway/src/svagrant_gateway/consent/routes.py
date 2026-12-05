@@ -19,6 +19,7 @@ from svagrant_gateway.registry.pagination import Page, Paginator
 
 from .context import consent_context
 from .schemas import (
+    AgentConsentView,
     ConsentRequestBody,
     ConsentView,
     DecisionBody,
@@ -41,13 +42,15 @@ Wallet = Annotated[WalletServicePrincipal, Depends(wallet_service_principal)]
 def install_consent_routes(app: FastAPI) -> None:
     paginator = Paginator()
 
-    @app.post("/api/v1/consents/request", status_code=201, response_model=ConsentView)
+    @app.post(
+        "/api/v1/consents/request", status_code=201, response_model=AgentConsentView
+    )
     def create_consent(
         body: ConsentRequestBody,
         request: Request,
         agent: Agent,
         key: Annotated[UUID, Depends(idempotency_key)],
-    ) -> ConsentView:
+    ) -> AgentConsentView:
         ctx = consent_context(request)
         return run_idempotent(
             ctx.idempotency,
@@ -59,8 +62,10 @@ def install_consent_routes(app: FastAPI) -> None:
             lambda request_id: read_agent_consent(ctx, agent, request_id),
         )
 
-    @app.get("/api/v1/consents/{request_id}", response_model=ConsentView)
-    def agent_consent(request_id: UUID, request: Request, agent: Agent) -> ConsentView:
+    @app.get("/api/v1/consents/{request_id}", response_model=AgentConsentView)
+    def agent_consent(
+        request_id: UUID, request: Request, agent: Agent
+    ) -> AgentConsentView:
         return read_agent_consent(consent_context(request), agent, request_id)
 
     @app.get("/api/v1/wallet/consents/pending", response_model=Page[WalletConsentView])

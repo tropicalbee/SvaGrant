@@ -3,6 +3,7 @@
 from datetime import timedelta
 from uuid import UUID, uuid4
 
+from svagrant_gateway.audit import EventType, References
 from svagrant_gateway.auth import AgentPrincipal, CitizenPrincipal
 from svagrant_gateway.auth.authorization import can_view_workflow, require_visible
 from svagrant_gateway.delegation.context import Context, workflow_access
@@ -45,6 +46,16 @@ def create_workflow(ctx: Context, agent: AgentPrincipal, body: WorkflowCreate) -
         if not tx.user_exists(body.subject_ref):
             raise ApiError("NOT_FOUND")
         tx.add_workflow(workflow, planned)
+        tx.audit(
+            EventType.WORKFLOW_CREATED,
+            References(
+                subject_ref=body.subject_ref,
+                agent_ref=agent.ref,
+                workflow_id=workflow.id,
+                operation_ref=planned.id,
+                service_id=planned.service_id,
+            ),
+        )
     return workflow.id
 
 
