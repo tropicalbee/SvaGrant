@@ -96,6 +96,7 @@ def test_AGENT_06_idempotency_keys_are_fresh_and_generated_outside_model(
 ) -> None:
     observe_workflow(gateway)
     gateway.call("execute_operation", operation())
+    observe_workflow(gateway)
     gateway.call("execute_operation", operation())
     keys = [
         request.headers["Idempotency-Key"]

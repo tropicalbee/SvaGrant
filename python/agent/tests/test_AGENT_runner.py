@@ -181,7 +181,7 @@ def test_AGENT_01_demo_scripted_provider_drives_real_tool_wrapper(
 def test_AGENT_01_success_on_thirtieth_turn_is_not_lost(
     gateway: Gateway, fake: FakeGateway, tmp_path: Path
 ) -> None:
-    fake.states = ["ACTIVE"]
+    fake.states = ["READY_FOR_EXECUTION"]
     decisions = (
         [happy()[0]]
         + [Decision("get_workflow", {"workflow_id": WORKFLOW})] * 28

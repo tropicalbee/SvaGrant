@@ -235,6 +235,11 @@ class Agent:
                 if decision.name == "wait_for_human"
                 else self.gateway.call(decision.name, arguments)
             )
+            if (
+                self.workflow_id
+                and result.data.get("workflow_id", self.workflow_id) != self.workflow_id
+            ):
+                result = error_result("INVALID_RESPONSE", result.status)
             self._observe(decision.name, result)
             self._history(turn, decision.name, arguments, result)
             if self.state in TERMINAL and not self.unreconciled:
