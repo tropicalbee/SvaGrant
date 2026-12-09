@@ -1,6 +1,11 @@
 # Synthetic demo configuration; reviewed like code.
 service_id: demo-attendant
 display_name: Demo Attendant
+organisation_name: Demo Attendant Service (synthetic)
+domain: svagrant.localhost
+# Fixed synthetic value, not a real certificate or key. OVSE-style pin: SHA-256 of the
+# DER-encoded SubjectPublicKeyInfo, 64 lowercase hex digits.
+certificate_fingerprint: "a3c8e10f46d29b57e8f1034c6a9d27b5e0c4f81a3d6b92705e4c1f8a7d3b6e92"
 type: ATTENDANT
 status: ACTIVE
 operations:

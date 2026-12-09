@@ -32,12 +32,19 @@ class Registry:
         return PublicService(
             service_id=value.service_id,
             display_name=value.display_name,
+            organisation_name=value.organisation_name,
+            domain=value.domain,
             type=value.type,
             status=value.status,
             operations=value.operations,
             policy_version=value.policy_version,
             accepted_issuers=value.accepted_issuers,
         )
+
+    def callback_allowed(self, service_id: str, url: str) -> bool:
+        """Exact string match against the reviewed list; no normalisation at all."""
+        allowed = self.private(service_id).allowed_callbacks
+        return isinstance(url, str) and any(url == entry for entry in allowed)
 
     def public_list(self) -> tuple[PublicService, ...]:
         return tuple(self.public(key) for key in sorted(self._records))
