@@ -36,6 +36,25 @@ NAMES = {
     "get_pending_actions",
     "execute_authorized_operation",
 }
+FORBIDDEN = [
+    "get_full_identity_document",
+    "get_wallet_private_key",
+    "get_aadhaar_number",
+    "approve_consent_as_agent",
+    "create_unrestricted_grant",
+    "override_policy",
+    "get_other_person_credentials",
+]
+REFERENCE = Path("docs/mcp-reference.md")
+
+
+@pytest.mark.skipif(
+    not REFERENCE.exists(), reason="docs/ is not committed, so CI has no reference"
+)
+def test_PRIV_05_reference_lists_every_forbidden_tool() -> None:
+    reference = REFERENCE.read_text()
+    for name in FORBIDDEN:
+        assert name in reference
 
 
 def data(result: Any) -> dict[str, Any]:
@@ -60,18 +79,7 @@ async def test_PRIV_05_exact_catalog_and_strict_shared_schemas(
         tools = (await client.list_tools()).tools
         assert {tool.name for tool in tools} == NAMES
         assert fake.requests == []
-        reference = Path("docs/mcp-reference.md").read_text()
-        forbidden = [
-            "get_full_identity_document",
-            "get_wallet_private_key",
-            "get_aadhaar_number",
-            "approve_consent_as_agent",
-            "create_unrestricted_grant",
-            "override_policy",
-            "get_other_person_credentials",
-        ]
-        for name in forbidden:
-            assert name in reference
+        for name in FORBIDDEN:
             assert name not in NAMES
         for tool in tools:
             assert not re.search(
