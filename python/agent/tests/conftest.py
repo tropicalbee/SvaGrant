@@ -35,7 +35,7 @@ class Clock:
 
 @dataclass
 class FakeGateway:
-    states: list[str] = field(default_factory=lambda: ["ACTIVE", "READY_FOR_EXECUTION"])
+    states: list[str] = field(default_factory=lambda: ["READY_FOR_EXECUTION"])
     execution: str = "SUCCEEDED"
     execution_states: list[str] = field(default_factory=list)
     requests: list[httpx.Request] = field(default_factory=list)

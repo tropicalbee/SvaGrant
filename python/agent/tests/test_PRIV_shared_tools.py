@@ -225,6 +225,7 @@ def test_AGENT_10_only_final_reconciliation_releases_shared_hold(
     }
     assert len(fake.requests) == before
     assert gateway.call("reconcile_operation", args).data["state"] == final
+    gateway.call("get_workflow", {"workflow_id": WORKFLOW})
     assert gateway.call("execute_operation", operation()).status == 200
 
 

@@ -6,8 +6,13 @@ from pathlib import Path
 
 import yaml
 
+# The gateway is a uv virtual project (no build-system), so CI never installs it;
+# use its source the way pytest's `pythonpath = ["src"]` does.
+GATEWAY_SRC = Path(__file__).resolve().parents[2] / "python" / "gateway" / "src"
+
 
 def main() -> None:
+    sys.path.insert(0, str(GATEWAY_SRC))
     data = json.load(sys.stdin)
     destination = Path(data["directory"]) / "registry" / "services"
     destination.mkdir(parents=True, exist_ok=True)

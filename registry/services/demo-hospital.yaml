@@ -1,6 +1,11 @@
 # Synthetic demo configuration; reviewed like code.
 service_id: demo-hospital
 display_name: Demo Hospital
+organisation_name: Demo Hospital (synthetic)
+domain: svagrant.localhost
+# Fixed synthetic value, not a real certificate or key. OVSE-style pin: SHA-256 of the
+# DER-encoded SubjectPublicKeyInfo, 64 lowercase hex digits.
+certificate_fingerprint: "5d1f0c7a9be2438a6c01d9f7e3b84a2c7f60951de8a3b4c2d17e6f0a9b8c5d31"
 type: HOSPITAL
 status: ACTIVE
 operations:

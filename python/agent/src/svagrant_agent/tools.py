@@ -41,7 +41,15 @@ class Arguments(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
-PublicText = Annotated[str, Field(min_length=1, max_length=255, strict=True)]
+PublicText = Annotated[
+    str,
+    Field(
+        min_length=1,
+        max_length=255,
+        pattern=r"^[A-Za-z0-9 .:/_-]+$",
+        strict=True,
+    ),
+]
 ServiceName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]{0,63}$", strict=True)]
 OperationName = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$", strict=True)]
 Version = Annotated[str, Field(pattern=r"^\d+\.\d+\.\d+$", max_length=32, strict=True)]
@@ -371,12 +379,16 @@ class Gateway:
             args = parse_arguments(name, arguments)
         except ValueError:
             return error_result("VALIDATION_ERROR")
+        response_refs = {
+            key: args[key]
+            for key in ("workflow_id", "request_id", "execution_id")
+            if key in args
+        }
         if name == "wait_for_human":
             return error_result("VALIDATION_ERROR")
         if name == "execute_operation" and (
             args["workflow_id"] in self.unreconciled
-            or self.workflow_states.get(args["workflow_id"]) not in STATES
-            or self.workflow_states.get(args["workflow_id"]) in {"UNKNOWN", "EXECUTING"}
+            or self.workflow_states.get(args["workflow_id"]) != "READY_FOR_EXECUTION"
         ):
             return error_result("VALIDATION_ERROR")
         if name == "get_pending_actions":
@@ -453,6 +465,10 @@ class Gateway:
         try:
             parsed = VIEWS[name].model_validate_json(response.content)
             data = project(parsed.model_dump(mode="json"), public=name in PUBLIC_READS)
+            if any(
+                data.get(key) != expected for key, expected in response_refs.items()
+            ):
+                raise ValueError("Mismatched response reference")
             self._remember(name, data)
             return ToolResult(response.status_code, data)
         except (ValueError, ValidationError):

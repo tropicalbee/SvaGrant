@@ -10,6 +10,8 @@ from typing import Any
 import pytest
 from conftest import (
     CHALLENGE,
+    CONSENT,
+    EXECUTION,
     NONCE,
     OPERATION,
     READ,
@@ -34,6 +36,25 @@ NAMES = {
     "get_pending_actions",
     "execute_authorized_operation",
 }
+FORBIDDEN = [
+    "get_full_identity_document",
+    "get_wallet_private_key",
+    "get_aadhaar_number",
+    "approve_consent_as_agent",
+    "create_unrestricted_grant",
+    "override_policy",
+    "get_other_person_credentials",
+]
+REFERENCE = Path("docs/mcp-reference.md")
+
+
+@pytest.mark.skipif(
+    not REFERENCE.exists(), reason="docs/ is not committed, so CI has no reference"
+)
+def test_PRIV_05_reference_lists_every_forbidden_tool() -> None:
+    reference = REFERENCE.read_text()
+    for name in FORBIDDEN:
+        assert name in reference
 
 
 def data(result: Any) -> dict[str, Any]:
@@ -58,18 +79,7 @@ async def test_PRIV_05_exact_catalog_and_strict_shared_schemas(
         tools = (await client.list_tools()).tools
         assert {tool.name for tool in tools} == NAMES
         assert fake.requests == []
-        reference = Path("docs/mcp-reference.md").read_text()
-        forbidden = [
-            "get_full_identity_document",
-            "get_wallet_private_key",
-            "get_aadhaar_number",
-            "approve_consent_as_agent",
-            "create_unrestricted_grant",
-            "override_policy",
-            "get_other_person_credentials",
-        ]
-        for name in forbidden:
-            assert name in reference
+        for name in FORBIDDEN:
             assert name not in NAMES
         for tool in tools:
             assert not re.search(
@@ -146,6 +156,56 @@ async def test_AGENT_06_extra_authority_and_unknown_tools_never_make_http(
         assert isinstance(result, types.CallToolResult) and result.is_error
         assert data(result) == {"error": {"code": "VALIDATION_ERROR"}}
     assert len(fake.requests) == before
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "name,args",
+    [
+        ("reconcile_operation", {"execution_id": EXECUTION}),
+        ("get_consent", {"request_id": CONSENT}),
+        ("get_workflow", {"workflow_id": WORKFLOW}),
+        ("wait_for_human", {"reason": "consent"}),
+        ("request_consent", OPERATION),
+        ("execute_operation", OPERATION),
+    ],
+)
+async def test_AGENT_06_internal_tool_names_are_not_mcp_aliases(
+    gateway: Gateway, fake: FakeGateway, name: str, args: dict[str, Any]
+) -> None:
+    async with session(gateway) as client:
+        # Establish a ready branch so the shared state guard cannot mask a
+        # missing MCP catalog check for the internal execute name.
+        await client.call_tool("get_workflow_status", {"workflow_id": WORKFLOW})
+        before = len(fake.requests)
+        result = await client.call_tool(name, args)
+        assert isinstance(result, types.CallToolResult) and result.is_error
+        assert data(result) == {"error": {"code": "VALIDATION_ERROR"}}
+        assert len(fake.requests) == before
+
+
+@pytest.mark.anyio
+async def test_PRIV_05_tool_annotations_describe_reads_and_execution(
+    gateway: Gateway, fake: FakeGateway
+) -> None:
+    reads = {
+        "discover_services",
+        "get_service_requirements",
+        "get_alternative_methods",
+        "get_workflow_status",
+        "get_pending_actions",
+    }
+    async with session(gateway) as client:
+        tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+        for name in reads:
+            assert tools[name].annotations is not None
+            assert tools[name].annotations.read_only_hint is True
+        execution = tools["execute_authorized_operation"].annotations
+        assert execution is not None
+        assert execution.read_only_hint is False
+        assert execution.destructive_hint is True
+        assert execution.idempotent_hint is False
+        assert fake.requests == []
 
 
 @pytest.mark.anyio

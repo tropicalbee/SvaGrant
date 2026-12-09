@@ -27,7 +27,11 @@ PUBLIC = {
     "operations",
     "policy_version",
     "accepted_issuers",
+    "organisation_name",
+    "domain",
 }
+FINGERPRINT = "deadbeef" * 8
+CALLBACK = f"https://gateway.test/{MARKER}CALLBACK"
 
 
 def record(service_id: str = "demo-hospital") -> dict[str, object]:
@@ -43,13 +47,17 @@ def record(service_id: str = "demo-hospital") -> dict[str, object]:
         "operations": ["book_appointment"],
         "policy_version": "1.0.0",
         "accepted_issuers": ["https://issuer.synthetic.test"],
-        "trusted_origin": f"https://{MARKER}ORIGIN.test",
+        # Host names cannot carry the marker (lowercase DNS labels only).
+        "organisation_name": "Synthetic Organisation (synthetic)",
+        "domain": "svagrant.test",
+        "certificate_fingerprint": FINGERPRINT,
+        "trusted_origin": "https://service.svagrant.test",
         "verification_endpoint": f"https://service.test/{MARKER}VERIFY",
         "execution_endpoint": f"https://service.test/{MARKER}EXECUTE",
         "status_endpoint": f"https://service.test/{MARKER}STATUS",
         "receipt_public_jwk": public_key,
         "credential_formats": [MARKER + "FORMAT"],
-        "allowed_callbacks": [f"https://gateway.test/{MARKER}CALLBACK"],
+        "allowed_callbacks": [CALLBACK],
         "timeout_seconds": 17,
         "service_auth_env": MARKER + "AUTH_ENV",
         "gateway_auth_env": MARKER + "GATEWAY_ENV",
@@ -87,10 +95,13 @@ def refused(directory: Path, filename: str) -> str:
     return message
 
 
-def test_registry_public_model_has_exactly_seven_fields() -> None:
+def test_registry_public_model_has_exactly_nine_fields() -> None:
+    assert len(PUBLIC) == 9
     assert set(PublicService.model_fields) == PUBLIC
     assert not issubclass(ServiceRecord, PublicService)
     assert "timeout_seconds" not in PublicService.model_fields
+    assert "certificate_fingerprint" not in PublicService.model_fields
+    assert "allowed_callbacks" not in PublicService.model_fields
 
 
 def test_registry_private_markers_never_reach_either_route_or_headers(
@@ -111,6 +122,9 @@ def test_registry_private_markers_never_reach_either_route_or_headers(
             assert response.status_code == 200
             assert MARKER not in response.text
             assert MARKER not in str(response.headers)
+            for private in (FINGERPRINT, CALLBACK):
+                assert private not in response.text
+                assert private not in str(response.headers)
             service = (
                 response.json()["items"][0]
                 if path.endswith("services")

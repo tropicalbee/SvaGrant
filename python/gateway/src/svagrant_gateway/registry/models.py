@@ -1,11 +1,25 @@
 """Reviewed configuration and an explicit, separate public service representation."""
 
-from typing import Annotated, Literal
+import re
+from typing import Annotated, Literal, Self
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 Bounded = Annotated[str, StringConstraints(strict=True, min_length=1, max_length=255)]
+CALLBACK_MAX_LENGTH = 512
+Callback = Annotated[
+    str, StringConstraints(strict=True, min_length=1, max_length=CALLBACK_MAX_LENGTH)
+]
+DNS_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+DOMAIN = re.compile(rf"{DNS_LABEL}(?:\.{DNS_LABEL})+")
 ServiceId = Annotated[
     str, StringConstraints(strict=True, pattern=r"^[a-z][a-z0-9-]{0,63}$")
 ]
@@ -35,11 +49,39 @@ def validate_endpoint(value: str) -> str:
     return value
 
 
+def validate_organisation_name(value: str) -> str:
+    if value != value.strip() or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+        raise ValueError("Invalid organisation name")
+    return value
+
+
+def validate_domain(value: str) -> str:
+    # fullmatch, so a trailing newline cannot slip through; ASCII labels only.
+    if len(value) > 253 or not DOMAIN.fullmatch(value):
+        raise ValueError("Invalid domain")
+    return value
+
+
+def validate_callback(value: str) -> str:
+    if (
+        len(value) > CALLBACK_MAX_LENGTH
+        or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
+        or "*" in value
+        or "?" in value
+        or "#" in value
+    ):
+        raise ValueError("Invalid callback")
+    # Scheme, host, userinfo, port and the http dev exception are the endpoint rule.
+    return validate_endpoint(value)
+
+
 class PublicService(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     service_id: ServiceId
     display_name: Bounded
+    organisation_name: Bounded
+    domain: Bounded
     type: Code
     status: Code
     operations: tuple[Operation, ...] = Field(min_length=1)
@@ -62,10 +104,23 @@ class ReceiptPublicJwk(BaseModel):
 
 
 class ServiceRecord(BaseModel):
+    """One reviewed service. The OVSE-style fields only mirror the shape of UIDAI's
+    verifier registration in a synthetic registry; nothing is registered with UIDAI.
+
+    `certificate_fingerprint` is the SHA-256 of the DER-encoded SubjectPublicKeyInfo
+    (a public-key pin that survives certificate renewal), as 64 lowercase hex digits.
+    Nothing consumes it yet.
+    """
+
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     service_id: ServiceId
     display_name: Bounded
+    organisation_name: Bounded
+    domain: Bounded
+    certificate_fingerprint: Annotated[
+        str, StringConstraints(strict=True, pattern=r"^[0-9a-f]{64}$")
+    ]
     type: Code
     status: Code
     operations: tuple[Operation, ...] = Field(min_length=1)
@@ -80,7 +135,7 @@ class ServiceRecord(BaseModel):
     status_endpoint: Bounded
     receipt_public_jwk: ReceiptPublicJwk
     credential_formats: tuple[Bounded, ...] = Field(min_length=1)
-    allowed_callbacks: tuple[Bounded, ...]
+    allowed_callbacks: tuple[Callback, ...]
     timeout_seconds: int = Field(strict=True, gt=0)
     service_auth_env: Annotated[
         str, StringConstraints(strict=True, pattern=r"^[A-Z][A-Z0-9_]{0,127}$")
@@ -107,7 +162,27 @@ class ServiceRecord(BaseModel):
             raise ValueError("Invalid registry origin")
         return value
 
+    @field_validator("organisation_name")
+    @classmethod
+    def organisation(cls, value: str) -> str:
+        return validate_organisation_name(value)
+
+    @field_validator("domain")
+    @classmethod
+    def dns_domain(cls, value: str) -> str:
+        return validate_domain(value)
+
     @field_validator("allowed_callbacks")
     @classmethod
     def callbacks(cls, values: tuple[str, ...]) -> tuple[str, ...]:
-        return tuple(validate_endpoint(value) for value in values)
+        checked = tuple(validate_callback(value) for value in values)
+        if len(set(checked)) != len(checked):
+            raise ValueError("Duplicate callback")
+        return checked
+
+    @model_validator(mode="after")
+    def origin_inside_domain(self) -> Self:
+        host = urlsplit(self.trusted_origin).hostname or ""
+        if host != self.domain and not host.endswith("." + self.domain):
+            raise ValueError("Origin outside registered domain")
+        return self
