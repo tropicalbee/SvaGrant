@@ -5,6 +5,7 @@ docs/
 AGENTS.md
 CLAUDE.md
 .claude/
+.codex/
 
 # Local scratch and environments
 .scratch/
