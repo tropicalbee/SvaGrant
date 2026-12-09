@@ -34,6 +34,8 @@ jobs:
           python -m venv .venv
           .venv/Scripts/python.exe -m pip install --cache-dir .scratch/pip-cache uv==0.13.12
           .venv/Scripts/python.exe -m uv sync --project python/gateway --locked --inexact
+          .venv/Scripts/python.exe -m uv sync --project python/agent --locked --inexact
+          .venv/Scripts/python.exe -m uv sync --project python/mcp --locked --inexact
       - name: Install gitleaks 8.30.1 into the environment
         run: |
           $zip = '.venv\gitleaks.zip'
@@ -49,4 +51,7 @@ jobs:
       - run: npm test
       - run: npm run check:task
       - name: Verify Python lock
-        run: .venv/Scripts/python.exe -m uv lock --project python/gateway --check
+        run: |
+          .venv/Scripts/python.exe -m uv lock --project python/gateway --check
+          .venv/Scripts/python.exe -m uv lock --project python/agent --check
+          .venv/Scripts/python.exe -m uv lock --project python/mcp --check

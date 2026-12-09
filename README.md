@@ -27,6 +27,8 @@ $env:UV_PROJECT_ENVIRONMENT = (Join-Path (Get-Location) '.venv')
 $env:UV_PYTHON_DOWNLOADS = 'never'
 .venv\Scripts\python.exe -m pip install --cache-dir .scratch/pip-cache uv==0.13.12
 .venv\Scripts\python.exe -m uv sync --project python/gateway --locked --inexact
+.venv\Scripts\python.exe -m uv sync --project python/agent --locked --inexact
+.venv\Scripts\python.exe -m uv sync --project python/mcp --locked --inexact
 ```
 
 Install the gitleaks 8.30.1 secret scanner into the same environment. The hash check stops on a tampered download:
