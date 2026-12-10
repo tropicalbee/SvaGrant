@@ -1,3 +1,5 @@
+import { SharingLockedError } from "./present.js";
+
 interface EncryptedRecord {
   iv: Uint8Array<ArrayBuffer>;
   ciphertext: ArrayBuffer;
@@ -21,7 +23,20 @@ interface ActiveProfile {
   encryptionKey: CryptoKey;
   signingKey: CryptoKey;
   publicJwk: JsonWebKey;
+  sharingLocked: boolean;
 }
+
+interface OpenedProfile {
+  encryptionKey: CryptoKey;
+  privateJwk: JsonWebKey;
+  sharingLocked: boolean;
+}
+
+// The lock flag rides inside the encrypted private-key payload as an extra
+// member next to the JWK, so changing it needs the password-derived key. A
+// payload without the member (every profile written before the lock existed)
+// reads as not locked.
+const sharingLockedMember = "svagrantSharingLocked";
 
 export interface WalletStoreOptions {
   databaseName?: string;
@@ -29,6 +44,8 @@ export interface WalletStoreOptions {
 }
 
 const iterations = 600_000;
+// UIDAI's Aadhaar App allows up to five profiles per wallet (task U4).
+const maxProfiles = 5;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -85,6 +102,17 @@ async function decrypt(
     record.ciphertext,
   );
   return decoder.decode(plaintext);
+}
+
+function sameRecord(a: EncryptedRecord, b: EncryptedRecord): boolean {
+  const left = new Uint8Array(a.ciphertext);
+  const right = new Uint8Array(b.ciphertext);
+  return (
+    a.iv.length === b.iv.length &&
+    a.iv.every((byte, index) => byte === b.iv[index]) &&
+    left.length === right.length &&
+    left.every((byte, index) => byte === right[index])
+  );
 }
 
 export class WalletStore {
@@ -174,40 +202,48 @@ export class WalletStore {
         privateKey,
         publicJwk,
       };
-      await this.request(
-        "profiles",
-        "readwrite",
-        (store) => store.add(profile) as IDBRequest<unknown>,
-      );
+      await this.insertProfile(profile);
       return publicJwk;
     } catch {
       throw new Error("Unable to create profile");
     }
   }
 
+  // Count and insert share one readwrite transaction, so two concurrent
+  // creates cannot both pass at four profiles. A duplicate ID aborts it too.
+  private async insertProfile(profile: StoredProfile): Promise<void> {
+    const database = await this.open();
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction("profiles", "readwrite");
+      const profiles = transaction.objectStore("profiles");
+      const count = profiles.count();
+      count.onsuccess = () => {
+        if (count.result >= maxProfiles) transaction.abort();
+        else profiles.add(profile);
+      };
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(new Error("Wallet storage failed"));
+      transaction.onabort = () => reject(new Error("Wallet storage failed"));
+    });
+  }
+
+  // Profile IDs are public: a picker must list them before anyone signs in.
+  async listProfiles(): Promise<string[]> {
+    const keys = (await this.request(
+      "profiles",
+      "readonly",
+      (store) => store.getAllKeys() as IDBRequest<unknown>,
+    )) as unknown[];
+    return keys.filter((key): key is string => typeof key === "string").sort();
+  }
+
   async unlock(profileId: string, password: string): Promise<void> {
     this.lock();
     const epoch = this.epoch;
     try {
-      const profile = (await this.request(
-        "profiles",
-        "readonly",
-        (store) => store.get(profileId) as IDBRequest<unknown>,
-      )) as StoredProfile | undefined;
-      if (
-        !profile ||
-        profile.profileId !== profileId ||
-        profile.iterations !== iterations ||
-        profile.salt.length !== 16
-      )
-        throw new Error("Invalid profile");
-      const encryptionKey = await deriveKey(password, profile.salt);
-      const privateJwk = JSON.parse(
-        await decrypt(encryptionKey, profile.privateKey, [
-          "profile",
-          profileId,
-        ]),
-      ) as JsonWebKey;
+      const profile = await this.loadProfile(profileId);
+      const { encryptionKey, privateJwk, sharingLocked } =
+        await this.openProfile(profile, password);
       const signingKey = await crypto.subtle.importKey(
         "jwk",
         privateJwk,
@@ -226,11 +262,172 @@ export class WalletStore {
           x: privateJwk.x,
           y: privateJwk.y,
         },
+        sharingLocked,
       };
     } catch {
       if (this.epoch === epoch) this.lock();
       throw new Error("Unable to unlock wallet");
     }
+  }
+
+  private async loadProfile(profileId: string): Promise<StoredProfile> {
+    const profile = (await this.request(
+      "profiles",
+      "readonly",
+      (store) => store.get(profileId) as IDBRequest<unknown>,
+    )) as StoredProfile | undefined;
+    if (
+      !profile ||
+      profile.profileId !== profileId ||
+      profile.iterations !== iterations ||
+      profile.salt.length !== 16
+    )
+      throw new Error("Invalid profile");
+    return profile;
+  }
+
+  private async readPayload(
+    profile: StoredProfile,
+    encryptionKey: CryptoKey,
+  ): Promise<{ privateJwk: JsonWebKey; sharingLocked: boolean }> {
+    const payload = JSON.parse(
+      await decrypt(encryptionKey, profile.privateKey, [
+        "profile",
+        profile.profileId,
+      ]),
+    ) as JsonWebKey & { [sharingLockedMember]?: unknown };
+    const { [sharingLockedMember]: flag, ...privateJwk } = payload;
+    return { privateJwk, sharingLocked: flag === true };
+  }
+
+  // The one password proof: derive the key from the password and the stored
+  // salt, then decrypt the stored private key. Wrong passwords throw here.
+  private async openProfile(
+    profile: StoredProfile,
+    password: string,
+  ): Promise<OpenedProfile> {
+    const encryptionKey = await deriveKey(password, profile.salt);
+    return {
+      encryptionKey,
+      ...(await this.readPayload(profile, encryptionKey)),
+    };
+  }
+
+  // Replaces only the encrypted private-key record, in one readwrite
+  // transaction, and only if it is still the record the new payload was built
+  // from. Salt, iteration count and public JWK are never rewritten.
+  private async replacePrivateKey(
+    profileId: string,
+    expected: EncryptedRecord,
+    next: EncryptedRecord,
+    ensureCurrent: () => void,
+  ): Promise<void> {
+    const database = await this.open();
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction("profiles", "readwrite");
+      const profiles = transaction.objectStore("profiles");
+      const read = profiles.get(profileId);
+      read.onsuccess = () => {
+        try {
+          ensureCurrent();
+          const current = read.result as StoredProfile | undefined;
+          if (!current || !sameRecord(current.privateKey, expected))
+            throw new Error("Profile changed");
+          profiles.put({ ...current, privateKey: next });
+        } catch {
+          transaction.abort();
+        }
+      };
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(new Error("Wallet storage failed"));
+      transaction.onabort = () => reject(new Error("Wallet storage failed"));
+    });
+  }
+
+  private async writeSharingLocked(
+    session: ActiveProfile,
+    epoch: number,
+    profile: StoredProfile,
+    encryptionKey: CryptoKey,
+    privateJwk: JsonWebKey,
+    locked: boolean,
+  ): Promise<void> {
+    const payload = locked
+      ? { ...privateJwk, [sharingLockedMember]: true }
+      : privateJwk;
+    const next = await encrypt(encryptionKey, JSON.stringify(payload), [
+      "profile",
+      profile.profileId,
+    ]);
+    await this.replacePrivateKey(
+      profile.profileId,
+      profile.privateKey,
+      next,
+      () => this.ensureCurrent(session, epoch),
+    );
+    this.ensureCurrent(session, epoch);
+    session.sharingLocked = locked;
+  }
+
+  async lockSharing(profileId: string): Promise<void> {
+    const session = this.requireActive(profileId);
+    const epoch = this.epoch;
+    try {
+      if (session.sharingLocked) return;
+      const profile = await this.loadProfile(profileId);
+      const { privateJwk, sharingLocked } = await this.readPayload(
+        profile,
+        session.encryptionKey,
+      );
+      this.ensureCurrent(session, epoch);
+      if (sharingLocked) {
+        session.sharingLocked = true;
+        return;
+      }
+      await this.writeSharingLocked(
+        session,
+        epoch,
+        profile,
+        session.encryptionKey,
+        privateJwk,
+        true,
+      );
+    } catch {
+      this.ensureCurrent(session, epoch);
+      throw new Error("Unable to lock sharing");
+    }
+  }
+
+  // Locking is the safe direction and needs no password. Unlocking always
+  // re-checks the password, however recently the wallet itself was unlocked.
+  async unlockSharing(profileId: string, password: string): Promise<void> {
+    const session = this.requireActive(profileId);
+    const epoch = this.epoch;
+    try {
+      const profile = await this.loadProfile(profileId);
+      const { encryptionKey, privateJwk, sharingLocked } =
+        await this.openProfile(profile, password);
+      this.ensureCurrent(session, epoch);
+      if (!sharingLocked) {
+        session.sharingLocked = false;
+        return;
+      }
+      await this.writeSharingLocked(
+        session,
+        epoch,
+        profile,
+        encryptionKey,
+        privateJwk,
+        false,
+      );
+    } catch {
+      this.ensureCurrent(session, epoch);
+      throw new Error("Unable to unlock sharing");
+    }
+  }
+
+  isSharingLocked(profileId: string): boolean {
+    return this.requireActive(profileId).sharingLocked;
   }
 
   lock(): void {
@@ -310,6 +507,7 @@ export class WalletStore {
     data: Uint8Array<ArrayBuffer>,
   ): Promise<ArrayBuffer> {
     const session = this.requireActive(profileId);
+    if (session.sharingLocked) throw new SharingLockedError();
     const epoch = this.epoch;
     try {
       const signature = await crypto.subtle.sign(
@@ -334,6 +532,7 @@ export class WalletStore {
 }
 
 export {
+  SharingLockedError,
   requestCredential,
   buildPresentation,
   sendPresentation,

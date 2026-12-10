@@ -57,11 +57,13 @@ const issuerFetch: typeof fetch = async (_input, init) => {
     headers: { "content-type": "application/json" },
   });
 };
+let statusList = { uri: `${issuerUrl}/status-lists/1`, token: "" };
 const config = () => ({
   audience,
   nonce,
   requiredClaims: approvedClaims,
   trustedIssuers: { [issuerUrl]: [issuerKey] },
+  statusList,
 });
 
 beforeAll(async () => {
@@ -108,6 +110,8 @@ async function issue() {
     url: issuerUrl,
     fetch: issuerFetch,
   });
+  const list = await issuer.inject({ method: "GET", url: "/status-lists/1" });
+  statusList = { ...statusList, token: list.body };
 }
 async function present(overrides = {}) {
   return buildPresentation(store, "meera", {

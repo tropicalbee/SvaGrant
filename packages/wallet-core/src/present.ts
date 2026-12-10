@@ -16,6 +16,15 @@ function endpoint(value: string): string {
   return url.toString();
 }
 
+export class SharingLockedError extends Error {
+  readonly code = "SHARING_LOCKED";
+
+  constructor() {
+    super("Sharing locked");
+    this.name = "SharingLockedError";
+  }
+}
+
 export async function requestCredential(
   store: WalletStore,
   profileId: string,
@@ -60,6 +69,8 @@ export async function buildPresentation(
   return store.withUnlockedProfile(
     profileId,
     async (_publicJwk, ensureCurrent) => {
+      // First, and outside the try below: the caller must see SHARING_LOCKED.
+      if (store.isSharingLocked(profileId)) throw new SharingLockedError();
       try {
         const { audience, nonce } = request;
         const approvedClaims = Array.isArray(request.approvedClaims)
