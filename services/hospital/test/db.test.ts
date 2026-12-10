@@ -85,7 +85,10 @@ test("challenge bindings round-trip", async () => {
     requiredClaims: ["full_name", "date_of_birth"],
   };
   expect(await repository.saveBinding(binding)).toBe(true);
-  expect(await repository.findBinding(binding.challengeRef)).toEqual(binding);
+  expect(await repository.findBinding(binding.challengeRef)).toEqual({
+    ...binding,
+    verificationMethod: "sd_jwt_demo",
+  });
   const stored = await pool.query<Record<string, unknown>>(
     "SELECT * FROM hospital_challenge_bindings WHERE challenge_ref = $1",
     [binding.challengeRef],
@@ -101,14 +104,38 @@ test("challenge bindings round-trip", async () => {
     nonceSha256: createHash("sha256").update(randomBytes(32)).digest("hex"),
   };
   expect(await repository.saveBinding(replacement)).toBe(true);
-  expect(await repository.findBinding(binding.challengeRef)).toEqual(
-    replacement,
-  );
+  expect(await repository.findBinding(binding.challengeRef)).toEqual({
+    ...replacement,
+    verificationMethod: "sd_jwt_demo",
+  });
   await repository.markBindingConsumed(binding.challengeRef);
   expect(await repository.saveBinding(binding)).toBe(false);
-  expect(await repository.findBinding(binding.challengeRef)).toEqual(
-    replacement,
+  expect(await repository.findBinding(binding.challengeRef)).toEqual({
+    ...replacement,
+    verificationMethod: "sd_jwt_demo",
+  });
+});
+
+test("an assisted_manual binding round-trips with its verification method", async () => {
+  const binding = {
+    challengeRef: randomUUID(),
+    nonceSha256: createHash("sha256").update(randomBytes(32)).digest("hex"),
+    consentRequestId: randomUUID(),
+    verificationRequestId: randomUUID(),
+    workflowId: randomUUID(),
+    operation: "book_appointment",
+    policyVersion: "1.0.0",
+    requiredClaims: ["full_name"],
+    verificationMethod: "assisted_manual" as const,
+  };
+  expect(await repository.saveBinding(binding)).toBe(true);
+  expect(await repository.findBinding(binding.challengeRef)).toEqual(binding);
+  const stored = await pool.query<{ verification_method: string }>(
+    "SELECT verification_method FROM hospital_challenge_bindings WHERE challenge_ref = $1",
+    [binding.challengeRef],
   );
+  expect(stored.rows).toHaveLength(1);
+  expect(stored.rows[0]!.verification_method).toBe("assisted_manual");
 });
 
 test("receipts and patient claims are stored together and a receipt ref cannot repeat", async () => {
