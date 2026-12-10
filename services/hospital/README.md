@@ -12,17 +12,18 @@ Startup requires the hospital database and these settings. File paths must be
 absolute or relative to the service process's working directory (the hospital
 directory when using the npm workspace script).
 
-| Setting                                  | Value                                                |
-| ---------------------------------------- | ---------------------------------------------------- |
-| `DATABASE_URL_HOSPITAL`                  | Hospital's own PostgreSQL connection                 |
-| `SVAGRANT_HOSPITAL_POLICY_FILE`          | Reviewed hospital policy file                        |
-| `SVAGRANT_HOSPITAL_RECEIPT_JWK_FILE`     | Private ES256 receipt JWK, never committed           |
-| `SVAGRANT_GATEWAY_PUBLIC_JWK_FILE`       | Gateway's public ES256 JWK                           |
-| `SVAGRANT_HOSPITAL_SUBJECT_KEY_FILE`     | Hospital-only secret, at least 32 bytes              |
-| `SVAGRANT_HOSPITAL_ISSUER_JWKS_FILE`     | JSON mapping trusted issuer IDs to public JWK arrays |
-| `SVAGRANT_HOSPITAL_GATEWAY_RECEIPT_URL`  | Configured gateway receipt callback                  |
-| `SVAGRANT_HOSPITAL_SERVICE_TOKEN`        | Plain outbound `sgs_` token                          |
-| `SVAGRANT_HOSPITAL_GATEWAY_TOKEN_SHA256` | SHA-256 of the inbound gateway `sgg_` token          |
+| Setting                                  | Value                                                                   |
+| ---------------------------------------- | ----------------------------------------------------------------------- |
+| `DATABASE_URL_HOSPITAL`                  | Hospital's own PostgreSQL connection                                    |
+| `SVAGRANT_HOSPITAL_POLICY_FILE`          | Reviewed hospital policy file                                           |
+| `SVAGRANT_HOSPITAL_RECEIPT_JWK_FILE`     | Private ES256 receipt JWK, never committed                              |
+| `SVAGRANT_GATEWAY_PUBLIC_JWK_FILE`       | Gateway's public ES256 JWK                                              |
+| `SVAGRANT_HOSPITAL_SUBJECT_KEY_FILE`     | Hospital-only secret, at least 32 bytes                                 |
+| `SVAGRANT_HOSPITAL_ISSUER_JWKS_FILE`     | JSON mapping trusted issuer IDs to public JWK arrays                    |
+| `SVAGRANT_HOSPITAL_GATEWAY_RECEIPT_URL`  | Configured gateway receipt callback                                     |
+| `SVAGRANT_HOSPITAL_SERVICE_TOKEN`        | Plain outbound `sgs_` token                                             |
+| `SVAGRANT_HOSPITAL_GATEWAY_TOKEN_SHA256` | SHA-256 of the inbound gateway `sgg_` token                             |
+| `SVAGRANT_HOSPITAL_OFFICER_TOKEN`        | Optional `sgo_` officer secret; the assisted route exists only when set |
 
 The gateway uses `SVAGRANT_HOSPITAL_SERVICE_TOKEN_SHA256` for the digest of
 the hospital's outbound token, and `SVAGRANT_GATEWAY_HOSPITAL_TOKEN` for its

@@ -150,3 +150,43 @@ test("deriveSubjectRef is stable per holder key and differs under another servic
   expect(await deriveSubjectRef(other, keyA)).not.toBe(first);
   expect(await calculateJwkThumbprint(holder)).not.toContain(first);
 });
+
+test("U2 loadConfig reads the per-issuer status list URLs and refuses unsafe ones", async () => {
+  const issuer = "https://issuer.synthetic.test";
+  const good = `${issuer}/status-lists/1`;
+  expect(
+    (
+      await loadConfig({
+        ...env,
+        SVAGRANT_HOSPITAL_STATUS_LISTS: JSON.stringify({ [issuer]: good }),
+      })
+    ).statusListUrls,
+  ).toEqual({ [issuer]: good });
+  expect((await loadConfig(env)).statusListUrls).toEqual({});
+  for (const bad of [
+    "not json",
+    "[]",
+    JSON.stringify({ [issuer]: 5 }),
+    JSON.stringify({ [issuer]: "http://issuer.example/status" }),
+    JSON.stringify({ [issuer]: `${good}?x=1` }),
+    JSON.stringify({ [issuer]: "https://user:pw@issuer.example/s" }),
+  ])
+    await expect(
+      loadConfig({ ...env, SVAGRANT_HOSPITAL_STATUS_LISTS: bad }),
+    ).rejects.toThrow();
+});
+
+test("P3-ALT loadConfig keeps only the SHA-256 of a valid officer token", async () => {
+  const officerToken = `sgo_${randomBytes(32).toString("base64url")}`;
+  const config = await loadConfig({
+    ...env,
+    SVAGRANT_HOSPITAL_OFFICER_TOKEN: officerToken,
+  });
+  expect(config.officerTokenSha256).toBe(sha256(officerToken));
+  expect(JSON.stringify(config)).not.toContain(officerToken);
+  expect((await loadConfig(env)).officerTokenSha256).toBeUndefined();
+  for (const bad of ["sgg_" + "A".repeat(43), "short", "sgo_" + "A".repeat(42)])
+    await expect(
+      loadConfig({ ...env, SVAGRANT_HOSPITAL_OFFICER_TOKEN: bad }),
+    ).rejects.toThrow();
+});

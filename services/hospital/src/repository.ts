@@ -11,6 +11,8 @@ export interface ChallengeBinding {
   operation: string;
   policyVersion: string;
   requiredClaims: string[];
+  // Absent means the credential method.
+  verificationMethod?: "sd_jwt_demo" | "assisted_manual";
 }
 export interface IssuedReceipt {
   receiptRef: string;
@@ -48,7 +50,7 @@ export interface Repository {
   findOperation(idempotencyKey: string): Promise<OperationRecord | undefined>;
 }
 
-const bindingColumns = `challenge_ref AS "challengeRef", nonce_sha256 AS "nonceSha256", consent_request_id AS "consentRequestId", verification_request_id AS "verificationRequestId", workflow_id AS "workflowId", operation, policy_version AS "policyVersion", required_claims AS "requiredClaims"`;
+const bindingColumns = `challenge_ref AS "challengeRef", nonce_sha256 AS "nonceSha256", consent_request_id AS "consentRequestId", verification_request_id AS "verificationRequestId", workflow_id AS "workflowId", operation, policy_version AS "policyVersion", required_claims AS "requiredClaims", verification_method AS "verificationMethod"`;
 const receiptColumns = `receipt_ref AS "receiptRef", service_subject_ref AS "serviceSubjectRef", workflow_id AS "workflowId", operation, result`;
 const operationColumns = `idempotency_key AS "idempotencyKey", status, code, service_result_ref AS "serviceResultRef"`;
 
@@ -74,6 +76,8 @@ export function createPgRepository(pool: Pool): Repository {
         consumed_at timestamptz,
         created_at timestamptz NOT NULL DEFAULT now()
       );
+      ALTER TABLE hospital_challenge_bindings ADD COLUMN IF NOT EXISTS verification_method text
+        NOT NULL DEFAULT 'sd_jwt_demo' CHECK (verification_method IN ('sd_jwt_demo', 'assisted_manual'));
       CREATE TABLE IF NOT EXISTS hospital_receipts (
         receipt_ref uuid PRIMARY KEY, service_subject_ref uuid NOT NULL,
         workflow_id uuid NOT NULL, operation text NOT NULL,
@@ -97,13 +101,14 @@ export function createPgRepository(pool: Pool): Repository {
     async saveBinding(binding) {
       const result = await query(
         `INSERT INTO hospital_challenge_bindings (challenge_ref, nonce_sha256, consent_request_id,
-          verification_request_id, workflow_id, operation, policy_version, required_claims)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+          verification_request_id, workflow_id, operation, policy_version, required_claims, verification_method)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          ON CONFLICT (challenge_ref) DO UPDATE SET nonce_sha256 = EXCLUDED.nonce_sha256,
           consent_request_id = EXCLUDED.consent_request_id,
           verification_request_id = EXCLUDED.verification_request_id,
           workflow_id = EXCLUDED.workflow_id, operation = EXCLUDED.operation,
-          policy_version = EXCLUDED.policy_version, required_claims = EXCLUDED.required_claims
+          policy_version = EXCLUDED.policy_version, required_claims = EXCLUDED.required_claims,
+          verification_method = EXCLUDED.verification_method
          WHERE hospital_challenge_bindings.consumed_at IS NULL
          RETURNING challenge_ref`,
         [
@@ -115,6 +120,7 @@ export function createPgRepository(pool: Pool): Repository {
           binding.operation,
           binding.policyVersion,
           binding.requiredClaims,
+          binding.verificationMethod ?? "sd_jwt_demo",
         ],
       );
       return result.rowCount === 1;

@@ -77,6 +77,7 @@ const messages: Record<string, string> = {
   VALIDATION_ERROR: "Invalid request.",
   NOT_FOUND: "Not found.",
   NONCE_REPLAY: "Challenge is not usable.",
+  CONFLICT: "Request is already completed.",
   INVALID_AUTHORIZATION: "Operation authorization refused.",
   RECEIPT_DELIVERY_FAILED: "Receipt could not be delivered.",
   INTERNAL_ERROR: "Internal error.",
@@ -96,6 +97,62 @@ function presentationNonce(presentation: string): string | undefined {
     return typeof nonce === "string" ? nonce : undefined;
   } catch {
     return undefined;
+  }
+}
+
+const maxStatusBytes = 65536;
+
+function credentialIssuer(presentation: string): string | undefined {
+  try {
+    const issuer = decodeJwt(presentation.split("~")[0] ?? "").iss;
+    return typeof issuer === "string" ? issuer : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// The URL comes from the hospital's own configuration, keyed by issuer. A
+// failure of any kind yields an empty token, which verifier-core refuses.
+async function fetchStatusList(
+  fetchImpl: typeof fetch,
+  url: string | undefined,
+): Promise<string> {
+  if (!url) return "";
+  try {
+    const response = await fetchImpl(url, {
+      method: "GET",
+      redirect: "error",
+      credentials: "omit",
+      headers: { accept: "application/statuslist+jwt" },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (
+      response.status !== 200 ||
+      response.redirected ||
+      !(response.headers.get("content-type") ?? "").startsWith(
+        "application/statuslist+jwt",
+      )
+    ) {
+      await response.body?.cancel();
+      return "";
+    }
+    const reader = response.body?.getReader();
+    if (!reader) return "";
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxStatusBytes) {
+        await reader.cancel();
+        return "";
+      }
+      chunks.push(value);
+    }
+    return Buffer.concat(chunks).toString("utf8").trim();
+  } catch {
+    return "";
   }
 }
 
@@ -173,6 +230,7 @@ export function buildHospitalApp(options: HospitalAppOptions) {
       operation: string;
       policy_version: string;
       required_claims: string[];
+      verification_method?: "sd_jwt_demo" | "assisted_manual";
     };
   }>(
     "/verifications/challenges",
@@ -218,6 +276,7 @@ export function buildHospitalApp(options: HospitalAppOptions) {
               maxItems: 16,
               items: { type: "string", maxLength: 64 },
             },
+            verification_method: { enum: ["sd_jwt_demo", "assisted_manual"] },
           },
         },
       },
@@ -244,6 +303,7 @@ export function buildHospitalApp(options: HospitalAppOptions) {
         operation: body.operation,
         policyVersion: body.policy_version,
         requiredClaims: [...config.requiredClaims],
+        verificationMethod: body.verification_method ?? "sd_jwt_demo",
       });
       if (!saved) return fail(reply, 409, "NONCE_REPLAY");
       return {
@@ -253,6 +313,25 @@ export function buildHospitalApp(options: HospitalAppOptions) {
       };
     },
   );
+
+  async function deliverReceipt(token: string): Promise<boolean> {
+    try {
+      const response = await fetchImpl(config.gatewayReceiptUrl, {
+        method: "POST",
+        redirect: "error",
+        headers: {
+          authorization: `Bearer ${config.serviceToken}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ receipt: token }),
+        signal: AbortSignal.timeout(10000),
+      });
+      await response.body?.cancel();
+      return response.ok && !response.redirected;
+    } catch {
+      return false;
+    }
+  }
 
   app.post<{ Body: { challenge_ref: string; presentation: string } }>(
     "/verifications/presentations",
@@ -284,6 +363,10 @@ export function buildHospitalApp(options: HospitalAppOptions) {
       const { challenge_ref: challengeRef, presentation } = request.body;
       const binding = await repository.findBinding(challengeRef);
       if (!binding) return fail(reply, 409, "NONCE_REPLAY");
+      // An assisted request completes only through the officer route; a
+      // presentation never consumes it.
+      if (binding.verificationMethod === "assisted_manual")
+        return fail(reply, 409, "NONCE_REPLAY");
       // ADR-013: consume first. Verification never runs on a reusable challenge.
       const now = clock();
       const consumed = await challenges.consumeHash(
@@ -295,9 +378,18 @@ export function buildHospitalApp(options: HospitalAppOptions) {
         return fail(reply, 409, "NONCE_REPLAY");
       await repository.markBindingConsumed(binding.challengeRef);
       const nonce = presentationNonce(presentation);
+      const issuer = credentialIssuer(presentation);
+      const statusUrl =
+        issuer !== undefined && Object.hasOwn(config.statusListUrls, issuer)
+          ? config.statusListUrls[issuer]
+          : undefined;
       const verification =
         nonce !== undefined && matchesNonce(nonce, binding.nonceSha256)
           ? await verifyPresentation(presentation, {
+              statusList: {
+                uri: statusUrl ?? "",
+                token: await fetchStatusList(fetchImpl, statusUrl),
+              },
               audience: config.verifierId,
               nonce,
               requiredClaims: binding.requiredClaims,
@@ -336,26 +428,111 @@ export function buildHospitalApp(options: HospitalAppOptions) {
           ? { serviceSubjectRef, claims: verification.claims }
           : undefined,
       );
-      try {
-        const response = await fetchImpl(config.gatewayReceiptUrl, {
-          method: "POST",
-          redirect: "error",
-          headers: {
-            authorization: `Bearer ${config.serviceToken}`,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({ receipt: token }),
-          signal: AbortSignal.timeout(10000),
-        });
-        await response.body?.cancel();
-        if (!response.ok || response.redirected)
-          return fail(reply, 502, "RECEIPT_DELIVERY_FAILED");
-      } catch {
+      if (!(await deliverReceipt(token)))
         return fail(reply, 502, "RECEIPT_DELIVERY_FAILED");
-      }
       return { result };
     },
   );
+
+  // Assisted manual registration (ADR-034). The officer route is registered only
+  // when an officer secret is configured, and no citizen, agent or gateway token
+  // matches it. It enters no identity claim anywhere: the receipt says only that
+  // an officer completed the request, at the assisted_unverified level.
+  if (config.officerTokenSha256 !== undefined) {
+    const expectedOfficerHash = Buffer.from(config.officerTokenSha256, "hex");
+    const requireOfficer = async (
+      request: FastifyRequest,
+      reply: FastifyReply,
+    ) => {
+      const match = /^Bearer (sgo_[A-Za-z0-9_-]{43})$/.exec(
+        request.headers.authorization ?? "",
+      );
+      const presented = Buffer.from(sha256(match?.[1] ?? ""), "hex");
+      if (!match || !timingSafeEqual(presented, expectedOfficerHash))
+        return fail(reply, 401, "UNAUTHENTICATED");
+      return undefined;
+    };
+    app.post<{
+      Body: { challenge_ref: string; outcome: "VERIFIED" | "REJECTED" };
+    }>(
+      "/officer/registrations/complete",
+      {
+        onRequest: requireOfficer,
+        bodyLimit: 1024,
+        schema: {
+          response: {
+            ...errors,
+            200: {
+              type: "object",
+              additionalProperties: false,
+              required: ["result", "verification_method", "assurance_level"],
+              properties: {
+                result: { enum: ["VERIFIED", "REJECTED"] },
+                verification_method: { const: "assisted_manual" },
+                assurance_level: { const: "assisted_unverified" },
+              },
+            },
+          },
+          querystring: emptyQuery,
+          body: {
+            type: "object",
+            additionalProperties: false,
+            required: ["challenge_ref", "outcome"],
+            properties: {
+              challenge_ref: uuidSchema,
+              outcome: { enum: ["VERIFIED", "REJECTED"] },
+            },
+          },
+        },
+      },
+      async (request, reply) => {
+        const { challenge_ref: challengeRef, outcome } = request.body;
+        const binding = await repository.findBinding(challengeRef);
+        if (!binding || binding.verificationMethod !== "assisted_manual")
+          return fail(reply, 404, "NOT_FOUND");
+        const now = clock();
+        const consumed = await challenges.consumeHash(
+          config.verifierId,
+          binding.nonceSha256,
+          now,
+        );
+        if (!consumed.ok || consumed.requestRef !== binding.challengeRef)
+          return fail(reply, 409, "CONFLICT");
+        await repository.markBindingConsumed(binding.challengeRef);
+        const serviceSubjectRef = randomUUID();
+        const { receiptRef, token } = await signReceipt(
+          config.receiptJwk,
+          {
+            serviceId: config.serviceId,
+            workflowId: binding.workflowId,
+            consentRequestId: binding.consentRequestId,
+            verificationRequestId: binding.verificationRequestId,
+            challengeRef: binding.challengeRef,
+            operation: binding.operation,
+            serviceSubjectRef,
+            policyVersion: binding.policyVersion,
+            result: outcome,
+            verificationMethod: "assisted_manual",
+          },
+          now,
+        );
+        await repository.recordReceipt({
+          receiptRef,
+          serviceSubjectRef,
+          workflowId: binding.workflowId,
+          operation: binding.operation,
+          result: outcome,
+        });
+        if (!(await deliverReceipt(token)))
+          return fail(reply, 502, "RECEIPT_DELIVERY_FAILED");
+        return {
+          result: outcome,
+          verification_method: "assisted_manual" as const,
+          assurance_level: "assisted_unverified" as const,
+        };
+      },
+    );
+  }
 
   app.post<{ Body: { authorization: string } }>(
     "/operations/execute",
