@@ -4,8 +4,9 @@ import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 
 import { ES256, generateSalt, hasher } from "@owf/crypto";
-import { SdJwtVcInstance } from "@sd-jwt/sd-jwt-vc";
-import { decodeJwt, type JWK } from "jose";
+import { SdJwtInstance } from "@sd-jwt/core";
+import { SdJwtVcInstance, type SdJwtVcPayload } from "@sd-jwt/sd-jwt-vc";
+import { decodeJwt, decodeProtectedHeader, type JWK } from "jose";
 import { afterEach, expect, test } from "vitest";
 
 import { buildIssuerApp } from "../src/app.js";
@@ -110,7 +111,7 @@ async function verifyIssued(
       },
     },
   });
-  const verifier = new SdJwtVcInstance({
+  const verifier = new SdJwtInstance<SdJwtVcPayload>({
     hasher,
     verifier: await ES256.getVerifier(issuerKey),
     kbVerifier: async (data, signature, payload) => {
@@ -121,7 +122,6 @@ async function verifyIssued(
   const result = await verifier.verify(presentation, {
     currentDate: Math.floor(clock.getTime() / 1000),
     expectedIssuer: issuer,
-    expectedVct: "demo.identity.v1",
     allowedIssuerAlgorithms: ["ES256"],
     allowedKeyBindingAlgorithms: ["ES256"],
     keyBindingNonce: nonce,
@@ -130,6 +130,84 @@ async function verifyIssued(
   expect(result.kb).toBeDefined();
   return { result, credential, holder, issuerKey };
 }
+
+test("U1: synthetic credentials have a public profile and seven hidden identity claims", async () => {
+  const app = await appAt();
+  const { credential, holder } = await issue(app);
+  const token = credential.split("~")[0]!;
+  const header = decodeProtectedHeader(token);
+  const payload = decodeJwt(token);
+  expect(header).toMatchObject({ typ: "dc+sd-jwt", alg: "ES256" });
+  expect(header.kid).toEqual(expect.stringMatching(/^dev-/));
+  expect(new URL(issuer).hostname).toBe("issuer.synthetic.test");
+  expect(payload.iss).toBe(issuer);
+  expect(payload.id).toEqual(
+    expect.stringMatching(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    ),
+  );
+  expect(payload.iat).toBe(Math.floor(now.getTime() / 1000));
+  expect(payload.exp).toBe(
+    Math.floor(now.getTime() / 1000) + 30 * 24 * 60 * 60,
+  );
+  expect(payload.status).toEqual({
+    status_list: { idx: 0, uri: `${issuer}/status-lists/1` },
+  });
+  expect(payload._sd_alg).toBe("sha-256");
+  expect(payload._sd).toHaveLength(7);
+  expect(
+    Array.isArray(payload._sd) &&
+      payload._sd.every((digest: unknown) => typeof digest === "string"),
+  ).toBe(true);
+  expect(payload.cnf).toEqual({
+    jwk: {
+      kty: "EC",
+      crv: "P-256",
+      x: holder.publicKey.x,
+      y: holder.publicKey.y,
+    },
+  });
+  const fixtures = JSON.parse(
+    await readFile(
+      new URL("../../../fixtures/identities.test.json", import.meta.url),
+      "utf8",
+    ),
+  ) as Record<string, Record<string, unknown>>;
+  for (const name of claimNames) {
+    expect(Object.hasOwn(payload, name)).toBe(false);
+    expect(JSON.stringify(payload)).not.toContain(
+      `:${JSON.stringify(fixtures.meera![name])}`,
+    );
+  }
+});
+
+test("U1: repeated issuances allocate distinct ids and status indices", async () => {
+  const app = await appAt();
+  const holder = await ES256.generateKeyPair();
+  const issueSameRequest = () =>
+    app.inject({
+      method: "POST",
+      url: "/credentials",
+      payload: { profile_id: "meera", holder_jwk: holder.publicKey },
+    });
+  const firstResponse = await issueSameRequest();
+  const secondResponse = await issueSameRequest();
+  expect(firstResponse.statusCode).toBe(200);
+  expect(secondResponse.statusCode).toBe(200);
+  const first = decodeJwt(
+    firstResponse.json<{ credential: string }>().credential.split("~")[0]!,
+  );
+  const second = decodeJwt(
+    secondResponse.json<{ credential: string }>().credential.split("~")[0]!,
+  );
+  expect(second.id).not.toBe(first.id);
+  expect(first.status).toEqual({
+    status_list: { idx: 0, uri: `${issuer}/status-lists/1` },
+  });
+  expect(second.status).toEqual({
+    status_list: { idx: 1, uri: `${issuer}/status-lists/1` },
+  });
+});
 
 test.each(["meera", "tara"])(
   "VC-01 groundwork: %s credential verifies with published issuer key and bound holder",

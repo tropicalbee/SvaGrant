@@ -1,15 +1,19 @@
+import { randomUUID } from "node:crypto";
+
 import { ES256, generateSalt, hasher } from "@owf/crypto";
 import { SdJwtVcInstance } from "@sd-jwt/sd-jwt-vc";
 import type { FastifyInstance } from "fastify";
 import type { JWK } from "jose";
 
 import { loadProfiles } from "./profiles.js";
+import type { StatusStore } from "./status.js";
 
 interface IssuanceOptions {
   issuer: string;
   credentialTtlSeconds: number;
   clock: () => Date;
   profilesFile?: string;
+  statusStore: StatusStore;
 }
 
 interface IssuanceRequest {
@@ -17,6 +21,8 @@ interface IssuanceRequest {
   holder_jwk: JWK;
 }
 
+// Disclosure digests follow RFC 9901 rather than the formula at
+// https://docs.uidai.gov.in/readme/verifiable-credential-specifications/aadhaar-sd-jwt-specifications
 const claims = [
   "identity_number",
   "full_name",
@@ -116,6 +122,7 @@ export async function registerIssuance(
       const profile = profiles[profileId]!;
       const currentDate = options.clock();
       const iat = Math.floor(currentDate.getTime() / 1000);
+      const statusIndex = options.statusStore.allocate();
       const holderKey = {
         kty: holderJwk.kty,
         crv: holderJwk.crv,
@@ -125,6 +132,13 @@ export async function registerIssuance(
       const credential = await sdjwt.issue(
         {
           iss: options.issuer,
+          id: randomUUID(),
+          status: {
+            status_list: {
+              idx: statusIndex,
+              uri: `${options.issuer}/status-lists/1`,
+            },
+          },
           vct: "demo.identity.v1",
           iat,
           exp: iat + options.credentialTtlSeconds,
