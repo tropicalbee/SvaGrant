@@ -49,6 +49,7 @@ class ConsentTransaction(AuditTransaction, Protocol):
     ) -> None: ...
     def set_consent_state(self, consent_id: UUID, state: str) -> None: ...
     def verification_for(self, consent_id: UUID) -> VerificationRecord | None: ...
+    def set_verification_method(self, verification_id: UUID, method: str) -> None: ...
     def set_verification_state(
         self, verification_id: UUID, state: str, expires_at: datetime | None = None
     ) -> None: ...
@@ -167,6 +168,7 @@ class SqlConsentTransaction(SqlTransaction):
                 policy_version=verification.policy_version,
                 operation=verification.operation,
                 state=verification.state,
+                verification_method=verification.verification_method,
                 issued_at=verification.issued_at,
                 expires_at=verification.expires_at,
             )
@@ -201,6 +203,14 @@ class SqlConsentTransaction(SqlTransaction):
             row.state,
             row.issued_at,
             row.expires_at,
+            row.verification_method,
+        )
+
+    def set_verification_method(self, verification_id: UUID, method: str) -> None:
+        self.db.execute(
+            update(VerificationRequest)
+            .where(VerificationRequest.id == verification_id)
+            .values(verification_method=method)
         )
 
     def set_verification_state(

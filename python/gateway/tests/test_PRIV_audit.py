@@ -259,6 +259,41 @@ def test_PRIV_03_denial_rolls_back_business_and_commits_one_event(env):
     )
 
 
+def test_PRIV_03_failed_denial_audit_write_leaves_one_fixed_log_line(
+    env, monkeypatch, caplog
+):
+    workflow = create(env)
+    expected = delegation(env, workflow, "wrong_purpose")
+    assert expected.status_code == 403
+    repository = env.data.repository
+    count = len(repository.audit_events)
+    transaction = repository.transaction
+
+    @contextmanager
+    def failing_commit():
+        with transaction() as tx:
+            yield tx
+            if any(
+                row.event_type == "POLICY_DENIAL"
+                for row in repository.audit_events[count:]
+            ):
+                raise RuntimeError("TEST_PRIVATE_commit_failure")
+
+    monkeypatch.setattr(repository, "transaction", failing_commit)
+    caplog.clear()
+    with caplog.at_level("DEBUG"):
+        response = delegation(env, workflow, "wrong_purpose")
+    assert len(repository.audit_events) == count
+    assert response.status_code == expected.status_code
+    assert response.json() == expected.json()
+    errors = [record for record in caplog.records if record.levelname == "ERROR"]
+    assert [(record.getMessage(), record.event_type) for record in errors] == [
+        ("audit write failed", "POLICY_DENIAL")
+    ]
+    assert errors[0].exc_info is None
+    assert_no_markers(caplog.text)
+
+
 def test_PRIV_07_owner_activity_is_ordered_paginated_and_private(env, caplog):
     caplog.set_level("DEBUG")
     env.data.verifier.nonce = "TEST_PRIVATE_nonce_" + "n" * 32

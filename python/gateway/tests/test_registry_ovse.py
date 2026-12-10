@@ -2,6 +2,7 @@
 
 import logging
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
@@ -63,7 +64,19 @@ def test_registry_ovse_missing_field_is_refused(tmp_path: Path, field: str) -> N
 
 @pytest.mark.parametrize(
     "name",
-    ("", "x" * 256, "Hospital\nName", "Hospital\x7fName", "Hospital\x00", " Hospital"),
+    (
+        "",
+        "x" * 256,
+        "Hospital\nName",
+        "Hospital\x7fName",
+        "Hospital\x00",
+        " Hospital",
+        "Hospital‮Name",
+        "Hospital​Name",
+        "Hospital\u0085Name",
+        "Hospital Name",
+        "Hospital Name",
+    ),
 )
 def test_registry_ovse_organisation_name_bad_values_are_refused(
     tmp_path: Path, name: str
@@ -96,6 +109,8 @@ def test_registry_ovse_organisation_name_limits_are_accepted() -> None:
         "svagrant-.test",
         "svagrant..test",
         "svagrant.test\n",
+        "127.0.0.1",
+        "svagrant.123",
         "",
         ".".join(["abcdefghi"] * 26) + ".test",
     ),
@@ -112,7 +127,12 @@ def test_registry_ovse_domain_bad_values_are_refused(
 def test_registry_ovse_domain_edges_are_accepted() -> None:
     longest = ".".join(["a" * 63, "b" * 63, "c" * 63, "d" * 61])
     assert len(longest) == 253
-    for domain in ("svagrant.localhost", "svagrant.test", "a-b.example.test"):
+    for domain in (
+        "svagrant.localhost",
+        "svagrant.test",
+        "a-b.example.test",
+        "svagrant.x1",
+    ):
         ServiceRecord.model_validate(
             changed(domain=domain, trusted_origin=f"https://{domain}")
         )
@@ -135,6 +155,16 @@ def test_registry_ovse_trusted_origin_outside_domain_is_refused(
     assert error_locations(value) == {()}
     write(tmp_path, value)
     refused(tmp_path, "demo-hospital.yaml")
+
+
+@pytest.mark.parametrize(
+    "origin", ("http://Svagrant.localhost", "http://hospital.SVAGRANT.localhost")
+)
+def test_registry_ovse_trusted_origin_with_uppercase_is_refused(
+    tmp_path: Path, origin: str
+) -> None:
+    value = changed(domain="svagrant.localhost", trusted_origin=origin)
+    assert_refused_everywhere(tmp_path, value, ("trusted_origin",))
 
 
 @pytest.mark.parametrize(
@@ -282,8 +312,10 @@ def test_registry_ovse_callback_allowed_wrong_types_are_false(
     tmp_path: Path, url: object
 ) -> None:
     registry = callback_registry(tmp_path)
-    assert registry.callback_allowed("demo-hospital", url) is False  # type: ignore[arg-type]
-    assert registry.callback_allowed("demo-hospital", [ALLOWED]) is False  # type: ignore[arg-type]
+    untyped_url: Any = url
+    listed: Any = [ALLOWED]
+    assert registry.callback_allowed("demo-hospital", untyped_url) is False
+    assert registry.callback_allowed("demo-hospital", listed) is False
 
 
 def test_registry_ovse_callback_allowed_empty_list_allows_nothing(

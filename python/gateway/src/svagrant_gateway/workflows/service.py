@@ -1,6 +1,6 @@
 """Workflow creation and reads; the planned branch binds service and policy."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
 from svagrant_gateway.audit import EventType, References
@@ -18,6 +18,32 @@ from svagrant_gateway.registry.errors import ApiError
 from .schemas import WorkflowCreate, WorkflowResponse, workflow_response
 
 
+def planned_operation(
+    *,
+    workflow_id: UUID,
+    role: str,
+    subject_ref: UUID,
+    service_id: str,
+    operation: str,
+    policy_version: str,
+    expires_at: datetime,
+) -> OperationRecord:
+    """One planned branch with a fresh participant; shared by workflow creation and
+    invitation acceptance so both bind the policy version the same way."""
+    return OperationRecord(
+        id=uuid4(),
+        workflow_id=workflow_id,
+        participant_id=uuid4(),
+        participant_role=role,
+        subject_ref=subject_ref,
+        service_id=service_id,
+        operation=operation,
+        policy_version=policy_version,
+        state="ACTIVE",
+        expires_at=expires_at,
+    )
+
+
 def create_workflow(ctx: Context, agent: AgentPrincipal, body: WorkflowCreate) -> UUID:
     try:
         service = ctx.registry.public(body.service_id)
@@ -30,16 +56,13 @@ def create_workflow(ctx: Context, agent: AgentPrincipal, body: WorkflowCreate) -
     workflow = WorkflowRecord(
         uuid4(), body.subject_ref, agent.ref, "DRAFT", ctx.now, expires_at
     )
-    planned = OperationRecord(
-        id=uuid4(),
+    planned = planned_operation(
         workflow_id=workflow.id,
-        participant_id=uuid4(),
-        participant_role=OWNER_ROLE,
+        role=OWNER_ROLE,
         subject_ref=body.subject_ref,
         service_id=body.service_id,
         operation=body.operation,
         policy_version=policy.version,
-        state="ACTIVE",
         expires_at=expires_at,
     )
     with ctx.repository.transaction() as tx:
@@ -68,6 +91,8 @@ def read_workflow(
             raise ApiError("NOT_FOUND")
         require_visible(can_view_workflow(principal, workflow_access(tx, workflow)))
         operations = tx.operations(workflow.id)
-    return workflow_response(
-        workflow, operations, displayed_workflow_state(workflow, operations, ctx.now)
-    )
+    state = displayed_workflow_state(workflow, operations, ctx.now)
+    if isinstance(principal, CitizenPrincipal) and principal.ref != workflow.owner_ref:
+        own = [item for item in operations if item.subject_ref == principal.ref]
+        return workflow_response(workflow, own, state, owner_view=False)
+    return workflow_response(workflow, operations, state)

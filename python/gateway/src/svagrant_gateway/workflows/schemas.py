@@ -26,8 +26,9 @@ class OperationResponse(BaseModel):
 
 class WorkflowResponse(BaseModel):
     workflow_id: UUID
-    subject_ref: UUID
-    agent_ref: UUID
+    # Absent, not null, for a participant who is not the owner (PRIV-08).
+    subject_ref: UUID | None = None
+    agent_ref: UUID | None = None
     state: str
     created_at: datetime
     expires_at: datetime
@@ -35,12 +36,18 @@ class WorkflowResponse(BaseModel):
 
 
 def workflow_response(
-    workflow: WorkflowRecord, operations: list[OperationRecord], state: str
+    workflow: WorkflowRecord,
+    operations: list[OperationRecord],
+    state: str,
+    *,
+    owner_view: bool = True,
 ) -> WorkflowResponse:
+    """The owner and the agent see the whole workflow; any other participant sees only
+    their own branches, and neither the owner's nor the agent's reference."""
     return WorkflowResponse(
         workflow_id=workflow.id,
-        subject_ref=workflow.owner_ref,
-        agent_ref=workflow.agent_ref,
+        subject_ref=workflow.owner_ref if owner_view else None,
+        agent_ref=workflow.agent_ref if owner_view else None,
         state=state,
         created_at=workflow.created_at,
         expires_at=workflow.expires_at,

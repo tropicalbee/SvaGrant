@@ -42,6 +42,7 @@ class ExecutionFlow(Flow):
             "service_subject_ref": str(uuid4()),
             "policy_version": "1.0.0",
             "verification_method": "sd_jwt_demo",
+            "assurance_level": "credential_demo",
             "result": "VERIFIED",
         }
         if receipt:

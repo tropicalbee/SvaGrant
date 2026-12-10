@@ -39,6 +39,7 @@ def receipt_data():
         "service_subject_ref": str(uuid4()),
         "policy_version": "1.0.0",
         "verification_method": "sd_jwt_demo",
+        "assurance_level": "credential_demo",
         "result": "VERIFIED",
     }
     return private, ReceiptRegistry(public), now, claims
@@ -90,6 +91,7 @@ def test_AUTH_05_invalid_claim_changes(receipt_data, field, value, code):
         "service_subject_ref",
         "policy_version",
         "verification_method",
+        "assurance_level",
         "result",
     ],
 )

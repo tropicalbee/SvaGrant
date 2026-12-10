@@ -13,7 +13,7 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 from auth_support import AuthFixture
 
 from svagrant_gateway.audit import EventType, References
-from svagrant_gateway.audit.activity import CATEGORY_EVENTS, Activity
+from svagrant_gateway.audit.activity import CATEGORY_EVENTS, Activity, utc
 from svagrant_gateway.audit.events import event
 from svagrant_gateway.auth.config import AgentRecord
 from svagrant_gateway.auth.principals import digest
@@ -21,6 +21,7 @@ from svagrant_gateway.auth.repository import Identity
 from svagrant_gateway.delegation.idempotency import IdempotencyStore
 from svagrant_gateway.delegation.records import (
     GrantRecord,
+    InvitationRecord,
     OperationRecord,
     WorkflowRecord,
 )
@@ -44,10 +45,20 @@ class MemoryTransaction:
             event(event_type, **refs.database_refs(service_ref))
         )
 
-    def activity(self, subject_ref: UUID) -> list[Activity]:
+    def activity(
+        self, subject_ref: UUID, *, since: datetime, after, limit: int
+    ) -> list[Activity]:
         result = []
-        for row in self.store.audit_events:
-            if row.subject_ref != subject_ref:
+        ordered = sorted(
+            self.store.audit_events,
+            key=lambda item: (utc(item.occurred_at), item.id),
+            reverse=True,
+        )
+        for row in ordered:
+            moment = utc(row.occurred_at)
+            if row.subject_ref != subject_ref or moment < utc(since):
+                continue
+            if after is not None and (moment, row.id) >= (utc(after[0]), after[1]):
                 continue
             kind = EventType(row.event_type)
             consent = getattr(self.store, "consents", {}).get(row.consent_request_id)
@@ -70,7 +81,7 @@ class MemoryTransaction:
                     claims,
                 )
             )
-        return result
+        return result[: limit + 1]
 
     def user_exists(self, ref: UUID) -> bool:
         return ref in self.store.users
@@ -111,6 +122,47 @@ class MemoryTransaction:
     def add_grant(self, grant: GrantRecord) -> None:
         self.store.grants[grant.id] = grant
 
+    def add_branch(self, operation: OperationRecord) -> None:
+        self.store.operations[operation.id] = operation
+
+    def has_succeeded_execution(self, operation_ref: UUID) -> bool:
+        return any(
+            item.operation_ref == operation_ref
+            and item.state == "SUCCEEDED"
+            and item.service_result_ref is not None
+            for item in getattr(self.store, "execution_rows", {}).values()
+        )
+
+    def invitation(
+        self, invitation_id: UUID, *, lock: bool = False
+    ) -> InvitationRecord | None:
+        return self.store.invitations.get(invitation_id)
+
+    def invitation_by_token(
+        self, token_sha256: str, *, lock: bool = False
+    ) -> InvitationRecord | None:
+        return next(
+            (
+                item
+                for item in self.store.invitations.values()
+                if item.token_sha256 == token_sha256
+            ),
+            None,
+        )
+
+    def invitations_for(self, workflow_id: UUID) -> list[InvitationRecord]:
+        return [
+            item
+            for item in self.store.invitations.values()
+            if item.workflow_id == workflow_id
+        ]
+
+    def add_invitation(self, invitation: InvitationRecord) -> None:
+        self.store.invitations[invitation.id] = invitation
+
+    def save_invitation(self, invitation: InvitationRecord) -> None:
+        self.store.invitations[invitation.id] = invitation
+
     def set_workflow_state(self, workflow_id: UUID, state: str) -> None:
         self.store.workflows[workflow_id] = replace(
             self.store.workflows[workflow_id], state=state
@@ -132,6 +184,7 @@ class MemoryDelegationRepository:
         self.workflows: dict[UUID, WorkflowRecord] = {}
         self.operations: dict[UUID, OperationRecord] = {}
         self.grants: dict[UUID, GrantRecord] = {}
+        self.invitations: dict[UUID, InvitationRecord] = {}
         self.audit_events = []
         self.audit_service_ids = {}
         self.lock = RLock()
@@ -145,6 +198,7 @@ class MemoryDelegationRepository:
                 "workflows",
                 "operations",
                 "grants",
+                "invitations",
                 "audit_events",
                 "audit_service_ids",
             )

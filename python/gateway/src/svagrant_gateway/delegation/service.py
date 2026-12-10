@@ -13,7 +13,7 @@ from svagrant_gateway.registry.errors import ApiError
 
 from .context import Context, workflow_access
 from .records import WORKFLOW_DELEGATION, GrantRecord
-from .rules import effective_grant_state, move, workflow_is_open
+from .rules import delegation_is_open, effective_grant_state, move
 from .schemas import DelegationRequest, GrantResponse, grant_response
 
 Decision = Literal["approve", "reject", "revoke"]
@@ -55,7 +55,7 @@ def request_delegation(
             raise ApiError("POLICY_DENIED")
         if planned.policy_version != policy.version:
             raise ApiError("POLICY_CHANGED")
-        if not workflow_is_open(workflow, ctx.now):
+        if not delegation_is_open(workflow, planned, ctx.now):
             raise ApiError("CONFLICT")
         pending = [
             item
@@ -132,10 +132,19 @@ def decide_grant(
         if action == "approve":
             target = move("grant", status, "ACTIVE")
             workflow = tx.workflow(grant.workflow_id, lock=True)
+            branch = next(
+                (
+                    item
+                    for item in tx.operations(grant.workflow_id)
+                    if item.id == grant.operation_ref
+                ),
+                None,
+            )
             if (
                 workflow is None
-                or workflow.state != "AWAITING_DELEGATION"
-                or not workflow_is_open(workflow, ctx.now)
+                or branch is None
+                or workflow.state not in {"AWAITING_DELEGATION", "ACTIVE"}
+                or not delegation_is_open(workflow, branch, ctx.now)
             ):
                 raise ApiError("CONFLICT")
             try:
@@ -144,9 +153,10 @@ def decide_grant(
                 raise ApiError("POLICY_DENIED") from None
             if current != grant.policy_version:
                 raise ApiError("POLICY_CHANGED")
-            tx.set_workflow_state(
-                workflow.id, move("workflow", workflow.state, "ACTIVE")
-            )
+            if workflow.state == "AWAITING_DELEGATION":
+                tx.set_workflow_state(
+                    workflow.id, move("workflow", workflow.state, "ACTIVE")
+                )
             tx.set_grant_state(grant.id, target)
             tx.audit(
                 EventType.DELEGATION_APPROVED,

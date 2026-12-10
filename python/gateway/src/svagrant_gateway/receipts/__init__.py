@@ -26,7 +26,17 @@ class VerifiedReceipt(BaseModel):
     service_subject_ref: UUID
     policy_version: str = Field(min_length=1, max_length=32)
     verification_method: Literal["sd_jwt_demo", "assisted_manual"]
+    assurance_level: Literal["credential_demo", "assisted_unverified"]
     result: Literal["VERIFIED", "REJECTED"]
+
+
+# One fixed pair per method; the two methods never share an assurance level.
+METHOD_ASSURANCE = {
+    "sd_jwt_demo": "credential_demo",
+    "assisted_manual": "assisted_unverified",
+}
+# Policy alternative names map to receipt methods in this one table.
+ALTERNATIVE_METHODS = {"assisted_manual_registration": "assisted_manual"}
 
 
 def verify(

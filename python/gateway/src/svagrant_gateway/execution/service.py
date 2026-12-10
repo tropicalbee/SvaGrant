@@ -14,7 +14,7 @@ from svagrant_gateway.delegation.authorize import authorize_operation
 from svagrant_gateway.delegation.records import GrantRecord
 from svagrant_gateway.delegation.rules import move
 from svagrant_gateway.policy import GrantView, PolicyEngine, ReceiptView
-from svagrant_gateway.receipts import verify
+from svagrant_gateway.receipts import ALTERNATIVE_METHODS, METHOD_ASSURANCE, verify
 from svagrant_gateway.registry import Registry
 from svagrant_gateway.registry.errors import ApiError
 from svagrant_gateway.workflow import release_reservation, transition
@@ -63,6 +63,19 @@ def accept_receipt(ctx: ExecutionContext, service: str, token: str) -> dict:
             or receipt.policy_version != ctx.registry.public(service).policy_version
         ):
             raise ApiError("POLICY_CHANGED")
+        if METHOD_ASSURANCE.get(receipt.verification_method) != receipt.assurance_level:
+            raise ApiError("VERIFIER_MISMATCH")
+        if receipt.verification_method != verification.verification_method:
+            raise ApiError("VERIFIER_MISMATCH")
+        if receipt.verification_method == "assisted_manual":
+            policy = ctx.policies.get(
+                (service, receipt.operation, receipt.policy_version)
+            )
+            if policy is None or not any(
+                ALTERNATIVE_METHODS.get(name) == "assisted_manual"
+                for name in policy.alternatives
+            ):
+                raise ApiError("POLICY_DENIED")
         if (
             verification.state != "AWAITING_PRESENTATION"
             or tx.receipt(receipt.jti) is not None
@@ -95,7 +108,9 @@ def accept_receipt(ctx: ExecutionContext, service: str, token: str) -> dict:
         )
         workflow = tx.workflow(consent.workflow_id)
         tx.audit(
-            EventType.VERIFICATION_SUCCEEDED
+            EventType.ASSISTED_VERIFICATION_COMPLETED
+            if receipt.verification_method == "assisted_manual"
+            else EventType.VERIFICATION_SUCCEEDED
             if receipt.result == "VERIFIED"
             else EventType.VERIFICATION_FAILED,
             References(
@@ -302,6 +317,8 @@ def reserve(
                 policy_version=r.policy_version,
                 expires_at=datetime.fromtimestamp(r.exp, UTC),
                 result=r.result,
+                verification_method=r.verification_method,
+                assurance_level=r.assurance_level,
             ),
             ctx.now,
         )

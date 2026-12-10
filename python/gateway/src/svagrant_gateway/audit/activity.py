@@ -1,12 +1,21 @@
-"""Activity projection derives categories from policy-built consent claim names."""
+"""Activity projection derives categories from policy-built consent claim names.
+
+The citizen history is a read window, not retention: nothing is deleted or archived,
+so the audit hash chain stays intact (ADR-030). Six calendar months have no fixed
+length, so the window is stated as 183 days.
+"""
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
 from .events import EventType
+
+HISTORY_WINDOW = timedelta(days=183)
+MAX_PAGE = 50
+_STAMP = "%Y-%m-%dT%H:%M:%S.%fZ"
 
 CATEGORY_EVENTS = frozenset(
     {
@@ -32,7 +41,21 @@ RESULTS = {
     EventType.OPERATION_EXECUTED: "EXECUTED",
     EventType.GRANT_REVOKED: "REVOKED",
     EventType.GRANT_CONSUMED: "CONSUMED",
+    EventType.INVITATION_CREATED: "CREATED",
+    EventType.INVITATION_ACCEPTED: "ACCEPTED",
+    EventType.INVITATION_APPROVED: "APPROVED",
+    EventType.INVITATION_REJECTED: "REJECTED",
+    EventType.VERIFICATION_METHOD_CHOSEN: "CHOSEN",
+    # Never "SUCCEEDED": an assisted result is a different assurance level.
+    EventType.ASSISTED_VERIFICATION_COMPLETED: "ASSISTED_UNVERIFIED",
 }
+
+
+def utc(value: datetime) -> datetime:
+    """SQLite returns naive datetimes that were stored as UTC."""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
 
 
 class ActivityItem(BaseModel):
@@ -62,6 +85,10 @@ class Activity:
         ).timestamp()
         return f"{10**20 - int(timestamp * 1_000_000):021d}:{self.id}"
 
+    def cursor_payload(self) -> bytes:
+        """The last item's time and id; no event type, workflow or claim name."""
+        return f"{utc(self.occurred_at).strftime(_STAMP)}|{self.id}".encode()
+
     def public(self) -> ActivityItem:
         return ActivityItem(
             event_type=self.event_type,
@@ -71,3 +98,13 @@ class Activity:
             claim_categories=list(self.claim_categories),
             result=RESULTS[self.event_type],
         )
+
+
+def parse_cursor(raw: bytes) -> tuple[datetime, UUID]:
+    """Read a cursor payload; a bad timestamp or UUID is a ValueError."""
+    stamp, row_id = raw.decode("utf-8").split("|")
+    when = datetime.strptime(stamp, _STAMP).replace(tzinfo=UTC)
+    parsed = UUID(row_id)
+    if str(parsed) != row_id:
+        raise ValueError("Invalid cursor id")
+    return when, parsed

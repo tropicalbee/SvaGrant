@@ -34,6 +34,7 @@ class ChallengeRequest:
     operation: str
     policy_version: str
     required_claims: tuple[str, ...]
+    verification_method: str = "sd_jwt_demo"
 
 
 @dataclass(frozen=True)
@@ -80,7 +81,7 @@ class HttpVerifierClient:
         credential = self._credentials.get(service.service_id)
         if not credential or not CREDENTIAL.fullmatch(credential):
             raise VerifierError
-        body = {
+        body: dict[str, object] = {
             "challenge_ref": str(request.challenge_ref),
             "consent_request_id": str(request.consent_request_id),
             "verification_request_id": str(request.verification_request_id),
@@ -89,6 +90,9 @@ class HttpVerifierClient:
             "policy_version": request.policy_version,
             "required_claims": list(request.required_claims),
         }
+        if request.verification_method != "sd_jwt_demo":
+            # Absent means the credential method, so older verifiers keep working.
+            body["verification_method"] = request.verification_method
         outgoing = urllib.request.Request(
             service.verification_endpoint,
             data=json.dumps(body).encode("utf-8"),

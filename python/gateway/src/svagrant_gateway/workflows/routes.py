@@ -46,7 +46,11 @@ def install_workflow_routes(app: FastAPI) -> None:
     ) -> WorkflowResponse:
         return read_workflow(context(request), agent, workflow_id)
 
-    @app.get("/api/v1/citizen/workflows/{workflow_id}", response_model=WorkflowResponse)
+    @app.get(
+        "/api/v1/citizen/workflows/{workflow_id}",
+        response_model=WorkflowResponse,
+        response_model_exclude_none=True,
+    )
     def citizen_workflow(
         workflow_id: UUID, request: Request, citizen: Citizen
     ) -> WorkflowResponse:

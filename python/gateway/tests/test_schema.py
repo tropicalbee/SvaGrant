@@ -103,6 +103,13 @@ FORBIDDEN = re.compile(
     re.I,
 )
 ALLOWED_NAMES = {"token_sha256", "idempotency_key"}
+# Columns added to an existing table by a later migration (ADR-030).
+ALTERED = {
+    "audit_events": {"chain_seq", "prev_sha256", "row_sha256"},
+    "invitations": {"service_ref", "operation", "appointment_ref"},
+    "verification_requests": {"verification_method"},
+    "verification_receipts": {"assurance_level"},
+}
 NAMED_CHECKS = [
     (
         "citizen_sessions",
@@ -242,13 +249,64 @@ def test_priv06_offline_migration_enforces_the_same_column_restrictions() -> Non
         if name != "alembic_version":
             assert columns["id"] == "UUID", name
             assert "PRIMARY KEY (id)" in body, name
-            assert set(columns) == set(Base.metadata.tables[name].c.keys()), name
+            assert set(columns) == (
+                set(Base.metadata.tables[name].c.keys()) - ALTERED.get(name, set())
+            ), name
         if name in STATES:
             check = re.search(
                 rf"CONSTRAINT ck_{name}_state CHECK \((state IN \([^\n]+?\))\)", body
             )
             assert check is not None, name
             assert state_values(check[1]) == set(STATES[name]), name
+
+
+def test_priv06_audit_chain_columns_are_integer_and_bounded_hex_only() -> None:
+    audit = Base.metadata.tables["audit_events"]
+    assert isinstance(audit.c.chain_seq.type, Integer)
+    assert not audit.c.chain_seq.nullable
+    for name in ("prev_sha256", "row_sha256"):
+        assert isinstance(audit.c[name].type, String)
+        assert audit.c[name].type.length == 64
+        assert not audit.c[name].nullable
+        checks = [
+            c
+            for c in audit.constraints
+            if isinstance(c, CheckConstraint) and c.name == f"ck_audit_events_{name}"
+        ]
+        assert [str(c.sqltext) for c in checks] == [f"{name} ~ '^[0-9a-f]{{64}}$'"]
+    ddl = offline_sql()
+    altered = re.findall(
+        r"ALTER TABLE audit_events ADD COLUMN (\w+) (INTEGER|VARCHAR\(64\));", ddl
+    )
+    assert altered == [
+        ("chain_seq", "INTEGER"),
+        ("prev_sha256", "VARCHAR(64)"),
+        ("row_sha256", "VARCHAR(64)"),
+    ]
+
+
+def test_P3_INVITE_priv06_invitation_columns_are_bounded_references() -> None:
+    invitations = Base.metadata.tables["invitations"]
+    assert isinstance(invitations.c.service_ref.type, Uuid)
+    assert not invitations.c.service_ref.nullable
+    assert {f.column.table.name for f in invitations.c.service_ref.foreign_keys} == {
+        "services"
+    }
+    assert isinstance(invitations.c.operation.type, String)
+    assert invitations.c.operation.type.length == 64
+    assert not invitations.c.operation.nullable
+    assert isinstance(invitations.c.appointment_ref.type, Uuid)
+    assert invitations.c.appointment_ref.nullable
+    assert invitations.c.token_sha256.nullable
+    assert invitations.c.token_sha256.unique
+    ddl = offline_sql()
+    added = re.findall(r"ALTER TABLE invitations ADD COLUMN (\w+) ([^;]+?);", ddl)
+    assert added == [
+        ("service_ref", "UUID NOT NULL"),
+        ("operation", "VARCHAR(64) NOT NULL"),
+        ("appointment_ref", "UUID"),
+    ]
+    assert "ALTER TABLE invitations ALTER COLUMN token_sha256 DROP NOT NULL;" in ddl
 
 
 def test_priv06_atomicity_and_receipt_storage_constraints_exist() -> None:

@@ -88,6 +88,11 @@ class MemoryConsentTransaction(MemoryTransaction):
             current, state=state, expires_at=expires_at or current.expires_at
         )
 
+    def set_verification_method(self, verification_id: UUID, method: str) -> None:
+        self.store.verifications[verification_id] = replace(
+            self.store.verifications[verification_id], verification_method=method
+        )
+
     def event_exists(self, wallet_event_ref: UUID) -> bool:
         return any(
             item.wallet_event_ref == wallet_event_ref for item in self.store.events
@@ -115,6 +120,7 @@ class MemoryConsentRepository(MemoryDelegationRepository):
                 "workflows",
                 "operations",
                 "grants",
+                "invitations",
                 "consents",
                 "verifications",
                 "events",

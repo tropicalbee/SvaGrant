@@ -30,19 +30,22 @@ TOOL_DESCRIPTIONS = {
     "get_pending_actions": "List the workflow's required human action.",
     "execute_authorized_operation": "Execute a citizen-authorized operation.",
 }
+READ_ONLY = types.ToolAnnotations(read_only_hint=True)
+CREATES_RECORD = types.ToolAnnotations(
+    read_only_hint=False, destructive_hint=False, idempotent_hint=False
+)
 TOOL_ANNOTATIONS = {
-    name: types.ToolAnnotations(read_only_hint=True)
-    for name in (
-        "discover_services",
-        "get_service_requirements",
-        "get_alternative_methods",
-        "get_workflow_status",
-        "get_pending_actions",
-    )
-} | {
+    "discover_services": READ_ONLY,
+    "get_service_requirements": READ_ONLY,
+    "get_alternative_methods": READ_ONLY,
+    "create_workflow": CREATES_RECORD,
+    "request_delegation": CREATES_RECORD,
+    "request_identity_verification": CREATES_RECORD,
+    "get_workflow_status": READ_ONLY,
+    "get_pending_actions": READ_ONLY,
     "execute_authorized_operation": types.ToolAnnotations(
         read_only_hint=False, destructive_hint=True, idempotent_hint=False
-    )
+    ),
 }
 
 
@@ -55,7 +58,7 @@ def build_server(gateway: Gateway) -> Server[None]:
                 types.Tool(
                     name=name,
                     description=TOOL_DESCRIPTIONS[name],
-                    annotations=TOOL_ANNOTATIONS.get(name),
+                    annotations=TOOL_ANNOTATIONS[name],
                     input_schema=ARGUMENTS[target].model_json_schema(),
                 )
                 for name, target in TOOL_ALIASES.items()

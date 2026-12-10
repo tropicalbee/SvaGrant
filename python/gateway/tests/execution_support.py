@@ -121,6 +121,7 @@ class MemoryExecutionRepository(MemoryConsentRepository):
                 "workflows",
                 "operations",
                 "grants",
+                "invitations",
                 "consents",
                 "verifications",
                 "events",

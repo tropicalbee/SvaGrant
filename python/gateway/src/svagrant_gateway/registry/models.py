@@ -1,6 +1,7 @@
 """Reviewed configuration and an explicit, separate public service representation."""
 
 import re
+import unicodedata
 from typing import Annotated, Literal, Self
 from urllib.parse import urlsplit
 
@@ -19,7 +20,8 @@ Callback = Annotated[
     str, StringConstraints(strict=True, min_length=1, max_length=CALLBACK_MAX_LENGTH)
 ]
 DNS_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
-DOMAIN = re.compile(rf"{DNS_LABEL}(?:\.{DNS_LABEL})+")
+TLD_LABEL = r"(?=[a-z0-9-]*[a-z])[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+DOMAIN = re.compile(rf"(?:{DNS_LABEL}\.)+{TLD_LABEL}")
 ServiceId = Annotated[
     str, StringConstraints(strict=True, pattern=r"^[a-z][a-z0-9-]{0,63}$")
 ]
@@ -50,7 +52,11 @@ def validate_endpoint(value: str) -> str:
 
 
 def validate_organisation_name(value: str) -> str:
-    if value != value.strip() or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+    # Cc (controls incl. C1), Cf (bidi overrides, zero-width), Zl and Zp could disguise
+    # the name the holder reads on a consent screen.
+    if value != value.strip() or any(
+        unicodedata.category(ch) in {"Cc", "Cf", "Zl", "Zp"} for ch in value
+    ):
         raise ValueError("Invalid organisation name")
     return value
 
@@ -158,7 +164,11 @@ class ServiceRecord(BaseModel):
     @classmethod
     def origin_only(cls, value: str) -> str:
         parsed = urlsplit(value)
-        if parsed.path not in {"", "/"} or parsed.query:
+        if (
+            parsed.path not in {"", "/"}
+            or parsed.query
+            or parsed.netloc != parsed.netloc.lower()
+        ):
             raise ValueError("Invalid registry origin")
         return value
 

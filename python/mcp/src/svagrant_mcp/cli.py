@@ -6,22 +6,28 @@ from collections.abc import Mapping
 from uuid import UUID
 
 import anyio
+import httpx
 from mcp.server.stdio import stdio_server
 from svagrant_agent.config import ConfigurationError
 from svagrant_agent.tools import Gateway
 
+from .auth import agent_token, expected_agent, verify_agent
 from .server import build_server
 
 
-def configured_gateway(env: Mapping[str, str]) -> Gateway:
+def configured_gateway(
+    env: Mapping[str, str], transport: httpx.BaseTransport | None = None
+) -> Gateway:
+    token = agent_token(env)
     try:
         subject = UUID(env.get("SVAGRANT_MCP_SUBJECT_REF", ""))
     except ValueError:
         raise ConfigurationError() from None
     return Gateway(
         env.get("SVAGRANT_GATEWAY_URL", ""),
-        env.get("SVAGRANT_AGENT_TOKEN", ""),
+        token,
         subject,
+        transport=transport,
     )
 
 
@@ -31,13 +37,17 @@ async def serve(gateway: Gateway) -> None:
         await server.run(read, write, server.create_initialization_options())
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(
+    argv: list[str] | None = None, *, transport: httpx.BaseTransport | None = None
+) -> int:
     gateway = None
     try:
         arguments = sys.argv[1:] if argv is None else argv
         if arguments:
             raise ConfigurationError()
-        gateway = configured_gateway(os.environ)
+        expected = expected_agent(os.environ)
+        gateway = configured_gateway(os.environ, transport)
+        verify_agent(gateway, expected)
         anyio.run(serve, gateway)
         return 0
     except KeyboardInterrupt:

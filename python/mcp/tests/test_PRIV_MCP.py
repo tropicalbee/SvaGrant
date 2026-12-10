@@ -205,6 +205,19 @@ async def test_PRIV_05_tool_annotations_describe_reads_and_execution(
         assert execution.read_only_hint is False
         assert execution.destructive_hint is True
         assert execution.idempotent_hint is False
+        writes = {
+            "create_workflow",
+            "request_delegation",
+            "request_identity_verification",
+        }
+        for name in writes:
+            hints = tools[name].annotations
+            assert hints is not None
+            assert hints.read_only_hint is False
+            assert hints.destructive_hint is False
+            assert hints.idempotent_hint is False
+        assert set(tools) == reads | writes | {"execute_authorized_operation"}
+        assert all(tool.annotations is not None for tool in tools.values())
         assert fake.requests == []
 
 

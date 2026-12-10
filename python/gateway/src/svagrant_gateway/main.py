@@ -37,6 +37,11 @@ from svagrant_gateway.execution.repository import (
 from svagrant_gateway.execution.routes import install_execution_routes
 from svagrant_gateway.execution.signer import Signer, SigningConfigurationError
 from svagrant_gateway.idempotency import SqlIdempotencyStore
+from svagrant_gateway.invitations import (
+    HttpLinkClient,
+    LinkClient,
+    install_invitation_routes,
+)
 from svagrant_gateway.policy import PolicyEngine, load_policies
 from svagrant_gateway.policy.models import Alternative, Policy, Requirements
 from svagrant_gateway.registry import PublicService, Registry, load_registry
@@ -58,6 +63,7 @@ def create_app(
     execution_repository: ExecutionRepository | None = None,
     service_client: ServiceClient | None = None,
     idempotency_store: IdempotencyStore | None = None,
+    link_client: LinkClient | None = None,
 ) -> FastAPI:
     root = Path(__file__).resolve().parents[4]
     paginator = Paginator()
@@ -138,6 +144,14 @@ def create_app(
                 for item in app.state.registry.public_list()
             }
         )
+        app.state.link_client = link_client or HttpLinkClient(
+            {
+                item.service_id: os.environ.get(
+                    app.state.registry.private(item.service_id).gateway_auth_env
+                )
+                for item in app.state.registry.public_list()
+            }
+        )
         try:
             yield
         finally:
@@ -153,6 +167,7 @@ def create_app(
     install_delegation_routes(app)
     install_consent_routes(app)
     install_execution_routes(app)
+    install_invitation_routes(app)
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:

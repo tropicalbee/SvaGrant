@@ -7,6 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from svagrant_gateway.delegation.schemas import Name
+from svagrant_gateway.receipts import METHOD_ASSURANCE
 
 from .records import ConsentRecord
 
@@ -31,6 +32,15 @@ class DecisionBody(BaseModel):
     approved_claims: list[ClaimName] = Field(default_factory=list, max_length=32)
 
 
+class MethodBody(BaseModel):
+    """The citizen's choice among the policy's listed alternatives."""
+
+    model_config = ConfigDict(extra="forbid")
+    method: Annotated[
+        str, StringConstraints(strict=True, pattern=r"^[a-z][a-z0-9_]{0,63}$")
+    ]
+
+
 class AgentConsentView(BaseModel):
     """Agent view: no challenge capability, nonce or claim values."""
 
@@ -42,6 +52,8 @@ class AgentConsentView(BaseModel):
     policy_version: str
     status: str
     expires_at: datetime
+    verification_method: str
+    assurance_level: str
 
 
 class ConsentView(AgentConsentView):
@@ -65,8 +77,12 @@ class DecisionResult(BaseModel):
     expires_at: datetime | None = None
 
 
-def consent_fields(consent: ConsentRecord, status: str) -> dict[str, object]:
+def consent_fields(
+    consent: ConsentRecord, status: str, method: str = "sd_jwt_demo"
+) -> dict[str, object]:
     return {
+        "verification_method": method,
+        "assurance_level": METHOD_ASSURANCE[method],
         "request_id": consent.id,
         "workflow_id": consent.workflow_id,
         "service_id": consent.service_id,
