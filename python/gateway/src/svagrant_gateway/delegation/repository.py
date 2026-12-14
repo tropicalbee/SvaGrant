@@ -403,7 +403,7 @@ class SqlTransaction:
         self.db.flush()
 
     def save_invitation(self, invitation: InvitationRecord) -> None:
-        self.db.execute(
+        result = self.db.execute(
             update(Invitation)
             .where(Invitation.id == invitation.id)
             .values(
@@ -415,6 +415,8 @@ class SqlTransaction:
                 revoked_at=invitation.revoked_at,
             )
         )
+        if result.rowcount == 0:
+            raise LookupError("invitation not found")
 
     def add_grant(self, grant: GrantRecord) -> None:
         self.db.add(
