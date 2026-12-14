@@ -68,6 +68,7 @@ test("PRIV-01 real service spawn definitions carry filtered environments", () =>
     "gateway",
     "wallet-auth",
     "hospital",
+    "attendant",
   ]);
   for (const definition of definitions) {
     expect(definition.options.env).toEqual(

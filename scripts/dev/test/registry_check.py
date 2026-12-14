@@ -29,4 +29,8 @@ for source in Path("registry/services").glob("*.yaml"):
     ):
         reviewed.pop(field)
         dev.pop(field)
+    # The input form moves with the origin; only the reviewed path may stay.
+    if "private_input_url" in reviewed:
+        assert dev.pop("private_input_url").endswith("/intents")
+        reviewed.pop("private_input_url")
     assert dev == reviewed

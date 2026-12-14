@@ -55,16 +55,35 @@ async function main(): Promise<void> {
         "utf8",
       );
       const principal = /^principal_ref: ([a-f0-9-]+)$/m.exec(source)?.[1];
-      if (!principal || !env.SVAGRANT_AGENT_TOKEN || !env.SVAGRANT_AGENTS_DIR)
+      if (
+        !principal ||
+        !env.SVAGRANT_AGENT_TOKEN ||
+        !env.SVAGRANT_AGENTS_DIR ||
+        !env.SVAGRANT_TARA_PASSWORD
+      )
         throw new Error();
-      const gateway = seedGateway(root, env, {
-        account_ref: account.id,
-        principal_ref: principal,
-      });
-      if (gateway.status !== 0) throw new Error();
-      const result = JSON.parse(gateway.stdout.toString()) as {
-        subject_ref: string;
+      // Tara is her own person: her own wallet account, gateway user and subject.
+      const tara =
+        (await repository.findAccount("tara")) ??
+        (await seedAccount(repository, "tara", env.SVAGRANT_TARA_PASSWORD));
+      const subjects: Record<"subject_ref" | "tara_subject_ref", string> = {
+        subject_ref: "",
+        tara_subject_ref: "",
       };
+      for (const [name, ref] of [
+        ["subject_ref", account.id],
+        ["tara_subject_ref", tara.id],
+      ] as const) {
+        const gateway = seedGateway(root, env, {
+          account_ref: ref,
+          principal_ref: principal,
+        });
+        if (gateway.status !== 0) throw new Error();
+        subjects[name] = (
+          JSON.parse(gateway.stdout.toString()) as { subject_ref: string }
+        ).subject_ref;
+      }
+      const result = subjects;
       await mkdir(env.SVAGRANT_AGENTS_DIR, { recursive: true, mode: 0o700 });
       async function writeOnce(path: string, body: string): Promise<void> {
         try {

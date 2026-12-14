@@ -44,6 +44,12 @@ export function serviceDefinitions(root: string, env: NodeJS.ProcessEnv) {
         executable: process.execPath,
         args: [".scratch/dev/build/scripts/dev/hospital.mjs"],
       },
+      {
+        name: "attendant",
+        url: env.SVAGRANT_ATTENDANT_URL!,
+        executable: process.execPath,
+        args: [".scratch/dev/build/scripts/dev/attendant.mjs"],
+      },
     ] as const
   ).map((definition) => ({
     ...definition,
@@ -158,7 +164,7 @@ async function main(): Promise<void> {
   } catch (error) {
     console.error(
       error instanceof Error &&
-        /^(issuer|gateway|wallet-auth|hospital) did not become healthy$/.test(
+        /^(issuer|gateway|wallet-auth|hospital|attendant) did not become healthy$/.test(
           error.message,
         )
         ? error.message

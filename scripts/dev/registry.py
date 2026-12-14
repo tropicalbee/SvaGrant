@@ -25,6 +25,9 @@ def main() -> None:
             else "http://attendant.svagrant.localhost:3004"
         )
         record["trusted_origin"] = origin
+        # The form lives on the service origin; the registry model checks they match.
+        if record.get("private_input_url") is not None:
+            record["private_input_url"] = origin + "/intents"
         for field, path in (
             ("verification_endpoint", "/verifications/challenges"),
             ("execution_endpoint", "/operations/execute"),
