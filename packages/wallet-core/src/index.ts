@@ -548,4 +548,5 @@ export {
   requestCredential,
   buildPresentation,
   sendPresentation,
+  sendVerifiedPresentation,
 } from "./present.js";

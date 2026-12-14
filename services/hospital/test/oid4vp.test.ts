@@ -12,6 +12,7 @@ import {
   WalletStore,
   requestCredential,
   buildPresentation,
+  sendVerifiedPresentation,
 } from "../../../packages/wallet-core/src/index.js";
 import {
   fetchRequest,
@@ -70,20 +71,34 @@ async function issue(h: Harness, extra: Record<string, unknown> = {}) {
   });
   return { challengeRef, response };
 }
-function bridge(h: Harness): typeof fetch {
+function bridge(
+  h: Harness,
+  received: { status: number; body: string }[] = [],
+): typeof fetch {
   return async (input, init) => {
     expect(init?.redirect).toBe("error");
-    expect(init?.credentials).toBe("omit");
+    if (init?.method === "GET") expect(init.credentials).toBe("omit");
     const requested =
       typeof input === "string"
         ? input
         : input instanceof URL
           ? input.href
           : input.url;
-    const response = await h.app.inject({
-      method: "GET",
-      url: new URL(requested).pathname,
-    });
+    expect(new URL(requested).origin).toBe(
+      "http://hospital.svagrant.localhost",
+    );
+    const response =
+      init?.method === "POST"
+        ? await h.app.inject({
+            method: "POST",
+            url: new URL(requested).pathname,
+            payload: JSON.parse(init.body as string) as Record<string, unknown>,
+          })
+        : await h.app.inject({
+            method: "GET",
+            url: new URL(requested).pathname,
+          });
+    received.push({ status: response.statusCode, body: response.body });
     const contentType = response.headers["content-type"];
     return new Response(response.body, {
       status: response.statusCode,
@@ -103,7 +118,13 @@ async function trust(h: Harness): Promise<RequestTrust> {
   };
 }
 
-test("VC-01_U3_request_roundtrip_to_real_wallet_presentation", async () => {
+test.each([
+  {
+    name: "VC-01_U3_request_roundtrip_to_real_wallet_presentation",
+    alterState: false,
+  },
+  { name: "VC-12_U3_wallet_roundtrip_refuses_altered_state", alterState: true },
+])("$name", async ({ alterState }) => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(now);
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -161,12 +182,15 @@ test("VC-01_U3_request_roundtrip_to_real_wallet_presentation", async () => {
     const issued = await issue(h);
     expect(issued.response.statusCode).toBe(200);
     const body = issued.response.json<Cross>();
+    const trusted = await trust(h);
+    const received: { status: number; body: string }[] = [];
+    const fetchImpl = bridge(h, received);
     const verified = await fetchRequest(
       openid4vpUri(body.audience, body.request_uri),
       {
-        trusted: await trust(h),
+        trusted,
         approvedClaims: requiredClaims,
-        fetch: bridge(h),
+        fetch: fetchImpl,
         now,
       },
     );
@@ -175,17 +199,34 @@ test("VC-01_U3_request_roundtrip_to_real_wallet_presentation", async () => {
       audience: verified.clientId,
       nonce: verified.nonce,
     });
-    const result = await h.app.inject({
-      method: "POST",
-      url: new URL(verified.responseUri).pathname,
-      payload: {
-        challenge_ref: issued.challengeRef,
-        presentation,
-        state: verified.state,
-      },
-    });
-    expect(result.statusCode).toBe(200);
-    expect(result.json()).toEqual({ result: "VERIFIED" });
+    if (alterState) {
+      const changedState =
+        (verified.state[0] === "a" ? "b" : "a") + verified.state.slice(1);
+      await expect(
+        sendVerifiedPresentation(
+          presentation,
+          { ...verified, state: changedState },
+          trusted,
+          issued.challengeRef,
+          fetchImpl,
+        ),
+      ).rejects.toThrow("Unable to send presentation");
+      expect(received.at(-1)!.status).toBe(422);
+      expect(JSON.parse(received.at(-1)!.body)).toMatchObject({
+        error: { code: "STATE_MISMATCH" },
+      });
+      expect(h.challenges.isConsumed(body.nonce)).toBe(false);
+    }
+    const result = await sendVerifiedPresentation(
+      presentation,
+      verified,
+      trusted,
+      issued.challengeRef,
+      fetchImpl,
+    );
+    expect(result).toEqual({ status: 200, result: "VERIFIED" });
+    expect(received.at(-1)!.status).toBe(200);
+    expect(JSON.parse(received.at(-1)!.body)).toEqual({ result: "VERIFIED" });
     expect(h.challenges.isConsumed(body.nonce)).toBe(true);
   } finally {
     await store.close();
