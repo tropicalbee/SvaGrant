@@ -458,7 +458,11 @@ export function buildWalletAuthApp(options: {
 
     app.post<{
       Params: { requestId: string };
-      Body: { decision: "APPROVED" | "REJECTED"; approved_claims: string[] };
+      Body: {
+        decision: "APPROVED" | "REJECTED";
+        approved_claims: string[];
+        cross_device?: boolean;
+      };
     }>(
       "/v1/consents/:requestId/decision",
       {
@@ -481,6 +485,7 @@ export function buildWalletAuthApp(options: {
                 maxItems: 32,
                 items: { type: "string", pattern: "^[a-z][a-z0-9_-]{0,63}$" },
               },
+              cross_device: { type: "boolean" },
             },
           },
           response: {
@@ -503,6 +508,9 @@ export function buildWalletAuthApp(options: {
                 nonce: nullableString,
                 audience: nullableString,
                 expires_at: nullableString,
+                request_uri: string,
+                openid4vp_uri: string,
+                state: string,
               },
             },
           },
@@ -527,6 +535,9 @@ export function buildWalletAuthApp(options: {
             wallet_event_ref: randomUUID(),
             decision: request.body.decision,
             approved_claims: request.body.approved_claims,
+            ...(request.body.cross_device === true
+              ? { cross_device: true as const }
+              : {}),
           });
         } catch (error) {
           if (error instanceof GatewayRefusal)

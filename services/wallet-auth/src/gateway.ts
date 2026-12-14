@@ -25,6 +25,10 @@ export interface DecisionResult {
   nonce: string | null;
   audience: string | null;
   expires_at: string | null;
+  // Present only for an approved cross-device decision.
+  request_uri?: string;
+  openid4vp_uri?: string;
+  state?: string;
 }
 
 // Gateway error codes the wallet may pass to the citizen, with wallet-auth's own fixed text.
@@ -169,6 +173,7 @@ export function createGatewayClient(config: GatewayConfig) {
         wallet_event_ref: string;
         decision: "APPROVED" | "REJECTED";
         approved_claims: string[];
+        cross_device?: true;
       },
     ): Promise<DecisionResult> {
       const result = await call(
@@ -198,6 +203,14 @@ export function createGatewayClient(config: GatewayConfig) {
         !text(payload.status)
       )
         throw new UpstreamError();
+      const request = {
+        request_uri: nullable(payload.request_uri ?? null),
+        openid4vp_uri: nullable(payload.openid4vp_uri ?? null),
+        state: nullable(payload.state ?? null),
+      };
+      const given = Object.values(request).filter((item) => item !== null);
+      // All three or none; a partial set is a gateway fault.
+      if (given.length !== 0 && given.length !== 3) throw new UpstreamError();
       return {
         request_id: payload.request_id,
         status: payload.status,
@@ -205,6 +218,15 @@ export function createGatewayClient(config: GatewayConfig) {
         nonce: nullable(payload.nonce ?? null),
         audience: nullable(payload.audience ?? null),
         expires_at: nullable(payload.expires_at ?? null),
+        ...(request.request_uri !== null &&
+        request.openid4vp_uri !== null &&
+        request.state !== null
+          ? {
+              request_uri: request.request_uri,
+              openid4vp_uri: request.openid4vp_uri,
+              state: request.state,
+            }
+          : {}),
       };
     },
   };
