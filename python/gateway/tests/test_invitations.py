@@ -7,6 +7,7 @@ stub, and the HTTP client is tested separately against a fake transport.
 import hashlib
 import json
 import logging
+from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime, timedelta
 from uuid import UUID, uuid4
@@ -946,3 +947,19 @@ def test_P3_INVITE_link_client_ignores_environment_proxies(monkeypatch):
     link_call(http)
     (sent,) = http.requests
     assert sent.host == "attendant.svagrant.localhost"
+
+
+def test_AUTH_04_memory_save_invitation_unknown_id_fails(env):
+    """The in-memory repository must refuse an unknown id like the SQL one does."""
+    workflow = env.executed()
+    env.approved(workflow)
+    known = env.invitation()
+    unknown = replace(known, id=uuid4())
+    before = deepcopy(env.repo.invitations)
+    with pytest.raises(LookupError):
+        with env.repo.transaction() as tx:
+            tx.save_invitation(unknown)
+    assert env.repo.invitations == before
+    with env.repo.transaction() as tx:
+        tx.save_invitation(replace(known, expires_at=known.expires_at))
+    assert env.repo.invitations == before

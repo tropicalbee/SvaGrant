@@ -161,6 +161,8 @@ class MemoryTransaction:
         self.store.invitations[invitation.id] = invitation
 
     def save_invitation(self, invitation: InvitationRecord) -> None:
+        if invitation.id not in self.store.invitations:
+            raise LookupError(f"unknown invitation {invitation.id}")
         self.store.invitations[invitation.id] = invitation
 
     def set_workflow_state(self, workflow_id: UUID, state: str) -> None:
