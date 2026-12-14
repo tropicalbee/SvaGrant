@@ -1,4 +1,16 @@
 import { SharingLockedError } from "./present.js";
+export {
+  fetchRequest,
+  parseRequestUri,
+  verifyRequestObject,
+  spkiFingerprint,
+  RequestError,
+  type RequestErrorCode,
+  type RequestTrust,
+  type TrustedRequestVerifier,
+  type VerifiedRequest,
+  type VerificationOptions,
+} from "./request.js";
 
 interface EncryptedRecord {
   iv: Uint8Array<ArrayBuffer>;

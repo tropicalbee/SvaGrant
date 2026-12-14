@@ -1,4 +1,11 @@
 import { ES256, hasher } from "@owf/crypto";
+export {
+  signRequestObject,
+  spkiFingerprint,
+  RequestObjectError,
+  type RequestObjectCode,
+  type RequestObjectOptions,
+} from "./request-object.js";
 import { SdJwtInstance } from "@sd-jwt/core";
 import { checkStatus, type StatusListInput } from "./status.js";
 import { decodeJwt, decodeProtectedHeader, type JWK } from "jose";
