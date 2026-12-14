@@ -1,12 +1,13 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 
 import { ES256, generateSalt, hasher } from "@owf/crypto";
 import { SdJwtVcInstance } from "@sd-jwt/sd-jwt-vc";
-import type { FastifyInstance } from "fastify";
-import type { JWK } from "jose";
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { decodeProtectedHeader, importJWK, jwtVerify, type JWK } from "jose";
 
 import { loadProfiles } from "./profiles.js";
 import type { StatusStore } from "./status.js";
+import { SingleUseStore, sha256 } from "./preauth.js";
 
 interface IssuanceOptions {
   issuer: string;
@@ -14,11 +15,16 @@ interface IssuanceOptions {
   clock: () => Date;
   profilesFile?: string;
   statusStore: StatusStore;
+  offerSecret?: string;
 }
 
 interface IssuanceRequest {
-  profile_id: string;
-  holder_jwk: JWK;
+  proof: { proof_type: "jwt"; jwt: string };
+}
+
+interface AccessGrant {
+  profileId: string;
+  nonceSha256: string;
 }
 
 // Disclosure digests follow RFC 9901 rather than the formula at
@@ -45,6 +51,50 @@ function isAdult(dateOfBirth: string, currentDate: Date): boolean {
   return currentDate.toISOString().slice(0, 10) >= birthday;
 }
 
+async function verifyProof(
+  token: string,
+  grant: AccessGrant,
+  issuer: string,
+  now: Date,
+): Promise<JWK> {
+  const header = decodeProtectedHeader(token);
+  const jwk = header.jwk;
+  if (
+    header.typ !== "openid4vci-proof+jwt" ||
+    header.alg !== "ES256" ||
+    !jwk ||
+    Object.hasOwn(jwk, "d") ||
+    jwk.kty !== "EC" ||
+    jwk.crv !== "P-256" ||
+    typeof jwk.x !== "string" ||
+    typeof jwk.y !== "string" ||
+    !/^[A-Za-z0-9_-]{43}$/.test(jwk.x) ||
+    !/^[A-Za-z0-9_-]{43}$/.test(jwk.y)
+  )
+    throw new Error("Invalid proof");
+  const holderKey = { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y };
+  const { payload } = await jwtVerify(
+    token,
+    await importJWK(holderKey, "ES256"),
+    {
+      algorithms: ["ES256"],
+      requiredClaims: ["aud", "nonce", "iat"],
+      audience: issuer,
+      currentDate: now,
+    },
+  );
+  if (
+    payload.aud !== issuer ||
+    typeof payload.nonce !== "string" ||
+    sha256(payload.nonce) !== grant.nonceSha256 ||
+    typeof payload.iat !== "number" ||
+    !Number.isInteger(payload.iat) ||
+    Math.abs(now.getTime() / 1000 - payload.iat) > 60
+  )
+    throw new Error("Invalid proof");
+  return holderKey;
+}
+
 export async function registerIssuance(
   app: FastifyInstance,
   privateJwk: JWK,
@@ -57,6 +107,155 @@ export async function registerIssuance(
   )
     throw new Error("Invalid issuer configuration");
   const profiles = await loadProfiles(options.profilesFile);
+  const codes = new SingleUseStore<{ profileId: string }>();
+  const tokens = new SingleUseStore<AccessGrant>();
+  const requestCodes = new WeakMap<FastifyRequest, { profileId: string }>();
+  const grants = new WeakMap<FastifyRequest, AccessGrant>();
+  const expectedSecret =
+    options.offerSecret === undefined
+      ? undefined
+      : Buffer.from(sha256(options.offerSecret), "hex");
+  const noQuery = {
+    type: "object",
+    additionalProperties: false,
+    properties: {},
+  };
+  const errors = {
+    400: errorSchema,
+    401: errorSchema,
+    404: errorSchema,
+    413: errorSchema,
+    415: errorSchema,
+    429: errorSchema,
+    500: errorSchema,
+  };
+  app.post<{ Body: { profile_id: string } }>(
+    "/offers",
+    {
+      bodyLimit: 256,
+      onRequest: (request, reply, done) => {
+        const header = request.headers.authorization ?? "";
+        const presented = header.startsWith("Bearer ") ? header.slice(7) : "";
+        if (
+          !expectedSecret ||
+          !timingSafeEqual(
+            Buffer.from(sha256(presented), "hex"),
+            expectedSecret,
+          )
+        ) {
+          void reply.code(401).send({ error: "unauthorized" });
+          return;
+        }
+        done();
+      },
+      schema: {
+        querystring: noQuery,
+        body: {
+          type: "object",
+          additionalProperties: false,
+          required: ["profile_id"],
+          properties: { profile_id: { type: "string", minLength: 1 } },
+        },
+        response: {
+          ...errors,
+          201: {
+            type: "object",
+            additionalProperties: false,
+            required: ["pre_authorized_code", "expires_in"],
+            properties: {
+              pre_authorized_code: { type: "string" },
+              expires_in: { const: 300 },
+            },
+          },
+        },
+      },
+    },
+    (request, reply) => {
+      const profileId = request.body.profile_id;
+      if (!Object.hasOwn(profiles, profileId))
+        return reply.code(404).send({ error: "Unknown profile" });
+      const code = codes.put({ profileId }, options.clock());
+      if (!code) return reply.code(429).send({ error: "too_many_requests" });
+      return reply
+        .code(201)
+        .send({ pre_authorized_code: code, expires_in: 300 });
+    },
+  );
+  app.post<{ Body: { grant_type: string; "pre-authorized_code": string } }>(
+    "/token",
+    {
+      bodyLimit: 512,
+      preValidation: (request, _reply, done) => {
+        const body: unknown = request.body;
+        if (
+          body &&
+          typeof body === "object" &&
+          "pre-authorized_code" in body &&
+          typeof body["pre-authorized_code"] === "string"
+        ) {
+          const code = codes.take(body["pre-authorized_code"], options.clock());
+          if (code) requestCodes.set(request, code);
+        }
+        done();
+      },
+      schema: {
+        querystring: noQuery,
+        body: {
+          type: "object",
+          additionalProperties: false,
+          required: ["grant_type", "pre-authorized_code"],
+          properties: {
+            grant_type: { type: "string" },
+            "pre-authorized_code": { type: "string" },
+          },
+        },
+        response: {
+          ...errors,
+          200: {
+            type: "object",
+            additionalProperties: false,
+            required: [
+              "access_token",
+              "token_type",
+              "expires_in",
+              "c_nonce",
+              "c_nonce_expires_in",
+            ],
+            properties: {
+              access_token: { type: "string" },
+              token_type: { const: "Bearer" },
+              expires_in: { const: 300 },
+              c_nonce: { type: "string" },
+              c_nonce_expires_in: { const: 300 },
+            },
+          },
+        },
+      },
+    },
+    (request, reply) => {
+      const code = requestCodes.get(request);
+      if (
+        !code ||
+        request.body.grant_type !==
+          "urn:ietf:params:oauth:grant-type:pre-authorized_code"
+      )
+        return reply.code(400).send({ error: "invalid_grant" });
+      const nonce = randomBytes(32).toString("base64url");
+      const accessToken = tokens.put(
+        { profileId: code.profileId, nonceSha256: sha256(nonce) },
+        options.clock(),
+      );
+      if (!accessToken)
+        return reply.code(429).send({ error: "too_many_requests" });
+      return {
+        access_token: accessToken,
+        token_type: "Bearer",
+        expires_in: 300,
+        c_nonce: nonce,
+        c_nonce_expires_in: 300,
+      };
+    },
+  );
   const sdjwt = new SdJwtVcInstance({
     hasher,
     saltGenerator: generateSalt,
@@ -67,68 +266,65 @@ export async function registerIssuance(
     "/credentials",
     {
       bodyLimit: 4096,
+      onRequest: (request, reply, done) => {
+        const header = request.headers.authorization ?? "";
+        const grant = tokens.take(
+          header.startsWith("Bearer ") ? header.slice(7) : "",
+          options.clock(),
+        );
+        if (!grant) {
+          void reply.code(401).send({ error: "invalid_token" });
+          return;
+        }
+        grants.set(request, grant);
+        done();
+      },
       schema: {
+        querystring: noQuery,
         body: {
           type: "object",
           additionalProperties: false,
-          required: ["profile_id", "holder_jwk"],
+          required: ["proof"],
           properties: {
-            profile_id: { type: "string", minLength: 1 },
-            holder_jwk: {
+            proof: {
               type: "object",
               additionalProperties: false,
-              required: ["kty", "crv", "x", "y"],
+              required: ["proof_type", "jwt"],
               properties: {
-                kty: { type: "string", const: "EC" },
-                crv: { type: "string", const: "P-256" },
-                x: { type: "string", pattern: "^[A-Za-z0-9_-]{43}$" },
-                y: { type: "string", pattern: "^[A-Za-z0-9_-]{43}$" },
-                alg: { type: "string", const: "ES256" },
-                use: { type: "string", const: "sig" },
-                kid: { type: "string" },
-                ext: { type: "boolean" },
-                key_ops: {
-                  type: "array",
-                  items: { type: "string", const: "verify" },
-                },
+                proof_type: { const: "jwt" },
+                jwt: { type: "string", minLength: 1 },
               },
             },
           },
         },
         response: {
+          ...errors,
           200: {
             type: "object",
             additionalProperties: false,
             required: ["credential"],
             properties: { credential: { type: "string" } },
           },
-          400: errorSchema,
-          404: errorSchema,
-          413: errorSchema,
-          415: errorSchema,
-          500: errorSchema,
         },
       },
     },
     async (request, reply) => {
-      const { profile_id: profileId, holder_jwk: holderJwk } = request.body;
-      if (!Object.hasOwn(profiles, profileId))
-        return reply.code(404).send({ error: "Unknown profile" });
-      try {
-        await ES256.getVerifier(holderJwk);
-      } catch {
-        return reply.code(400).send({ error: "Invalid holder key" });
-      }
-      const profile = profiles[profileId]!;
+      const grant = grants.get(request)!;
       const currentDate = options.clock();
+      let holderKey: JWK;
+      try {
+        holderKey = await verifyProof(
+          request.body.proof.jwt,
+          grant,
+          options.issuer,
+          currentDate,
+        );
+      } catch {
+        return reply.code(400).send({ error: "invalid_proof" });
+      }
+      const profile = profiles[grant.profileId]!;
       const iat = Math.floor(currentDate.getTime() / 1000);
       const statusIndex = options.statusStore.allocate();
-      const holderKey = {
-        kty: holderJwk.kty,
-        crv: holderJwk.crv,
-        x: holderJwk.x,
-        y: holderJwk.y,
-      };
       const credential = await sdjwt.issue(
         {
           iss: options.issuer,

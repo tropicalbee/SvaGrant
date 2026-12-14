@@ -9,6 +9,7 @@ import {
   decodeProtectedHeader,
   importJWK,
   jwtVerify,
+  SignJWT,
   type JWK,
 } from "jose";
 import { afterEach, expect, test } from "vitest";
@@ -31,6 +32,7 @@ async function appAt(
   const app = await buildIssuerApp({
     keyDirectory: options.keys ?? (await mkdtemp(join(scratch, "U2-ISSUER-"))),
     issuer,
+    offerSecret: secret,
     clock: () => now,
     profilesFile: fileURLToPath(
       new URL("../../../fixtures/identities.test.json", import.meta.url),
@@ -48,10 +50,40 @@ afterEach(async () => {
 
 async function issue(app: App): Promise<number> {
   const holder = await ES256.generateKeyPair();
+  const offer = await app.inject({
+    method: "POST",
+    url: "/offers",
+    headers: { authorization: `Bearer ${secret}` },
+    payload: { profile_id: "meera" },
+  });
+  expect(offer.statusCode).toBe(201);
+  const token = await app.inject({
+    method: "POST",
+    url: "/token",
+    payload: {
+      grant_type: "urn:ietf:params:oauth:grant-type:pre-authorized_code",
+      "pre-authorized_code": offer.json<{ pre_authorized_code: string }>()
+        .pre_authorized_code,
+    },
+  });
+  expect(token.statusCode).toBe(200);
+  const grant = token.json<{ access_token: string; c_nonce: string }>();
+  const jwt = await new SignJWT({
+    aud: issuer,
+    nonce: grant.c_nonce,
+    iat: Math.floor(now.getTime() / 1000),
+  })
+    .setProtectedHeader({
+      typ: "openid4vci-proof+jwt",
+      alg: "ES256",
+      jwk: holder.publicKey,
+    })
+    .sign(await importJWK(holder.privateKey, "ES256"));
   const response = await app.inject({
     method: "POST",
     url: "/credentials",
-    payload: { profile_id: "meera", holder_jwk: holder.publicKey },
+    headers: { authorization: `Bearer ${grant.access_token}` },
+    payload: { proof: { proof_type: "jwt", jwt } },
   });
   expect(response.statusCode).toBe(200);
   const payload = decodeJwt(

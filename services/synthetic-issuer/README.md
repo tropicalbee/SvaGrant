@@ -2,7 +2,7 @@
 
 `buildIssuerApp` accepts `keyDirectory`, an optional log stream, `issuer` (default `https://issuer.synthetic.test`), `credentialTtlSeconds` (default 30 days), and an injectable `clock` returning a Date. It publishes the development public key at `/.well-known/jwks.json` and issues synthetic SD-JWT VCs at `POST /credentials`.
 
-The request contains `profile_id` (`meera` or `tara`) and a public EC P-256 `holder_jwk`. Unknown profiles are refused, private or malformed holder keys are refused, additional fields are refused, and the request body limit is 4 KB. The response is `{ "credential": "<SD-JWT VC>" }`.
+The credential request contains `proof: { proof_type: "jwt", jwt: "<holder proof>" }` and a bearer access token. The proof header carries a public EC P-256 JWK, `typ: "openid4vci-proof+jwt"` and `alg: "ES256"`; its signed payload binds the issuer audience, token nonce and an issuance time within 60 seconds. Unknown profiles, private or malformed holder keys and additional fields are refused, and the credential request body limit is 4 KB. The response is `{ "credential": "<SD-JWT VC>" }`.
 
 Issuance uses the pinned `@sd-jwt/sd-jwt-vc` and `@owf/crypto` packages. The seven identity claims are selectively disclosable; the issuer, credential type, issuance/expiry times and public holder binding remain issuer-signed metadata. `residential_address` is one disclosure containing `care_of`, `house`, `street`, `locality`, `vtc`, `district`, `state` and `pincode`. `age_over_18` is computed from the fixture DOB and the clock's UTC calendar date. It is not copied from the fixture's example age flag.
 
@@ -10,4 +10,4 @@ Profiles default to `fixtures/identities.json`. Set `SVAGRANT_ISSUER_PROFILES_FI
 
 The exported `maskIdentityNumber("234567890124")` helper returns `"XXXX XXXX 0124"`. The hospital policy requests only name and birth date.
 
-Only synthetic fixtures are supported. Holder authentication is not implemented in this task: this local development endpoint is not an authenticated provisioning service. The gateway and agent never take part in this credential transfer. Browser UI, wallet-auth sessions, revocation/status lists and deployment are separate tasks.
+Only synthetic fixtures are supported. A trusted wallet-auth caller uses `SVAGRANT_ISSUER_OFFER_SECRET` (`offerSecret` in `buildIssuerApp`, at least 32 characters) at `POST /offers` with a `profile_id`, then the wallet exchanges the single-use code at `POST /token` using JSON `grant_type` and `pre-authorized_code` fields. Codes, access tokens and nonces expire after 300 seconds; `POST /credentials` consumes its access token before validation and binds the credential to the signed proof key, allocating a status index only after every check passes. Without the offer secret all offers are refused, and the gateway and agent never take part in this credential transfer.

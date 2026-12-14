@@ -15,9 +15,12 @@ export interface IssuerAppOptions {
   profilesFile?: string;
   statusFile?: string;
   adminSecret?: string;
+  offerSecret?: string;
 }
 
 export async function buildIssuerApp(options: IssuerAppOptions) {
+  if (options.offerSecret !== undefined && options.offerSecret.length < 32)
+    throw new Error("Invalid issuer offer secret");
   const privateJwk = await loadIssuerKey(options.keyDirectory);
   const statusStore = new StatusStore(options.statusFile);
   const publicJwk = {
@@ -128,6 +131,7 @@ export async function buildIssuerApp(options: IssuerAppOptions) {
     credentialTtlSeconds: options.credentialTtlSeconds ?? 30 * 24 * 60 * 60,
     clock: options.clock ?? (() => new Date()),
     profilesFile: options.profilesFile,
+    offerSecret: options.offerSecret,
   });
   return app;
 }
