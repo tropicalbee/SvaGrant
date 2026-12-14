@@ -118,6 +118,47 @@ async function trust(h: Harness): Promise<RequestTrust> {
   };
 }
 
+test("VC-08_FIX_MINOR_failed_binding_leaves_request_store_capacity_unchanged", async () => {
+  const h = await harness();
+  const store = new MemoryRequestStore();
+  const app = buildHospitalApp({
+    config: h.config,
+    repository: h.memory.repository,
+    challenges: h.challenges,
+    now: () => now,
+    requestStore: store,
+    logStream: new Writable({
+      write(_chunk, _encoding, callback) {
+        callback();
+      },
+    }),
+  });
+  try {
+    const bound = { ...h, app };
+    const first = await issue(bound);
+    expect(first.response.statusCode).toBe(200);
+    await h.memory.repository.markBindingConsumed(first.challengeRef);
+    const refused = await issue(bound, { challenge_ref: first.challengeRef });
+    expect(refused.response.statusCode).toBe(409);
+    expect(refused.response.json()).toMatchObject({
+      error: { code: "NONCE_REPLAY" },
+    });
+    const expiry = new Date(now.getTime() + 300000);
+    for (let i = 0; i < 999; i++)
+      expect(store.put("signed-request-fixture", expiry, now)).toBeTypeOf(
+        "string",
+      );
+    expect(store.put("over-capacity", expiry, now)).toBeUndefined();
+    const original = await app.inject({
+      method: "GET",
+      url: new URL(first.response.json<Cross>().request_uri).pathname,
+    });
+    expect(original.statusCode).toBe(200);
+  } finally {
+    await app.close();
+  }
+});
+
 test.each([
   {
     name: "VC-01_U3_request_roundtrip_to_real_wallet_presentation",
@@ -132,6 +173,7 @@ test.each([
   const issuer = await buildIssuerApp({
     keyDirectory: await mkdtemp(join(root, ".scratch/U3-ISSUER-")),
     issuer: "https://issuer.synthetic.test",
+    offerSecret: "ISS-AUTH-hospital-offer-" + "x".repeat(32),
     profilesFile: join(root, "fixtures/identities.test.json"),
     logStream: new Writable({
       write(_chunk, _encoding, callback) {
@@ -146,14 +188,30 @@ test.each([
   try {
     await store.createProfile("meera", "TEST_PRIVATE_U3_PASSWORD");
     await store.unlock("meera", "TEST_PRIVATE_U3_PASSWORD");
+    const offer = await issuer.inject({
+      method: "POST",
+      url: "/offers",
+      headers: {
+        authorization: "Bearer ISS-AUTH-hospital-offer-" + "x".repeat(32),
+      },
+      payload: { profile_id: "meera" },
+    });
+    expect(offer.statusCode).toBe(201);
     await requestCredential(store, "meera", {
       url: "https://issuer.synthetic.test",
-      fetch: async (_input, init) => {
+      identifier: "https://issuer.synthetic.test",
+      preAuthorizedCode: offer.json<{ pre_authorized_code: string }>()
+        .pre_authorized_code,
+      fetch: async (input, init) => {
         if (typeof init?.body !== "string")
           throw new Error("Expected issuance body");
         const response = await issuer.inject({
           method: "POST",
-          url: "/credentials",
+          url: new URL(input instanceof Request ? input.url : input).pathname,
+          headers: {
+            authorization:
+              new Headers(init?.headers).get("authorization") ?? "",
+          },
           payload: JSON.parse(init.body) as Record<string, unknown>,
         });
         return new Response(response.body, {

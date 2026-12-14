@@ -36,22 +36,22 @@ let store: WalletStore;
 let factory: IDBFactory;
 let databaseName: string;
 const issuerUrl = "https://issuer.synthetic.test";
+const offerSecret = "ISS-AUTH-sharing-offer-" + "x".repeat(32);
 const audience = "TEST_PRIV_SHARING_AUDIENCE_urn:svagrant:hospital";
 const nonce = "TEST_PRIV_SHARING_NONCE_" + crypto.randomUUID();
 const approvedClaims = ["full_name", "age_over_18"];
 const password = "TEST_PRIV_SHARING_PASSWORD_A41";
 const otherPassword = "TEST_PRIV_SHARING_PASSWORD_B72";
 
-const issuerFetch: typeof fetch = async (_input, init) => {
-  const payload = JSON.parse(init!.body as string) as {
-    profile_id: string;
-    holder_jwk: JsonWebKey;
-  };
-  // Every wallet profile in these tests is issued the one synthetic identity.
+const issuerFetch: typeof fetch = async (input, init) => {
+  const payload = JSON.parse(init!.body as string) as Record<string, unknown>;
   const response = await issuer.inject({
     method: "POST",
-    url: "/credentials",
-    payload: { ...payload, profile_id: "meera" },
+    url: new URL(input instanceof Request ? input.url : input).pathname,
+    headers: {
+      authorization: new Headers(init?.headers).get("authorization") ?? "",
+    },
+    payload,
   });
   return new Response(response.body, {
     status: response.statusCode,
@@ -68,6 +68,7 @@ beforeAll(async () => {
   issuer = await buildIssuerApp({
     keyDirectory: await mkdtemp(join(scratch, "U6-SHARING-LOCK-")),
     issuer: issuerUrl,
+    offerSecret,
     profilesFile: fileURLToPath(
       new URL("../../../fixtures/identities.test.json", import.meta.url),
     ),
@@ -94,8 +95,19 @@ afterEach(async () => {
 });
 
 async function issue(target: WalletStore = store, profileId = "meera") {
+  // Every wallet profile in these tests is issued the one synthetic identity.
+  const offer = await issuer.inject({
+    method: "POST",
+    url: "/offers",
+    headers: { authorization: `Bearer ${offerSecret}` },
+    payload: { profile_id: "meera" },
+  });
+  expect(offer.statusCode).toBe(201);
   await requestCredential(target, profileId, {
     url: issuerUrl,
+    identifier: issuerUrl,
+    preAuthorizedCode: offer.json<{ pre_authorized_code: string }>()
+      .pre_authorized_code,
     fetch: issuerFetch,
   });
 }
@@ -200,6 +212,7 @@ describe("U6 sharing lock", () => {
   });
 
   test("U6 sharing lock: locking is idempotent and keeps the key and salt", async () => {
+    await issue();
     const before = await profileRecord();
     await store.lockSharing("meera");
     await store.lockSharing("meera");
@@ -207,7 +220,8 @@ describe("U6 sharing lock", () => {
     expect(after.salt).toEqual(before.salt);
     expect(after.publicJwk).toEqual(before.publicJwk);
     expect(after.iterations).toBe(before.iterations);
-    await issue();
+    await expect(issue()).rejects.toThrow("Unable to request credential");
+    expect(await store.listCredentials("meera")).toHaveLength(1);
     await store.unlockSharing("meera", password);
     expect(await present()).toContain("~");
   });

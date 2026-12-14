@@ -1,10 +1,11 @@
 import pg from "pg";
 import { buildWalletAuthApp } from "./app.js";
-import { loadGatewayConfig } from "./config.js";
+import { loadGatewayConfig, loadIssuerConfig } from "./config.js";
 import { createPgRepository } from "./repository.js";
 
 try {
   const gateway = await loadGatewayConfig(process.env);
+  const issuer = loadIssuerConfig(process.env);
   if (!process.env.DATABASE_URL_WALLET_AUTH) throw new Error();
   const port = Number(
     new URL(
@@ -17,7 +18,7 @@ try {
     connectionString: process.env.DATABASE_URL_WALLET_AUTH,
   });
   const repository = createPgRepository(pool);
-  const app = buildWalletAuthApp({ repository, gateway });
+  const app = buildWalletAuthApp({ repository, gateway, issuer });
   app.get("/healthz", () => ({ status: "ok" }));
   app.addHook("onClose", () => pool.end());
   for (const signal of ["SIGINT", "SIGTERM"] as const)

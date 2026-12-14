@@ -1,5 +1,5 @@
 import { hasher } from "@owf/crypto";
-import { uint8ArrayToBase64Url } from "@sd-jwt/core";
+import { Jwt, uint8ArrayToBase64Url } from "@sd-jwt/core";
 import { SdJwtVcInstance } from "@sd-jwt/sd-jwt-vc";
 
 import type { WalletStore } from "./index.js";
@@ -33,23 +33,74 @@ export class SharingLockedError extends Error {
 export async function requestCredential(
   store: WalletStore,
   profileId: string,
-  issuer: { url: string; fetch?: typeof fetch },
+  issuer: {
+    url: string;
+    identifier: string;
+    preAuthorizedCode: string;
+    fetch?: typeof fetch;
+  },
 ): Promise<void> {
   return store.withUnlockedProfile(
     profileId,
     async (publicJwk, ensureCurrent) => {
       try {
-        const url = endpoint(
-          new URL("/credentials", endpoint(issuer.url)).toString(),
-        );
-        const response = await (issuer.fetch ?? fetch)(url, {
+        const base = endpoint(issuer.url);
+        const identifier = issuer.identifier;
+        const fetchImpl = issuer.fetch ?? fetch;
+        const url = endpoint(new URL("/credentials", base).toString());
+        const tokenUrl = endpoint(new URL("/token", base).toString());
+        const tokenResponse = await fetchImpl(tokenUrl, {
           method: "POST",
           redirect: "error",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
-            profile_id: profileId,
-            holder_jwk: publicJwk,
+            grant_type: "urn:ietf:params:oauth:grant-type:pre-authorized_code",
+            "pre-authorized_code": issuer.preAuthorizedCode,
           }),
+        });
+        ensureCurrent();
+        if (tokenResponse.status !== 200 || tokenResponse.redirected)
+          throw new Error("Issuance refused");
+        const grant = (await tokenResponse.json()) as {
+          access_token?: unknown;
+          c_nonce?: unknown;
+          token_type?: unknown;
+        };
+        ensureCurrent();
+        if (
+          typeof identifier !== "string" ||
+          !identifier ||
+          typeof grant.access_token !== "string" ||
+          !/^[A-Za-z0-9_-]{43}$/.test(grant.access_token) ||
+          typeof grant.c_nonce !== "string" ||
+          !/^[A-Za-z0-9_-]{43}$/.test(grant.c_nonce) ||
+          grant.token_type !== "Bearer"
+        )
+          throw new Error("Invalid token response");
+        const proof = await new Jwt({
+          header: { typ: "openid4vci-proof+jwt", alg: "ES256", jwk: publicJwk },
+          payload: {
+            aud: identifier,
+            nonce: grant.c_nonce,
+            iat: Math.floor(Date.now() / 1000),
+          },
+        }).sign(async (data) => {
+          const signature = await store.sign(
+            profileId,
+            new TextEncoder().encode(data),
+          );
+          ensureCurrent();
+          return uint8ArrayToBase64Url(new Uint8Array(signature));
+        });
+        ensureCurrent();
+        const response = await fetchImpl(url, {
+          method: "POST",
+          redirect: "error",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${grant.access_token}`,
+          },
+          body: JSON.stringify({ proof: { proof_type: "jwt", jwt: proof } }),
         });
         ensureCurrent();
         if (!response.ok || response.redirected)
@@ -59,6 +110,7 @@ export async function requestCredential(
         if (typeof body.credential !== "string" || !body.credential)
           throw new Error("Invalid issuance response");
         await store.storeCredential(profileId, body.credential);
+        ensureCurrent();
       } catch {
         throw new Error("Unable to request credential");
       }

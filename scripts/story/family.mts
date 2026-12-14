@@ -116,6 +116,43 @@ export interface Meera {
   booking: Booking;
 }
 
+async function provisionCredential(
+  story: Story,
+  person: Person,
+): Promise<void> {
+  const { run, wallet, walletAuth, env } = story;
+  await call(
+    run,
+    `${person.profile} credential reauthentication`,
+    walletAuth,
+    "/v1/sessions/reauth",
+    204,
+    {
+      body: { password: person.password },
+      headers: person.walletHeaders,
+    },
+  );
+  const offer = (
+    await call(
+      run,
+      `${person.profile} credential offer`,
+      walletAuth,
+      "/v1/credential-offers",
+      201,
+      {
+        body: {},
+        headers: person.walletHeaders,
+      },
+    )
+  ).body;
+  run.step = `${person.profile} wallet credential`;
+  await requestCredential(wallet, person.profile, {
+    url: need(env, "SVAGRANT_ISSUER_URL"),
+    identifier: "https://issuer.synthetic.test",
+    preAuthorizedCode: string(offer, "pre_authorized_code"),
+  });
+}
+
 // Wallet credential, workflow, delegation, consent, verified presentation, the
 // private intent, operation approval and execution for the workflow owner.
 export async function meeraBooking(
@@ -129,12 +166,9 @@ export async function meeraBooking(
   const password = need(env, "SVAGRANT_MEERA_PASSWORD");
   const hospitalUrl = need(env, "SVAGRANT_HOSPITAL_URL");
   run.forbidden = claims;
-  run.step = "wallet credential";
+  run.step = "wallet profile";
   await wallet.createProfile("meera", password);
   await wallet.unlock("meera", password);
-  await requestCredential(wallet, "meera", {
-    url: need(env, "SVAGRANT_ISSUER_URL"),
-  });
   const workflow = attachedWorkflow
     ? (
         await agent(
@@ -184,6 +218,7 @@ export async function meeraBooking(
       "grant_id",
     );
   const person = await signIn(run, env, "meera", password);
+  await provisionCredential(story, person);
   await call(
     run,
     "delegation approval",
@@ -563,10 +598,8 @@ export async function taraBranch(
   wallet.lock();
   await wallet.createProfile("tara", taraPassword);
   await wallet.unlock("tara", taraPassword);
-  await requestCredential(wallet, "tara", {
-    url: need(env, "SVAGRANT_ISSUER_URL"),
-  });
   const tara = await signIn(run, env, "tara", taraPassword);
+  await provisionCredential(story, tara);
   const accepted = (
     await call(
       run,

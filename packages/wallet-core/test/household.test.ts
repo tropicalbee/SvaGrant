@@ -253,6 +253,8 @@ describe("CONS-05 wallet side", () => {
       const stale = settle(
         requestCredential(store, "a", {
           url: "https://issuer.synthetic.test",
+          identifier: "https://issuer.synthetic.test",
+          preAuthorizedCode: "unused",
           fetch: async () => {
             started = true;
             await gate;

@@ -13,7 +13,13 @@ import {
 import { SdJwtVcInstance } from "@sd-jwt/sd-jwt-vc";
 import { deflateSync } from "node:zlib";
 
-import { decodeJwt, decodeProtectedHeader, type JWK } from "jose";
+import {
+  SignJWT,
+  decodeJwt,
+  decodeProtectedHeader,
+  importJWK,
+  type JWK,
+} from "jose";
 
 import { buildIssuerApp } from "../../../services/synthetic-issuer/src/app.js";
 import type { ExpectedPresentation } from "../src/index.js";
@@ -97,6 +103,7 @@ export function expected(fixture: CredentialFixture): ExpectedPresentation {
 }
 
 export async function issuedFixture(clock = now): Promise<CredentialFixture> {
+  const offerSecret = "ISS-AUTH-verifier-offer-" + "x".repeat(32);
   const scratch = resolve(
     dirname(fileURLToPath(import.meta.url)),
     "../../../.scratch",
@@ -110,6 +117,7 @@ export async function issuedFixture(clock = now): Promise<CredentialFixture> {
   const app = await buildIssuerApp({
     keyDirectory: await mkdtemp(join(scratch, "P1-VERIFIER-CORE-")),
     issuer: issuerId,
+    offerSecret,
     profilesFile: fileURLToPath(
       new URL("../../../fixtures/identities.test.json", import.meta.url),
     ),
@@ -118,10 +126,42 @@ export async function issuedFixture(clock = now): Promise<CredentialFixture> {
   });
   apps.push(app);
   const holder = await ES256.generateKeyPair();
+  const offer = await app.inject({
+    method: "POST",
+    url: "/offers",
+    headers: { authorization: `Bearer ${offerSecret}` },
+    payload: { profile_id: "meera" },
+  });
+  if (offer.statusCode !== 201)
+    throw new Error("Synthetic issuance fixture failed");
+  const token = await app.inject({
+    method: "POST",
+    url: "/token",
+    payload: {
+      grant_type: "urn:ietf:params:oauth:grant-type:pre-authorized_code",
+      "pre-authorized_code": offer.json<{ pre_authorized_code: string }>()
+        .pre_authorized_code,
+    },
+  });
+  if (token.statusCode !== 200)
+    throw new Error("Synthetic issuance fixture failed");
+  const grant = token.json<{ access_token: string; c_nonce: string }>();
+  const proof = await new SignJWT({
+    aud: issuerId,
+    nonce: grant.c_nonce,
+    iat: Math.floor(clock.getTime() / 1000),
+  })
+    .setProtectedHeader({
+      typ: "openid4vci-proof+jwt",
+      alg: "ES256",
+      jwk: holder.publicKey,
+    })
+    .sign(await importJWK(holder.privateKey, "ES256"));
   const response = await app.inject({
     method: "POST",
     url: "/credentials",
-    payload: { profile_id: "meera", holder_jwk: holder.publicKey },
+    headers: { authorization: `Bearer ${grant.access_token}` },
+    payload: { proof: { proof_type: "jwt", jwt: proof } },
   });
   if (response.statusCode !== 200)
     throw new Error("Synthetic issuance fixture failed");

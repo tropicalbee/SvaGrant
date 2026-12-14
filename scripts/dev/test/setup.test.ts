@@ -6,7 +6,7 @@ import { expect, test } from "vitest";
 
 import { setup } from "../setup.mts";
 
-test("PRIV-01 setup emits complete private configuration without printing values", async () => {
+test("ISS-AUTH-32_PRIV-01 setup emits complete private configuration without printing values", async () => {
   const directory = resolve(".scratch", `MVP-5-setup-${randomUUID()}`);
   await mkdir(directory, { recursive: true });
   const stdout: string[] = [];
@@ -15,6 +15,7 @@ test("PRIV-01 setup emits complete private configuration without printing values
   for (const match of example.matchAll(/^([A-Z][A-Z0-9_]+)=/gm)) {
     expect(env[match[1]!], match[1]).toBeTruthy();
   }
+  expect(env.SVAGRANT_ISSUER_OFFER_SECRET).toMatch(/^[A-Za-z0-9_-]{43}$/);
   for (const [name, prefix] of [
     ["SVAGRANT_AGENT_TOKEN", "sga_"],
     ["SVAGRANT_WALLET_SERVICE_TOKEN", "sgw_"],

@@ -16,12 +16,32 @@ const source = {
   SVAGRANT_ISSUER_KEY_DIRECTORY: "issuer-key",
   SVAGRANT_ISSUER_PROFILES_FILE: "issuer-profile",
   SVAGRANT_ISSUER_URL: "issuer-url",
+  SVAGRANT_ISSUER_OFFER_SECRET: "TEST_PRIVATE_issuer_offer_secret",
   SVAGRANT_HOSPITAL_URL: "hospital-url",
   SVAGRANT_HOSPITAL_SERVICE_TOKEN: "hospital-token",
   SVAGRANT_WALLET_SERVICE_TOKEN: "TEST_PRIVATE_wallet_token",
   SVAGRANT_GATEWAY_SIGNING_JWK_FILE: "TEST_PRIVATE_gateway_key",
   NODE_OPTIONS: "TEST_PRIVATE_runtime_override",
 };
+
+test("ISS-AUTH-31_PRIV-01_offer_secret_reaches_only_issuer_and_wallet_auth", () => {
+  for (const service of [
+    "issuer",
+    "wallet-auth",
+    "gateway",
+    "hospital",
+    "attendant",
+    "gateway-seed",
+  ] as const) {
+    const env = childEnvironment(service, source);
+    if (service === "issuer" || service === "wallet-auth") {
+      expect(env.SVAGRANT_ISSUER_OFFER_SECRET).toBe(
+        source.SVAGRANT_ISSUER_OFFER_SECRET,
+      );
+      expect(env.SVAGRANT_ISSUER_URL).toBe(source.SVAGRANT_ISSUER_URL);
+    } else expect(env).not.toHaveProperty("SVAGRANT_ISSUER_OFFER_SECRET");
+  }
+});
 
 test.each(["hospital", "issuer"] as const)(
   "PRIV-01 %s child receives only its own configuration",
