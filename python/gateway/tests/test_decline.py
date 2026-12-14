@@ -10,6 +10,8 @@ from privacy_support import assert_no_markers
 from test_invitations import delegation
 from test_invitations import env as env
 
+from svagrant_gateway.workflow import BRANCH_TERMINAL
+
 ATTENDANT_OPERATION = "issue_attendant_pass"
 
 
@@ -274,4 +276,19 @@ def test_AUTH_10_second_decline_is_a_conflict_and_changes_nothing(env):
     assert decline(env, ref).status_code == 200
     before = stores(env)
     assert decline(env, ref).status_code == 409
+    assert stores(env) == before
+
+
+@pytest.mark.parametrize("state", ["EXPIRED", "CANCELLED"])
+def test_AUTH_10_decline_on_finished_workflow_is_409(env, state):
+    workflow, ref = invited(env)
+    delegate_and_request_consent(env, workflow)
+    # No route stores a finished workflow beside an open branch, so set it directly.
+    parent = env.repo.workflows[UUID(workflow["workflow_id"])]
+    env.repo.workflows[parent.id] = replace(parent, state=state)
+    assert env.repo.operations[ref].state not in BRANCH_TERMINAL
+    before = stores(env)
+    response = decline(env, ref)
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "CONFLICT"
     assert stores(env) == before
