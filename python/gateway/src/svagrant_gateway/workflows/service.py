@@ -35,6 +35,13 @@ def cancel_workflow(
             or not any(b.state not in BRANCH_TERMINAL for b in branches)
         ):
             raise ApiError("CONFLICT")
+        if any(
+            grant.state in {"RESERVED", "CONSUMED"}
+            for branch in branches
+            if branch.state not in BRANCH_TERMINAL
+            for grant in tx.grants(branch.id)
+        ):
+            raise ApiError("CONFLICT")
         for branch in branches:
             if branch.state in BRANCH_TERMINAL:
                 continue
@@ -47,6 +54,21 @@ def cancel_workflow(
                 if grant.state == "PROPOSED":
                     tx.set_grant_state(
                         grant.id, move("grant", grant.state, "CANCELLED")
+                    )
+                elif grant.state == "ACTIVE":
+                    tx.set_grant_state(
+                        grant.id, move("grant", grant.state, "REVOKED"), ctx.now
+                    )
+                    tx.audit(
+                        EventType.GRANT_REVOKED,
+                        References(
+                            subject_ref=branch.subject_ref,
+                            agent_ref=agent.ref,
+                            workflow_id=workflow.id,
+                            operation_ref=branch.id,
+                            service_id=branch.service_id,
+                            grant_id=grant.id,
+                        ),
                     )
             tx.set_operation_state(branch.id, move("branch", branch.state, "CANCELLED"))
         tx.set_workflow_state(
