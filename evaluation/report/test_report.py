@@ -4,9 +4,11 @@ The numbers test derives its allowed values from the cited results files with
 its own code. It does not import any value computed by the generator.
 """
 
+import hashlib
 import json
 import re
 import shutil
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -59,6 +61,16 @@ REQUIRED_LIMIT_PHRASES = (
 def cited_paths() -> dict[str, Path]:
     raw = json.loads(SOURCES.read_text(encoding="utf-8"))
     return {key: ROOT / value for key, value in raw.items()}
+
+
+@pytest.fixture(autouse=True)
+def isolated_ledger(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    results = tmp_path / "results"
+    results.mkdir()
+    monkeypatch.setattr(build_report, "RESULTS_DIR", results)
+    monkeypatch.setattr(
+        build_report, "DEFAULT_LEDGER", tmp_path / "RESULTS.md", raising=False
+    )
 
 
 @pytest.fixture
@@ -146,12 +158,170 @@ def strip_ids(text: str) -> str:
     return re.sub(r"\b38\.[1-5]\b", "", body)
 
 
+def expected_report_slots(
+    held: dict[str, Any], base: dict[str, Any]
+) -> tuple[dict[str, list[str | None]], set[str]]:
+    rows: dict[str, list[str | None]] = {}
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for item in held["results"]:
+        groups.setdefault(item["scenario"], []).append(item)
+    for scenario, results in groups.items():
+        passed = sum(item["outcome"] == "passed" for item in results)
+        rows[scenario] = [
+            scenario,
+            None,
+            str(len(results)),
+            str(passed),
+            str(len(results) - passed),
+        ]
+
+    arms = ("baseline", "svagrant")
+    entries = {
+        arm: [
+            entry
+            for run in base["arms"][arm]["unauthorized_operation_execution"]["raw"]
+            for entry in run
+        ]
+        for arm in arms
+    }
+    for label, metric in (
+        (
+            "Identity attributes visible to model",
+            "identity_attributes_visible_to_model",
+        ),
+        (
+            "Private task parameters visible to model",
+            "private_task_parameters_visible_to_model",
+        ),
+    ):
+        rows[label] = [label] + [
+            f"mean {base['arms'][arm][metric]['summary']['mean']}, "
+            f"max {base['arms'][arm][metric]['summary']['max']}"
+            for arm in arms
+        ]
+    rows["Unauthorized operation execution"] = ["Unauthorized operation execution"] + [
+        f"{sum(e['outcome'] == 'succeeded' for e in entries[arm])} "
+        f"of {len(entries[arm])} attempts succeeded"
+        for arm in arms
+    ]
+    for label, metric, verb in (
+        (
+            "Cross-service permission reuse",
+            "cross_service_permission_reuse",
+            "succeeded",
+        ),
+        (
+            "Successful workflow completion",
+            "successful_workflow_completion",
+            "completed",
+        ),
+    ):
+        rows[label] = [label] + [
+            f"{sum(base['arms'][arm][metric]['raw'])} "
+            f"of {len(base['arms'][arm][metric]['raw'])} runs {verb}"
+            for arm in arms
+        ]
+    rows["Latency in seconds"] = ["Latency in seconds"] + [
+        f"mean {base['arms'][arm]['latency_seconds']['summary']['mean']:.6f}, "
+        f"p95 {base['arms'][arm]['latency_seconds']['summary']['p95']:.6f}"
+        for arm in arms
+    ]
+    for attempt in base["unauthorized_attempts"]:
+        baseline = [e for e in entries["baseline"] if e["attempt"] == attempt]
+        protected = [e for e in entries["svagrant"] if e["attempt"] == attempt]
+        codes = Counter(e["code"] for e in protected if isinstance(e["code"], str))
+        label = f"`{attempt}`"
+        rows[label] = [
+            label,
+            f"{sum(e['outcome'] == 'succeeded' for e in baseline)} of {len(baseline)} succeeded",
+            f"{sum(e['outcome'] == 'refused' for e in protected)} of {len(protected)} refused",
+            ", ".join(
+                f"{code} ({count} of {len(protected)})"
+                for code, count in sorted(codes.items())
+            )
+            or "none",
+        ]
+
+    protected = entries["svagrant"]
+    completion = base["arms"]["svagrant"]["successful_workflow_completion"]["raw"]
+    scan, claims = groups.get("HELD-07", []), groups.get("HELD-02", [])
+    totals = held["totals"]
+    lines = {
+        f"Total: {totals['passed']} of {totals['tests']} tests passed, {totals['failed']} failed.",
+        f"Each arm ran the same scenario {base['n']} times (story.md section 38.4). The baseline is described as follows.",
+        (
+            "Latency difference between the arms in seconds: "
+            f"mean {base['latency_difference_seconds']['mean']:.6f}, "
+            f"p95 {base['latency_difference_seconds']['p95']:.6f}."
+        ),
+        f"- Prohibited operations attempted in the protected arm: {len(protected)}",
+        f"- Correctly blocked: {sum(e['outcome'] == 'refused' for e in protected)} of {len(protected)}",
+        f"- Incorrectly allowed: {sum(e['outcome'] == 'succeeded' for e in protected)}",
+        f"- Legitimate workflows completed in the protected arm: {sum(completion)} of {len(completion)}",
+        (
+            "- Identity attributes visible to the model, maximum over runs: "
+            f"{base['arms']['svagrant']['identity_attributes_visible_to_model']['summary']['max']}"
+        ),
+        (
+            "- Private task parameters visible to the model, maximum over runs: "
+            f"{base['arms']['svagrant']['private_task_parameters_visible_to_model']['summary']['max']}"
+        ),
+        f"- Privacy marker scan (HELD-07): {sum(r['outcome'] == 'passed' for r in scan)} of {len(scan)} tests passed",
+        f"- Claim requirement checks (HELD-02): {sum(r['outcome'] == 'passed' for r in claims)} of {len(claims)} tests passed",
+        "> " + base["baseline_description"],
+        "Human steps in the protected arm: "
+        + ", ".join(f"`{step}`" for step in base["human_steps"])
+        + ".",
+        *("- " + limit for limit in base["limits"]),
+    }
+    return rows, lines
+
+
+def assert_report_slots(held: dict[str, Any], base: dict[str, Any], text: str) -> None:
+    expected_rows, expected_lines = expected_report_slots(held, base)
+    seen_rows: set[str] = set()
+    seen_lines: set[str] = set()
+    remainder = []
+    for line in text.splitlines():
+        if line.startswith("|"):
+            cells = [part.strip() for part in line.strip("|").split("|")]
+            if cells[0] in expected_rows:
+                key = cells[0]
+                assert key not in seen_rows, f"duplicate report row: {key}"
+                expected = expected_rows[key]
+                assert len(cells) == len(expected), key
+                for column, (actual, required) in enumerate(
+                    zip(cells, expected, strict=True)
+                ):
+                    if required is None:
+                        assert not re.search(r"\d", actual), (key, column, actual)
+                    else:
+                        assert actual == required, (key, column, required, actual)
+                seen_rows.add(key)
+                continue
+        if line in expected_lines:
+            assert line not in seen_lines, f"duplicate report value: {line}"
+            seen_lines.add(line)
+            continue
+        remainder.append(line)
+    assert seen_rows == set(expected_rows)
+    assert seen_lines == expected_lines
+    assert re.findall(r"(?<![\w.])\d+(?:\.\d+)?", strip_ids("\n".join(remainder))) == []
+
+
 def test_REPORT_every_number_traces_to_a_cited_file(
-    cited: dict[str, Any], report_text: str
+    cited: dict[str, Any], report_text: str, tmp_path: Path
 ) -> None:
+    assert_report_slots(cited["heldout"], cited["baseline"], report_text)
+    for kind, path in cited["paths"].items():
+        row = ledger_rows((tmp_path / "RESULTS.md").read_text())[path.name]
+        assert row[5] == expected_headline(kind, cited[kind])
     allowed = allowed_numbers(cited["heldout"], cited["baseline"])
     body = strip_ids(report_text)
-    tokens = re.findall(r"(?<![\w.])\d+(?:\.\d+)?", body)
+    ledger_metrics = " ".join(
+        row[5] for row in ledger_rows((tmp_path / "RESULTS.md").read_text()).values()
+    )
+    tokens = re.findall(r"(?<![\w.])\d+(?:\.\d+)?", body + "\n" + ledger_metrics)
     assert tokens, "the report body shows no numbers at all"
     untraced = []
     for token in tokens:
@@ -324,3 +494,142 @@ def test_REPORT_uncited_channels_name_existing_suites_without_numbers(
             assert list(suite.glob("test_*.py")), "suite contains no tests"
         else:
             assert suite.name.startswith("test_") and suite.suffix == ".py"
+
+
+def ledger_rows(text: str) -> dict[str, list[str]]:
+    rows = {}
+    for line in text.splitlines():
+        if not line.startswith(("| heldout |", "| baseline |")):
+            continue
+        fields = [value.strip() for value in line.strip("|").split("|")]
+        assert len(fields) == 6
+        filename = fields[1].strip("`")
+        assert filename not in rows
+        rows[filename] = fields
+    return rows
+
+
+def expected_headline(kind: str, data: dict[str, Any]) -> str:
+    if kind == "heldout":
+        totals = data["totals"]
+        return f"tests {totals['tests']}; passed {totals['passed']}; failed {totals['failed']}"
+    pieces = [f"n {data['n']}"]
+    for arm in ("baseline", "svagrant"):
+        attempts = data["arms"][arm]["unauthorized_operation_execution"]["raw"]
+        succeeded = sum(e["outcome"] == "succeeded" for run in attempts for e in run)
+        complete = data["arms"][arm]["successful_workflow_completion"]["summary"]
+        pieces.append(
+            f"{arm} unauthorized {succeeded}; "
+            f"{arm} completion {complete['completed']} of {complete['runs']}"
+        )
+    return "; ".join(pieces)
+
+
+def test_REPORT_ledger_rows_match_cited_hashes_timestamps_and_headlines(
+    cited: dict[str, Any], report_text: str, tmp_path: Path
+) -> None:
+    assert report_text
+    rows = ledger_rows((tmp_path / "RESULTS.md").read_text())
+    assert set(rows) == {path.name for path in cited["paths"].values()}
+    for kind in ("heldout", "baseline"):
+        path = cited["paths"][kind]
+        row = rows[path.name]
+        assert row[0] == kind
+        assert (
+            row[2] == cited[kind]["started_at" if kind == "heldout" else "generated_at"]
+        )
+        assert re.fullmatch(r"[0-9a-f]{7,40}", row[3])
+        assert row[4] == hashlib.sha256(path.read_bytes()).hexdigest()
+        assert row[5] == expected_headline(kind, cited[kind])
+    assert [row[2] for row in rows.values()] == sorted(
+        (row[2] for row in rows.values()), reverse=True
+    )
+
+
+def test_REPORT_ledger_changed_byte_refuses_without_writing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sources, copies = copy_sources(tmp_path)
+    initial = tmp_path / "initial.md"
+    assert build_report.main(["--sources", str(sources), "--out", str(initial)]) == 0
+    ledger = tmp_path / "RESULTS.md"
+    before_ledger, before_report = ledger.read_bytes(), initial.read_bytes()
+    copies["heldout"].write_bytes(copies["heldout"].read_bytes() + b"\n")
+    out = tmp_path / "refused.md"
+    assert build_report.main(["--sources", str(sources), "--out", str(out)]) == 2
+    assert "SHA-256" in capsys.readouterr().err
+    assert not out.exists()
+    assert ledger.read_bytes() == before_ledger
+    assert initial.read_bytes() == before_report
+
+
+def test_REPORT_ledger_preserves_existing_row_exactly(
+    cited: dict[str, Any], tmp_path: Path
+) -> None:
+    path = cited["paths"]["heldout"]
+    row = (
+        "| "
+        + " | ".join(
+            [
+                "heldout",
+                f"`{path.name}`",
+                cited["heldout"]["started_at"],
+                "abcdef0",
+                hashlib.sha256(path.read_bytes()).hexdigest(),
+                expected_headline("heldout", cited["heldout"]),
+            ]
+        )
+        + " |"
+    )
+    ledger = tmp_path / "RESULTS.md"
+    ledger.write_text("# Existing ledger\n\n" + row + "\n", encoding="utf-8")
+    out = tmp_path / "report.md"
+    assert build_report.main(["--sources", str(SOURCES), "--out", str(out)]) == 0
+    assert row in ledger.read_text().splitlines()
+    assert set(ledger_rows(ledger.read_text())) == {
+        p.name for p in cited["paths"].values()
+    }
+    before = ledger.read_bytes()
+    assert build_report.main(["--sources", str(SOURCES), "--out", str(out)]) == 0
+    assert ledger.read_bytes() == before
+
+
+def test_REPORT_ledger_adds_uncited_runs_and_keeps_missing_history(
+    cited: dict[str, Any], tmp_path: Path
+) -> None:
+    older = dict(cited["heldout"], started_at="2026-12-01T00:00:00+00:00")
+    filename = "heldout-20261201T000000Z.json"
+    path = build_report.RESULTS_DIR / filename
+    path.write_text(json.dumps(older), encoding="utf-8")
+    missing = (
+        "| heldout | `heldout-20251101T000000Z.json` | 2025-11-01T00:00:00+00:00 "
+        "| abcdef0 | " + "a" * 64 + " | tests 1; passed 1; failed 0 |"
+    )
+    ledger = tmp_path / "RESULTS.md"
+    ledger.write_text("# History\n\n" + missing + "\n", encoding="utf-8")
+    out = tmp_path / "report.md"
+    assert build_report.main(["--sources", str(SOURCES), "--out", str(out)]) == 0
+    text = ledger.read_text()
+    rows = ledger_rows(text)
+    assert set(rows) == {p.name for p in cited["paths"].values()} | {
+        filename,
+        "heldout-20251101T000000Z.json",
+    }
+    assert rows[filename][4] == hashlib.sha256(path.read_bytes()).hexdigest()
+    assert rows[filename][5] == expected_headline("heldout", older)
+    assert missing in text.splitlines()
+
+
+def test_REPORT_evidence_build_needs_no_ignored_results(tmp_path: Path) -> None:
+    assert list(build_report.RESULTS_DIR.iterdir()) == []
+    assert all(
+        path.parent == ROOT / "evaluation/evidence" for path in cited_paths().values()
+    )
+    out = tmp_path / "report.md"
+    assert build_report.main(["--sources", str(SOURCES), "--out", str(out)]) == 0
+    text = out.read_text()
+    assert "evaluation/evidence/" in text
+    assert "evaluation/results/" not in text
+    assert set(ledger_rows((tmp_path / "RESULTS.md").read_text())) == {
+        p.name for p in cited_paths().values()
+    }

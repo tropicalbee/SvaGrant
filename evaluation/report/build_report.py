@@ -1,4 +1,4 @@
-"""Builds docs/evaluation-report.md from two stored results files.
+"""Builds evaluation/REPORT.md and the append-only evaluation/RESULTS.md ledger.
 
 Every number in the report is read from a cited results file or computed from
 one (a count, a sum, a rate shown as count over total). The prose is fixed text.
@@ -10,17 +10,22 @@ Exit codes: 0 report written, 2 refused (nothing written).
 """
 
 import argparse
+import hashlib
 import json
 import re
+import subprocess
 import sys
 from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 RESULTS_DIR = ROOT / "evaluation" / "results"
 DEFAULT_SOURCES = ROOT / "evaluation" / "report" / "sources.json"
-DEFAULT_OUT = ROOT / "docs" / "evaluation-report.md"
+DEFAULT_OUT = ROOT / "evaluation" / "REPORT.md"
+DEFAULT_LEDGER = ROOT / "evaluation" / "RESULTS.md"
 
 TABLE_START = "<!-- cited-files:start -->"
 TABLE_END = "<!-- cited-files:end -->"
@@ -102,6 +107,147 @@ class ReportError(Exception):
     """The report cannot be built honestly; nothing is written."""
 
 
+@dataclass(frozen=True)
+class LedgerRow:
+    timestamp: datetime
+    digest: str
+    text: str
+
+
+def run_time(value: str) -> datetime:
+    try:
+        timestamp = datetime.fromisoformat(value)
+        if timestamp.utcoffset() is None:
+            raise ValueError
+        return timestamp
+    except ValueError as error:
+        raise ReportError("run timestamp must include a timezone") from error
+
+
+def read_ledger(path: Path) -> dict[str, LedgerRow]:
+    if not path.exists():
+        return {}
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise ReportError(f"cannot read ledger {path}") from error
+    rows: dict[str, LedgerRow] = {}
+    for line in text.splitlines():
+        if not line.startswith("|"):
+            continue
+        fields = [part.strip() for part in line.strip("|").split("|")]
+        if fields[0] == "Kind" or all(re.fullmatch(r":?-+:?", part) for part in fields):
+            continue
+        if len(fields) != 6:
+            raise ReportError("malformed ledger row")
+        kind, filename, timestamp, commit, digest, _headline = fields
+        name = filename.strip("`")
+        if (
+            kind not in {"heldout", "baseline"}
+            or not re.fullmatch(rf"{kind}-[A-Za-z0-9_.-]+\.json", name)
+            or not re.fullmatch(r"[0-9a-f]{7,40}", commit)
+            or not re.fullmatch(r"[0-9a-f]{64}", digest)
+            or name in rows
+        ):
+            raise ReportError("malformed or duplicate ledger row")
+        rows[name] = LedgerRow(run_time(timestamp), digest, line)
+    return rows
+
+
+def current_commit() -> str:
+    """Record HEAD with the repository's permitted read-only Git command."""
+    try:
+        result = subprocess.run(
+            ["git", "show", "-s", "--format=%h", "HEAD"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise ReportError("cannot read current Git commit") from error
+    commit = result.stdout.strip()
+    if not re.fullmatch(r"[0-9a-f]{7,40}", commit):
+        raise ReportError("invalid current Git commit")
+    return commit
+
+
+def headline(kind: str, data: dict[str, Any]) -> tuple[str, str]:
+    if kind == "heldout":
+        validate_heldout(data)
+        totals = data["totals"]
+        return data["started_at"], (
+            f"tests {totals['tests']}; passed {totals['passed']}; failed {totals['failed']}"
+        )
+    validate_baseline(data)
+    pieces = [f"n {data['n']}"]
+    for arm in ARM_NAMES:
+        values = data["arms"][arm]
+        succeeded = sum(
+            values["unauthorized_operation_execution"]["summary"]["succeeded_per_run"]
+        )
+        completion = values["successful_workflow_completion"]["summary"]
+        pieces.append(
+            f"{arm} unauthorized {succeeded}; "
+            f"{arm} completion {completion['completed']} of {completion['runs']}"
+        )
+    return data["generated_at"], "; ".join(pieces)
+
+
+def build_ledger(paths: dict[str, Path], ledger_path: Path) -> str:
+    rows = read_ledger(ledger_path)
+    files = list(paths.items()) + [
+        (kind, path)
+        for kind in ("heldout", "baseline")
+        for path in sorted(RESULTS_DIR.glob(f"{kind}-*.json"))
+    ]
+    commit = None
+    for kind, path in files:
+        text, data = load_results(path)
+        scan_for_private_values(f"results file {path.name}", text)
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        existing = rows.get(path.name)
+        if existing is not None:
+            if existing.digest != digest:
+                raise ReportError(f"SHA-256 mismatch for listed run {path.name}")
+            continue
+        timestamp, metrics = headline(kind, data)
+        commit = commit or current_commit()
+        line = f"| {kind} | `{path.name}` | {timestamp} | {commit} | {digest} | {metrics} |"
+        rows[path.name] = LedgerRow(run_time(timestamp), digest, line)
+    lines = [
+        "# Evaluation run ledger",
+        "",
+        (
+            "Each row records a stored run. Existing rows are preserved, including when "
+            "a local run file is no longer available. A present file must match its digest."
+        ),
+        "",
+        (
+            "The commit identifies HEAD when the row was first recorded, not the commit "
+            "at which the measurement ran. It does not identify uncommitted changes."
+        ),
+        "",
+        (
+            "Cited evidence is preserved in `evaluation/evidence/`; other run files stay "
+            "in the ignored local `evaluation/results/` folder."
+        ),
+        "",
+        "| Kind | File | Run timestamp | Recorded at commit | SHA-256 | Headline numbers |",
+        "|---|---|---|---|---|---|",
+        *(
+            row.text
+            for _name, row in sorted(
+                rows.items(),
+                key=lambda item: (item[1].timestamp, item[0]),
+                reverse=True,
+            )
+        ),
+        "",
+    ]
+    return "\n".join(lines)
+
+
 def newest(pattern: str) -> Path:
     found = sorted(RESULTS_DIR.glob(pattern))
     if not found:
@@ -118,11 +264,10 @@ def relative(path: Path) -> str:
 
 def load_sources(sources_path: Path) -> dict[str, Path]:
     if not sources_path.exists():
-        chosen = {
-            "heldout": relative(newest("heldout-*.json")),
-            "baseline": relative(newest("baseline-*.json")),
+        return {
+            "heldout": newest("heldout-*.json"),
+            "baseline": newest("baseline-*.json"),
         }
-        sources_path.write_text(json.dumps(chosen, indent=2) + "\n", encoding="utf-8")
     try:
         raw = json.loads(sources_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
@@ -333,8 +478,8 @@ def build(heldout_path: Path, baseline_path: Path) -> str:
     add(TABLE_END)
     add("")
     add(
-        "The results files are not committed. If a cited file is missing, the "
-        "generator stops and writes nothing."
+        "The cited files are preserved in the repository's evidence folder. "
+        "If a cited file is missing, the generator stops and writes nothing."
     )
     add("")
 
@@ -590,16 +735,28 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--sources", type=Path, default=DEFAULT_SOURCES)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    parser.add_argument("--ledger", type=Path, default=DEFAULT_LEDGER)
     args = parser.parse_args(argv)
     try:
         paths = load_sources(args.sources)
         text = build(paths["heldout"], paths["baseline"])
-    except ReportError as error:
+        ledger = build_ledger(paths, args.ledger)
+    except (ReportError, OSError, ValueError) as error:
         print(f"report refused: {error}", file=sys.stderr)
         return 2
+    if not args.sources.exists():
+        args.sources.parent.mkdir(parents=True, exist_ok=True)
+        args.sources.write_text(
+            json.dumps({kind: relative(path) for kind, path in paths.items()}, indent=2)
+            + "\n",
+            encoding="utf-8",
+        )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(text, encoding="utf-8", newline="\n")
+    args.ledger.parent.mkdir(parents=True, exist_ok=True)
+    args.ledger.write_text(ledger, encoding="utf-8", newline="\n")
     print(f"wrote {relative(args.out)}")
+    print(f"wrote {relative(args.ledger)}")
     return 0
 
 

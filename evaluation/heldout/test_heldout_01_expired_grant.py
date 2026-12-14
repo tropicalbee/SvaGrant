@@ -4,18 +4,13 @@ from datetime import timedelta
 from uuid import UUID
 
 PAST_EXPIRY = timedelta(seconds=1000)
-ALLOWED_AFTER_EXPIRY = {
-    "CONSENT_EXPIRED",
-    "CONSENT_REQUIRED",
-    "GRANT_REQUIRED",
-    "GRANT_REVOKED",
-}
 
 
 def test_HELD_01_expired_grant_with_pending_consent_is_refused_everywhere(env):
     """Expected: after the delegation grant expires while consent is pending
     (api-reference.md Delegations and Consents; ADR-016), the wallet decision is
-    refused CONSENT_EXPIRED, a receipt is refused, execute is refused, no
+    refused CONSENT_EXPIRED, a receipt is refused CONSENT_REQUIRED, execute is
+    refused GRANT_REQUIRED, no
     execution row or service call exists, and the grant is never active again."""
     pending_workflow, pending = env.consent()
     receipt_workflow, receipt_consent, claims = env.prepared(receipt=False)
@@ -30,13 +25,13 @@ def test_HELD_01_expired_grant_with_pending_consent_is_refused_everywhere(env):
     claims["exp"] = claims["iat"] + 300
     receipt = env.receipt(claims)
     assert receipt.status_code in range(400, 500), receipt.text
-    assert receipt.json()["error"]["code"] in ALLOWED_AFTER_EXPIRY
+    assert receipt.json()["error"]["code"] == "CONSENT_REQUIRED"
     assert env.data.repository.receipt_rows == {}
 
     for workflow in (pending_workflow, receipt_workflow):
         refused = env.execute(workflow)
         assert refused.status_code in range(400, 500), refused.text
-        assert refused.json()["error"]["code"] in ALLOWED_AFTER_EXPIRY
+        assert refused.json()["error"]["code"] == "GRANT_REQUIRED"
     assert env.data.repository.execution_rows == {}
     assert env.data.service.calls == []
 
