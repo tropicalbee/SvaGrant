@@ -378,7 +378,12 @@ def test_AGENT_06_tool_inventory_and_schemas_remain_closed():
         "get_pending_actions",
     }
     schemas = tool_schemas()
-    assert set(ARGUMENTS) == expected
+    assert set(ARGUMENTS) == expected | {
+        "invite_participant",
+        "cancel_workflow",
+        "get_private_input_link",
+        "request_operation_approval",
+    }
     assert {item["function"]["name"] for item in schemas} == expected
     assert len(schemas) == 12
     assert all(

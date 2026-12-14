@@ -34,7 +34,7 @@ from .schemas import (
     WalletConsentView,
     consent_fields,
 )
-from .verifier import ChallengeRequest, VerifierError
+from .verifier import ChallengeRequest, VerifierError, check_cross_device
 
 REQUESTABLE_BRANCH_STATES = frozenset({"ACTIVE", "AWAITING_CONSENT"})
 LIVE_CONSENT_STATES = frozenset({"PENDING", "APPROVED"})
@@ -451,18 +451,19 @@ def _commit_decision(
             is None
         ):
             raise ApiError("GRANT_REQUIRED")
+        request = ChallengeRequest(
+            challenge_ref=consent.verifier_challenge_ref,
+            consent_request_id=consent.id,
+            verification_request_id=verification.id,
+            workflow_id=consent.workflow_id,
+            operation=consent.operation,
+            policy_version=consent.policy_version,
+            required_claims=consent.claims,
+            cross_device=body.cross_device,
+        )
         try:
             challenge = ctx.verifier.create_challenge(
-                ctx.registry.private(consent.service_id),
-                ChallengeRequest(
-                    challenge_ref=consent.verifier_challenge_ref,
-                    consent_request_id=consent.id,
-                    verification_request_id=verification.id,
-                    workflow_id=consent.workflow_id,
-                    operation=consent.operation,
-                    policy_version=consent.policy_version,
-                    required_claims=consent.claims,
-                ),
+                ctx.registry.private(consent.service_id), request
             )
         except (VerifierError, KeyError):
             raise ApiError("INTERNAL_ERROR") from None
@@ -473,6 +474,12 @@ def _commit_decision(
             or not ctx.now < challenge.expires_at <= consent.expires_at
         ):
             raise ApiError("INTERNAL_ERROR")
+        try:
+            check_cross_device(
+                ctx.registry.private(consent.service_id), request, challenge
+            )
+        except (VerifierError, KeyError):
+            raise ApiError("INTERNAL_ERROR") from None
     target = move("consent", "PENDING", body.decision)
     tx.set_consent_state(consent.id, target)
     tx.add_event(
@@ -517,4 +524,7 @@ def _commit_decision(
         nonce=challenge.nonce,
         audience=challenge.audience,
         expires_at=challenge.expires_at,
+        request_uri=challenge.request_uri,
+        openid4vp_uri=challenge.openid4vp_uri,
+        state=challenge.state,
     )

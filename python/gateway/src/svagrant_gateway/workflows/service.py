@@ -12,10 +12,94 @@ from svagrant_gateway.delegation.records import (
     OperationRecord,
     WorkflowRecord,
 )
-from svagrant_gateway.delegation.rules import displayed_workflow_state
+from svagrant_gateway.delegation.rules import displayed_workflow_state, move
+from svagrant_gateway.execution.service import ExecutionContext
 from svagrant_gateway.registry.errors import ApiError
+from svagrant_gateway.workflow import BRANCH_TERMINAL
 
 from .schemas import WorkflowCreate, WorkflowResponse, workflow_response
+
+
+def cancel_workflow(
+    ctx: ExecutionContext, agent: AgentPrincipal, workflow_id: UUID
+) -> UUID:
+    with ctx.repository.transaction() as tx:
+        workflow = tx.workflow(workflow_id, lock=True)
+        if workflow is None or workflow.agent_ref != agent.ref:
+            raise ApiError("NOT_FOUND")
+        branches = tx.operations(workflow_id)
+        if (
+            workflow.state
+            in {"COMPLETED", "PARTIALLY_COMPLETED", "FAILED", "EXPIRED", "CANCELLED"}
+            or any(b.state in {"EXECUTING", "UNKNOWN", "COMPLETED"} for b in branches)
+            or not any(b.state not in BRANCH_TERMINAL for b in branches)
+        ):
+            raise ApiError("CONFLICT")
+        for branch in branches:
+            if branch.state in BRANCH_TERMINAL:
+                continue
+            for consent in tx.consents_for_operation(branch.id):
+                if consent.state == "PENDING":
+                    tx.set_consent_state(
+                        consent.id, move("consent", consent.state, "CANCELLED")
+                    )
+            for grant in tx.grants(branch.id):
+                if grant.state == "PROPOSED":
+                    tx.set_grant_state(
+                        grant.id, move("grant", grant.state, "CANCELLED")
+                    )
+            tx.set_operation_state(branch.id, move("branch", branch.state, "CANCELLED"))
+        tx.set_workflow_state(
+            workflow_id, move("workflow", workflow.state, "CANCELLED")
+        )
+        # Reads derive the parent from branches, including unchanged terminal ones.
+        tx.audit(
+            EventType.WORKFLOW_CANCELLED,
+            References(
+                subject_ref=workflow.owner_ref,
+                agent_ref=agent.ref,
+                workflow_id=workflow_id,
+            ),
+        )
+    return workflow_id
+
+
+def private_input_link(
+    ctx: ExecutionContext, agent: AgentPrincipal, workflow_id: UUID, operation: str
+) -> dict:
+    with ctx.repository.transaction() as tx:
+        workflow = tx.workflow(workflow_id)
+        if workflow is None or workflow.agent_ref != agent.ref:
+            raise ApiError("NOT_FOUND")
+        branch = next(
+            (b for b in tx.operations(workflow_id) if b.operation == operation), None
+        )
+        if branch is None:
+            raise ApiError("NOT_FOUND")
+        service = ctx.registry.private(branch.service_id)
+        if service.private_input_url is None:
+            raise ApiError("NOT_FOUND")
+        if (
+            workflow.state != "ACTIVE"
+            or workflow.expires_at <= ctx.now
+            or not any(
+                g.grant_type == "WORKFLOW_DELEGATION"
+                and g.state == "ACTIVE"
+                and g.expires_at > ctx.now
+                and g.agent_ref == agent.ref
+                and g.subject_ref == branch.subject_ref
+                and g.policy_version == branch.policy_version
+                and g.service_id == branch.service_id
+                and g.operation == branch.operation
+                for g in tx.grants(branch.id)
+            )
+        ):
+            raise ApiError("GRANT_REQUIRED")
+    return {
+        "workflow_id": str(workflow_id),
+        "operation": operation,
+        "input_url": service.private_input_url,
+    }
 
 
 def planned_operation(

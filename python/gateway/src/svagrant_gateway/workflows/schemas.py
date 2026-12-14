@@ -16,6 +16,16 @@ class WorkflowCreate(BaseModel):
     operation: Name
 
 
+class CancelBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class InputLinkResponse(BaseModel):
+    workflow_id: UUID
+    operation: str
+    input_url: str
+
+
 class OperationResponse(BaseModel):
     operation_ref: UUID
     service_id: str

@@ -136,6 +136,7 @@ class ServiceRecord(BaseModel):
     accepted_issuers: tuple[Bounded, ...] = Field(min_length=1)
 
     trusted_origin: Bounded
+    private_input_url: Bounded | None = None
     verification_endpoint: Bounded
     execution_endpoint: Bounded
     status_endpoint: Bounded
@@ -195,4 +196,31 @@ class ServiceRecord(BaseModel):
         host = urlsplit(self.trusted_origin).hostname or ""
         if host != self.domain and not host.endswith("." + self.domain):
             raise ValueError("Origin outside registered domain")
+        if self.private_input_url is not None:
+            value = self.private_input_url
+            parsed = urlsplit(value)
+            origin = urlsplit(self.trusted_origin)
+            local = parsed.hostname in {"localhost", "127.0.0.1", "::1"} or bool(
+                parsed.hostname and parsed.hostname.endswith(".localhost")
+            )
+            if (
+                not parsed.hostname
+                or not (parsed.scheme == "https" or (parsed.scheme == "http" and local))
+                or parsed.username
+                or parsed.password
+                or "?" in value
+                or "#" in value
+                or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value)
+                or (
+                    parsed.scheme,
+                    parsed.hostname,
+                    parsed.port or (443 if parsed.scheme == "https" else 80),
+                )
+                != (
+                    origin.scheme,
+                    origin.hostname,
+                    origin.port or (443 if origin.scheme == "https" else 80),
+                )
+            ):
+                raise ValueError("Invalid private input URL")
         return self

@@ -46,7 +46,7 @@ def test_PRIV_05_cli_serves_sdk_and_closes_on_input_eof(
 
     monkeypatch.setattr(cli, "stdio_server", memory_stdio)
     assert cli.main([], transport=httpx.MockTransport(FakeGateway().handle)) == 0
-    assert len(names) == 9
+    assert len(names) == 13
     output = capsys.readouterr()
     assert output.out == "" and output.err == ""
 

@@ -13,15 +13,46 @@ from svagrant_gateway.auth import (
 )
 from svagrant_gateway.delegation.context import context, idempotency_key
 from svagrant_gateway.delegation.idempotency import run_idempotent
+from svagrant_gateway.execution.routes import context as execution_context
 
-from .schemas import WorkflowCreate, WorkflowResponse
-from .service import create_workflow, read_workflow
+from .schemas import CancelBody, InputLinkResponse, WorkflowCreate, WorkflowResponse
+from .service import cancel_workflow, create_workflow, private_input_link, read_workflow
 
 Agent = Annotated[AgentPrincipal, Depends(agent_principal)]
 Citizen = Annotated[CitizenPrincipal, Depends(citizen_principal)]
 
 
 def install_workflow_routes(app: FastAPI) -> None:
+    @app.post("/api/v1/workflows/{workflow_id}/cancel", response_model=WorkflowResponse)
+    def cancel(
+        workflow_id: UUID,
+        body: CancelBody,
+        request: Request,
+        agent: Agent,
+        key: Annotated[UUID, Depends(idempotency_key)],
+    ) -> WorkflowResponse:
+        ctx = context(request)
+        return run_idempotent(
+            ctx.idempotency,
+            agent.ref,
+            f"workflows.cancel.{workflow_id}",
+            key,
+            body,
+            lambda: cancel_workflow(execution_context(request), agent, workflow_id),
+            lambda ref: read_workflow(ctx, agent, ref),
+        )
+
+    @app.get(
+        "/api/v1/workflows/{workflow_id}/private-input-link",
+        response_model=InputLinkResponse,
+    )
+    def input_link(
+        workflow_id: UUID, operation: str, request: Request, agent: Agent
+    ) -> dict:
+        return private_input_link(
+            execution_context(request), agent, workflow_id, operation
+        )
+
     @app.post("/api/v1/workflows", status_code=201, response_model=WorkflowResponse)
     def create(
         body: WorkflowCreate,

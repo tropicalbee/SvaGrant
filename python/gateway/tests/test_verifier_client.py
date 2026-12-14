@@ -2,6 +2,7 @@
 
 import io
 import json
+import urllib.parse
 import urllib.request
 from datetime import UTC, datetime, timedelta
 from http.client import HTTPMessage
@@ -65,7 +66,11 @@ def good(**changes: object) -> Reply:
 
 
 def call(
-    http: FakeHttp, *, credentials: dict | None = None, endpoint: str | None = None
+    http: FakeHttp,
+    *,
+    credentials: dict | None = None,
+    endpoint: str | None = None,
+    cross_device: bool = False,
 ):
     service = load_registry(ROOT / "registry/services").private("demo-hospital")
     if endpoint is not None:
@@ -83,6 +88,7 @@ def call(
             operation="book_appointment",
             policy_version="1.0.0",
             required_claims=("date_of_birth", "full_name"),
+            cross_device=cross_device,
         ),
     )
 
@@ -204,3 +210,58 @@ def test_CONS_06_missing_or_malformed_credential_sends_nothing(
     with pytest.raises(VerifierError):
         call(http, credentials=credentials)
     assert http.requests == []
+
+
+REQUEST_URI = "http://hospital.svagrant.localhost/oid4vp/requests/" + "r" * 43
+LINK = "openid4vp://?client_id=demo-hospital&request_uri=" + urllib.parse.quote(
+    REQUEST_URI, safe=""
+)
+STATE = "s" * 43
+
+
+def cross(**changes: object) -> Reply:
+    fields = {"request_uri": REQUEST_URI, "openid4vp_uri": LINK, "state": STATE}
+    return good(**(fields | changes))
+
+
+def test_VC_01_U3_cross_device_is_requested_and_the_fields_are_returned() -> None:
+    http = FakeHttp(cross())
+    challenge = call(http, cross_device=True)
+    assert json.loads(http.requests[0].data)["cross_device"] is True
+    assert (challenge.request_uri, challenge.openid4vp_uri, challenge.state) == (
+        REQUEST_URI,
+        LINK,
+        STATE,
+    )
+
+
+def test_VC_08_U3_default_request_has_no_flag_and_no_fields() -> None:
+    http = FakeHttp(good())
+    challenge = call(http)
+    assert "cross_device" not in json.loads(http.requests[0].data)
+    assert (challenge.request_uri, challenge.openid4vp_uri, challenge.state) == (
+        None,
+        None,
+        None,
+    )
+
+
+@pytest.mark.parametrize(
+    ("reply", "asked"),
+    [
+        (good(), True),
+        (cross(state=None), True),
+        (cross(request_uri=None), True),
+        (cross(openid4vp_uri=None), True),
+        (cross(request_uri="https://other.test/oid4vp/requests/x"), True),
+        (cross(state="short"), True),
+        (cross(extra="x"), True),
+        (cross(), False),
+        (good(state=STATE), False),
+    ],
+)
+def test_VC_04_U3_cross_device_fields_must_match_the_ask(
+    reply: Reply, asked: bool
+) -> None:
+    with pytest.raises(VerifierError):
+        call(FakeHttp(reply), cross_device=asked)

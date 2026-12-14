@@ -35,6 +35,10 @@ NAMES = {
     "get_workflow_status",
     "get_pending_actions",
     "execute_authorized_operation",
+    "invite_participant",
+    "cancel_pending_workflow",
+    "get_private_input_link",
+    "request_operation_authorization",
 }
 FORBIDDEN = [
     "get_full_identity_document",
@@ -126,7 +130,13 @@ async def test_PRIV_02_every_tool_uses_shared_projection(
             assert "TEST_PRIVATE_" not in serialized
             assert all(value not in serialized for value in forbidden)
             assert data(result)
-    assert len(fake.requests) == len(NAMES)
+    assert len(fake.requests) == len(calls)
+    assert {name for name, _ in calls} | {
+        "invite_participant",
+        "cancel_pending_workflow",
+        "get_private_input_link",
+        "request_operation_authorization",
+    } == NAMES
     assert all(
         request.headers["authorization"] == "Bearer " + TOKEN
         for request in fake.requests
@@ -189,6 +199,7 @@ async def test_PRIV_05_tool_annotations_describe_reads_and_execution(
     gateway: Gateway, fake: FakeGateway
 ) -> None:
     reads = {
+        "get_private_input_link",
         "discover_services",
         "get_service_requirements",
         "get_alternative_methods",
@@ -206,6 +217,8 @@ async def test_PRIV_05_tool_annotations_describe_reads_and_execution(
         assert execution.destructive_hint is True
         assert execution.idempotent_hint is False
         writes = {
+            "invite_participant",
+            "request_operation_authorization",
             "create_workflow",
             "request_delegation",
             "request_identity_verification",
@@ -216,7 +229,15 @@ async def test_PRIV_05_tool_annotations_describe_reads_and_execution(
             assert hints.read_only_hint is False
             assert hints.destructive_hint is False
             assert hints.idempotent_hint is False
-        assert set(tools) == reads | writes | {"execute_authorized_operation"}
+        cancel = tools["cancel_pending_workflow"].annotations
+        assert cancel is not None
+        assert cancel.read_only_hint is False
+        assert cancel.destructive_hint is True
+        assert cancel.idempotent_hint is False
+        assert set(tools) == reads | writes | {
+            "execute_authorized_operation",
+            "cancel_pending_workflow",
+        }
         assert all(tool.annotations is not None for tool in tools.values())
         assert fake.requests == []
 

@@ -24,7 +24,7 @@ STATES = frozenset(
     "EXECUTING COMPLETED PARTIALLY_COMPLETED CANCELLED FAILED EXPIRED "
     "PROPOSED REVOKED RESERVED CONSUMED PENDING APPROVED REJECTED SUPERSEDED "
     "NOT_STARTED REQUEST_CREATED AWAITING_PRESENTATION PRESENTATION_RECEIVED "
-    "VERIFIED AUTHORIZED IN_PROGRESS SUCCEEDED UNKNOWN".split()
+    "VERIFIED AUTHORIZED IN_PROGRESS SUCCEEDED UNKNOWN PENDING_OWNER_APPROVAL".split()
 )
 CODES = frozenset(
     "VALIDATION_ERROR UNAUTHENTICATED FORBIDDEN NOT_FOUND METHOD_NOT_ALLOWED "
@@ -77,6 +77,11 @@ class Operation(Workflow):
     operation: Literal["book_appointment"]
 
 
+class Invite(Workflow):
+    service_id: ServiceName
+    operation: OperationName
+
+
 class Consent(Arguments):
     request_id: UUID
 
@@ -103,6 +108,15 @@ ARGUMENTS: dict[str, type[Arguments]] = {
     "wait_for_human": Wait,
     "get_pending_actions": Workflow,
 }
+LOOP_TOOLS = frozenset(ARGUMENTS)
+ARGUMENTS.update(
+    {
+        "invite_participant": Invite,
+        "cancel_workflow": Workflow,
+        "get_private_input_link": Operation,
+        "request_operation_approval": Operation,
+    }
+)
 
 
 def tool_schemas() -> list[dict[str, Any]]:
@@ -117,6 +131,7 @@ def tool_schemas() -> list[dict[str, Any]]:
             },
         }
         for name, model in ARGUMENTS.items()
+        if name in LOOP_TOOLS
     ]
 
 
@@ -151,6 +166,44 @@ class GrantView(View):
     grant_id: UUID
     workflow_id: UUID
     status: str
+
+
+class InvitationView(View):
+    invitation_id: UUID
+    status: str
+    expires_at: datetime
+
+
+def validate_input_url(value: str) -> str:
+    url = urlsplit(value)
+    local = url.hostname in {"localhost", "127.0.0.1", "::1"} or bool(
+        url.hostname and url.hostname.endswith((".localhost", ".test"))
+    )
+    if (
+        not url.hostname
+        or not (url.scheme == "https" or (url.scheme == "http" and local))
+        or url.username
+        or url.password
+        or "?" in value
+        or "#" in value
+        or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value)
+    ):
+        raise ValueError("Invalid private input URL")
+    _ = url.port
+    return value
+
+
+class InputLinkView(View):
+    workflow_id: UUID
+    operation: Literal["book_appointment"]
+    input_url: str
+
+
+class ApprovalRequestView(View):
+    workflow_id: UUID
+    operation_ref: UUID
+    operation: Literal["book_appointment"]
+    state: Literal["AWAITING_OPERATION_APPROVAL"]
 
 
 class ConsentView(View):
@@ -238,6 +291,10 @@ VIEWS: dict[str, type[View]] = {
     "get_consent": ConsentView,
     "execute_operation": ExecutionView,
     "reconcile_operation": ExecutionView,
+    "invite_participant": InvitationView,
+    "cancel_workflow": WorkflowView,
+    "get_private_input_link": InputLinkView,
+    "request_operation_approval": ApprovalRequestView,
 }
 
 
@@ -259,6 +316,7 @@ def project(value: dict[str, Any], *, public: bool = False) -> dict[str, Any]:
             "request_id",
             "execution_id",
             "operation_ref",
+            "invitation_id",
         }:
             try:
                 result[key] = str(UUID(item))
@@ -274,8 +332,10 @@ def project(value: dict[str, Any], *, public: bool = False) -> dict[str, Any]:
             result[key] = [claim if claim in CLAIMS else "[redacted]" for claim in item]
         elif key == "operations":
             result[key] = [project(branch) for branch in item]
-        elif key == "updated_at":
+        elif key in {"updated_at", "expires_at"}:
             result[key] = item
+        elif key == "input_url":
+            result[key] = validate_input_url(item)
     return result
 
 
@@ -345,7 +405,7 @@ class Gateway:
         workflow = data.get("workflow_id")
         if not isinstance(workflow, str):
             return
-        if name in {"create_workflow", "get_workflow"}:
+        if name in {"create_workflow", "get_workflow", "cancel_workflow"}:
             branches = [
                 branch
                 for branch in data.get("operations", [])
@@ -384,6 +444,8 @@ class Gateway:
             for key in ("workflow_id", "request_id", "execution_id")
             if key in args
         }
+        if name == "invite_participant":
+            response_refs = {}
         if name == "wait_for_human":
             return error_result("VALIDATION_ERROR")
         if name == "execute_operation" and (
@@ -425,6 +487,18 @@ class Gateway:
             path = "/api/v1/operations/execute"
         elif name == "get_workflow":
             path, method = f"/api/v1/workflows/{args['workflow_id']}", "GET"
+        elif name == "invite_participant":
+            path = f"/api/v1/workflows/{args.pop('workflow_id')}/invitations"
+        elif name == "cancel_workflow":
+            path = f"/api/v1/workflows/{args.pop('workflow_id')}/cancel"
+        elif name == "get_private_input_link":
+            path, method = (
+                f"/api/v1/workflows/{args['workflow_id']}/private-input-link",
+                "GET",
+            )
+            params = {"operation": args["operation"]}
+        elif name == "request_operation_approval":
+            path = "/api/v1/operations/request-authorization"
         elif name == "get_consent":
             path, method = f"/api/v1/consents/{args['request_id']}", "GET"
         elif name == "reconcile_operation":
@@ -470,6 +544,8 @@ class Gateway:
             ):
                 raise ValueError("Mismatched response reference")
             self._remember(name, data)
+            if name == "request_operation_approval":
+                data["human_action"] = HUMAN_ACTIONS[data["state"]]
             return ToolResult(response.status_code, data)
         except (ValueError, ValidationError):
             if name == "execute_operation":

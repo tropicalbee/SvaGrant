@@ -31,9 +31,12 @@ from .records import ExecutionRecord, Intent, ReceiptRecord
 class ExecutionTransaction(ConsentTransaction, Protocol):
     def grant(self, grant_id: UUID, *, lock: bool = False) -> GrantRecord | None: ...
     def add_grant(self, grant: GrantRecord) -> None: ...
-    def operation(self, operation_ref: UUID) -> OperationRecord | None: ...
+    def operation(
+        self, operation_ref: UUID, *, lock: bool = False
+    ) -> OperationRecord | None: ...
     def grants(self, operation_ref: UUID) -> list[GrantRecord]: ...
     def intent(self, operation_ref: UUID) -> Intent: ...
+    def set_intent(self, operation_ref: UUID, intent: Intent) -> None: ...
     def grant_intent(self, grant_id: UUID) -> Intent: ...
     def bind_intent(self, grant_id: UUID, intent: Intent) -> None: ...
     def verification(
@@ -57,12 +60,12 @@ class ExecutionRepository(Protocol):
 
 
 class SqlExecutionTransaction(SqlConsentTransaction):
-    def operation(self, operation_ref: UUID) -> OperationRecord | None:
-        workflow_id = self.db.scalar(
-            select(WorkflowOperation.workflow_id).where(
-                WorkflowOperation.id == operation_ref
-            )
-        )
+    def operation(
+        self, operation_ref: UUID, *, lock: bool = False
+    ) -> OperationRecord | None:
+        query = select(WorkflowOperation).where(WorkflowOperation.id == operation_ref)
+        row = self.db.scalar(query.with_for_update() if lock else query)
+        workflow_id = row.workflow_id if row else None
         return (
             next(
                 (op for op in self.operations(workflow_id) if op.id == operation_ref),
@@ -87,6 +90,13 @@ class SqlExecutionTransaction(SqlConsentTransaction):
         if row is None:
             raise LookupError("operation")
         return Intent(row.intent_ref, row.intent_version)
+
+    def set_intent(self, operation_ref: UUID, intent: Intent) -> None:
+        self.db.execute(
+            update(WorkflowOperation)
+            .where(WorkflowOperation.id == operation_ref)
+            .values(intent_ref=intent.ref, intent_version=intent.version)
+        )
 
     def bind_intent(self, grant_id: UUID, intent: Intent) -> None:
         self.db.execute(

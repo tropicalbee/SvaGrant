@@ -4,7 +4,15 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    StrictBool,
+    StringConstraints,
+    model_serializer,
+)
 
 from svagrant_gateway.delegation.schemas import Name
 from svagrant_gateway.receipts import METHOD_ASSURANCE
@@ -30,6 +38,8 @@ class DecisionBody(BaseModel):
     wallet_event_ref: UUID
     decision: Literal["APPROVED", "REJECTED"]
     approved_claims: list[ClaimName] = Field(default_factory=list, max_length=32)
+    # Only the wallet service's decision route reads this body.
+    cross_device: StrictBool = False
 
 
 class MethodBody(BaseModel):
@@ -75,6 +85,18 @@ class DecisionResult(BaseModel):
     nonce: str | None = None
     audience: str | None = None
     expires_at: datetime | None = None
+    # Present only for an approved cross-device decision; wallet service only.
+    request_uri: str | None = None
+    openid4vp_uri: str | None = None
+    state: str | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_request(self, handler: SerializerFunctionWrapHandler) -> dict:
+        data = handler(self)
+        for name in ("request_uri", "openid4vp_uri", "state"):
+            if data.get(name) is None:
+                data.pop(name, None)
+        return data
 
 
 def consent_fields(

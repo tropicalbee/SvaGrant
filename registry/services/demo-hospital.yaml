@@ -3,9 +3,9 @@ service_id: demo-hospital
 display_name: Demo Hospital
 organisation_name: Demo Hospital (synthetic)
 domain: svagrant.localhost
-# Fixed synthetic value, not a real certificate or key. OVSE-style pin: SHA-256 of the
-# DER-encoded SubjectPublicKeyInfo, 64 lowercase hex digits.
-certificate_fingerprint: "5d1f0c7a9be2438a6c01d9f7e3b84a2c7f60951de8a3b4c2d17e6f0a9b8c5d31"
+# OVSE-style pin: SHA-256 of the DER-encoded SubjectPublicKeyInfo of receipt_public_jwk
+# below, 64 lowercase hex digits. A gateway test recomputes it.
+certificate_fingerprint: "2a7147adc4857dfdbc47d18ae64d8d312ee8727ede48b5755edfe7eb1412bf47"
 type: HOSPITAL
 status: ACTIVE
 operations:
@@ -14,6 +14,7 @@ policy_version: "1.0.0"
 accepted_issuers:
   - https://issuer.synthetic.test
 trusted_origin: http://hospital.svagrant.localhost
+private_input_url: http://hospital.svagrant.localhost/intents
 verification_endpoint: http://hospital.svagrant.localhost/verifications/challenges
 execution_endpoint: http://hospital.svagrant.localhost/operations/execute
 status_endpoint: http://hospital.svagrant.localhost/operations/status

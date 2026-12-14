@@ -30,6 +30,11 @@ from svagrant_gateway.delegation import (
     install_delegation_routes,
 )
 from svagrant_gateway.execution.client import HttpServiceClient, ServiceClient
+from svagrant_gateway.execution.decline_routes import install_decline_routes
+from svagrant_gateway.execution.intent_routes import (
+    HttpIntentInputClient,
+    install_intent_routes,
+)
 from svagrant_gateway.execution.repository import (
     ExecutionRepository,
     SqlExecutionRepository,
@@ -136,6 +141,7 @@ def create_app(
         app.state.delegation_repository = delegation
         app.state.idempotency = idempotency
         app.state.execution_repository = executions
+        app.state.intent_input_client = HttpIntentInputClient()
         app.state.service_client = service_client or HttpServiceClient(
             {
                 item.service_id: os.environ.get(
@@ -167,6 +173,8 @@ def create_app(
     install_delegation_routes(app)
     install_consent_routes(app)
     install_execution_routes(app)
+    install_intent_routes(app)
+    install_decline_routes(app)
     install_invitation_routes(app)
 
     @app.get("/healthz")

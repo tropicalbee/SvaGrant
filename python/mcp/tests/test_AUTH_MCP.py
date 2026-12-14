@@ -194,7 +194,7 @@ def test_AUTH_MCP_valid_token_serves_same_tools_with_agent_header_only(
     ]
     run = run_cli(monkeypatch, fake, {}, calls)
     assert run.code == 0
-    assert set(run.names) == NAMES and len(run.names) == 9
+    assert set(run.names) == NAMES and len(run.names) == 13
     assert not any(result.is_error for result in run.results)
     assert fake.requests[0].url.path == "/api/v1/agent/whoami"
     assert len(fake.requests) == 3

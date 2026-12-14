@@ -2,11 +2,14 @@
 
 import asyncio
 import base64
+import hashlib
 import json
 from pathlib import Path
 
 import pytest
 import yaml
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
@@ -477,3 +480,25 @@ def test_registry_method_error_forwards_only_valid_allow_header(allow: str) -> N
         assert response.headers["allow"] == "GET, POST"
     else:
         assert "allow" not in response.headers
+
+
+def test_U7_fingerprint_matches_receipt_key() -> None:
+    """Each pinned fingerprint is the SPKI SHA-256 of the key the service signs with."""
+    files = sorted((ROOT / "registry/services").glob("*.yaml"))
+    assert files
+    for path in files:
+        config = yaml.safe_load(path.read_text(encoding="utf-8"))
+        jwk = config["receipt_public_jwk"]
+        assert jwk["kty"] == "EC" and jwk["crv"] == "P-256"
+        x = base64.urlsafe_b64decode(jwk["x"] + "=" * (-len(jwk["x"]) % 4))
+        y = base64.urlsafe_b64decode(jwk["y"] + "=" * (-len(jwk["y"]) % 4))
+        key = ec.EllipticCurvePublicKey.from_encoded_point(
+            ec.SECP256R1(), b"\x04" + x + y
+        )
+        der = key.public_bytes(
+            serialization.Encoding.DER,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        assert config["certificate_fingerprint"] == hashlib.sha256(der).hexdigest(), (
+            path.name
+        )

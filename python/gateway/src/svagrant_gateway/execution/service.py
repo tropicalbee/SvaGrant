@@ -36,6 +36,84 @@ class ExecutionContext:
     now: datetime
 
 
+def sync_intent(
+    ctx: ExecutionContext,
+    service_id: str,
+    workflow_id: UUID,
+    operation: str,
+    intent: Intent,
+) -> dict:
+    with ctx.repository.transaction() as tx:
+        workflow = tx.workflow(workflow_id, lock=True)
+        if workflow is None:
+            raise ApiError("NOT_FOUND")
+        branch = next(
+            (
+                b
+                for b in tx.operations(workflow_id)
+                if b.service_id == service_id and b.operation == operation
+            ),
+            None,
+        )
+        if branch is None:
+            raise ApiError("NOT_FOUND")
+        branch = tx.operation(branch.id, lock=True)
+        assert branch is not None
+        current = tx.intent(branch.id)
+        if current == intent:
+            return {"status": "SYNCED"}
+        grants = tx.grants(branch.id)
+        if (
+            branch.state
+            in {"EXECUTING", "UNKNOWN", "COMPLETED", "CANCELLED", "EXPIRED", "FAILED"}
+            or workflow.state
+            in {"COMPLETED", "PARTIALLY_COMPLETED", "CANCELLED", "FAILED", "EXPIRED"}
+            or any(
+                g.grant_type == "OPERATION_AUTHORIZATION"
+                and g.state in {"RESERVED", "CONSUMED"}
+                for g in grants
+            )
+            or (current.ref is not None and current.ref != intent.ref)
+            or intent.version != (current.version or 0) + 1
+        ):
+            raise ApiError("CONFLICT")
+        revoked = None
+        if branch.state == "READY_FOR_EXECUTION":
+            for grant in grants:
+                if (
+                    grant.grant_type == "OPERATION_AUTHORIZATION"
+                    and grant.state == "ACTIVE"
+                ):
+                    tx.set_grant_state(
+                        grant.id, move("grant", grant.state, "REVOKED"), ctx.now
+                    )
+                    revoked = grant.id
+            tx.set_operation_state(
+                branch.id,
+                str(
+                    transition(
+                        "branch",
+                        branch.state,
+                        "AWAITING_OPERATION_APPROVAL",
+                        intent_changed=True,
+                    ).value
+                ),
+            )
+        tx.set_intent(branch.id, intent)
+        tx.audit(
+            EventType.OPERATION_INTENT_CHANGED,
+            References(
+                subject_ref=branch.subject_ref,
+                agent_ref=workflow.agent_ref,
+                service_id=service_id,
+                workflow_id=workflow_id,
+                operation_ref=branch.id,
+                grant_id=revoked,
+            ),
+        )
+    return {"status": "SYNCED"}
+
+
 def accept_receipt(ctx: ExecutionContext, service: str, token: str) -> dict:
     receipt = verify(token, service, ctx.registry, ctx.now)
     with ctx.repository.transaction() as tx:
@@ -246,9 +324,14 @@ def reserve(
         if existing is not None:
             return existing
         operation_grant = next(
-            (g for g in grants if g.grant_type == "OPERATION_AUTHORIZATION"), None
+            (
+                g
+                for g in grants
+                if g.grant_type == "OPERATION_AUTHORIZATION" and g.state != "REVOKED"
+            ),
+            None,
         )
-        if operation_grant is None:
+        if operation_grant is None or operation_grant.state == "REVOKED":
             raise ApiError("GRANT_REQUIRED")
         operation_grant = tx.grant(operation_grant.id, lock=True)
         assert operation_grant is not None
