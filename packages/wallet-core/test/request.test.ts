@@ -338,3 +338,32 @@ test("VC-04_U3_unknown_client_is_refused_before_fetch", async () => {
   ).rejects.toHaveProperty("code", "REQUEST_UNKNOWN_VERIFIER");
   expect(calls).toBe(0);
 });
+
+test.each([
+  "https://foreign.test",
+  "https://hospital.test:444",
+  "http://hospital.test",
+])("VC-07_FIX_WALLET_request_uri_is_pinned_before_fetch %s", async (origin) => {
+  const f = await fixture();
+  const foreignUri =
+    "openid4vp://?" +
+    new URLSearchParams({
+      client_id: clientId,
+      request_uri: origin + "/oid4vp/requests/" + "c".repeat(43),
+    }).toString();
+  let calls = 0;
+  await expect(
+    fetchRequest(foreignUri, {
+      ...f.options,
+      fetch: () => {
+        calls++;
+        return Promise.resolve(
+          new Response(f.token, {
+            headers: { "content-type": "application/oauth-authz-req+jwt" },
+          }),
+        );
+      },
+    }),
+  ).rejects.toHaveProperty("code", "REQUEST_MALFORMED");
+  expect(calls).toBe(0);
+});

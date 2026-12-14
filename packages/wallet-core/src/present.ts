@@ -3,6 +3,11 @@ import { uint8ArrayToBase64Url } from "@sd-jwt/core";
 import { SdJwtVcInstance } from "@sd-jwt/sd-jwt-vc";
 
 import type { WalletStore } from "./index.js";
+import {
+  presentationEndpoint,
+  type RequestTrust,
+  type VerifiedRequest,
+} from "./request.js";
 
 function endpoint(value: string): string {
   const url = new URL(value);
@@ -130,42 +135,82 @@ export async function buildPresentation(
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+type PresentationReply = { status: number; result: "VERIFIED" | "REJECTED" };
+
+async function postPresentation(
+  url: string,
+  body: { challenge_ref: string; presentation: string; state?: string },
+  fetchImpl: typeof fetch,
+): Promise<PresentationReply> {
+  if (
+    typeof body.presentation !== "string" ||
+    !body.presentation ||
+    typeof body.challenge_ref !== "string" ||
+    !uuid.test(body.challenge_ref)
+  )
+    throw new Error("Invalid presentation destination");
+  const response = await fetchImpl(url, {
+    method: "POST",
+    redirect: "error",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (response.redirected || (response.status >= 300 && response.status < 400))
+    throw new Error("Redirect refused");
+  const reply: unknown = await response.json();
+  const result =
+    reply !== null && typeof reply === "object" && !Array.isArray(reply)
+      ? (reply as { result?: unknown }).result
+      : undefined;
+  if (result !== "VERIFIED" && result !== "REJECTED")
+    throw new Error("Invalid verifier reply");
+  return { status: response.status, result };
+}
+
 export async function sendPresentation(
   presentation: string,
   verifierId: string,
   trusted: Readonly<Record<string, string>>,
   challengeRef: string,
   fetchImpl: typeof fetch = fetch,
-): Promise<{ status: number; result: "VERIFIED" | "REJECTED" }> {
+): Promise<PresentationReply> {
   try {
-    if (
-      typeof presentation !== "string" ||
-      !presentation ||
-      typeof challengeRef !== "string" ||
-      !uuid.test(challengeRef) ||
-      !Object.hasOwn(trusted, verifierId)
-    )
+    if (!Object.hasOwn(trusted, verifierId))
       throw new Error("Invalid presentation destination");
     const url = endpoint(trusted[verifierId]!);
-    const response = await fetchImpl(url, {
-      method: "POST",
-      redirect: "error",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ challenge_ref: challengeRef, presentation }),
-    });
+    return await postPresentation(
+      url,
+      { challenge_ref: challengeRef, presentation },
+      fetchImpl,
+    );
+  } catch {
+    throw new Error("Unable to send presentation");
+  }
+}
+
+export async function sendVerifiedPresentation(
+  presentation: string,
+  verified: VerifiedRequest,
+  trusted: RequestTrust,
+  challengeRef: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<PresentationReply> {
+  try {
     if (
-      response.redirected ||
-      (response.status >= 300 && response.status < 400)
+      !Object.hasOwn(trusted, verified.clientId) ||
+      typeof verified.state !== "string" ||
+      !/^[A-Za-z0-9_-]{43}$/.test(verified.state)
     )
-      throw new Error("Redirect refused");
-    const body: unknown = await response.json();
-    const result =
-      body !== null && typeof body === "object" && !Array.isArray(body)
-        ? (body as { result?: unknown }).result
-        : undefined;
-    if (result !== "VERIFIED" && result !== "REJECTED")
-      throw new Error("Invalid verifier reply");
-    return { status: response.status, result };
+      throw new Error("Invalid presentation destination");
+    const url = presentationEndpoint(
+      verified.responseUri,
+      trusted[verified.clientId]!.responseOrigin,
+    );
+    return await postPresentation(
+      url,
+      { challenge_ref: challengeRef, presentation, state: verified.state },
+      fetchImpl,
+    );
   } catch {
     throw new Error("Unable to send presentation");
   }

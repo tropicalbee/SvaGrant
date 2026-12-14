@@ -97,6 +97,25 @@ function endpoint(value: string, noQuery = true): URL {
   return url;
 }
 
+function verifierOrigin(value: string): string {
+  const pinned = endpoint(value);
+  if (pinned.pathname !== "/") throw new RequestError("REQUEST_MALFORMED");
+  return pinned.origin;
+}
+
+export function presentationEndpoint(
+  value: string,
+  responseOrigin: string,
+): string {
+  const response = endpoint(value);
+  if (
+    response.origin !== verifierOrigin(responseOrigin) ||
+    response.pathname !== "/verifications/presentations"
+  )
+    throw new RequestError("REQUEST_MALFORMED");
+  return response.toString();
+}
+
 export async function spkiFingerprint(jwk: JsonWebKey): Promise<string> {
   try {
     if (
@@ -225,14 +244,7 @@ export async function verifyRequestObject(
       throw new RequestError("REQUEST_MALFORMED");
     if (iat > now + 30 || exp <= now - 30)
       throw new RequestError("REQUEST_EXPIRED");
-    const response = endpoint(payload.response_uri);
-    const pinned = endpoint(trusted.responseOrigin);
-    if (
-      response.origin !== pinned.origin ||
-      pinned.pathname !== "/" ||
-      response.pathname !== "/verifications/presentations"
-    )
-      throw new RequestError("REQUEST_MALFORMED");
+    presentationEndpoint(payload.response_uri, trusted.responseOrigin);
     const query = payload.dcql_query;
     if (
       !object(query) ||
@@ -299,6 +311,11 @@ export async function fetchRequest(
     const parsed = parseRequestUri(uri);
     if (!Object.hasOwn(options.trusted, parsed.clientId))
       throw new RequestError("REQUEST_UNKNOWN_VERIFIER");
+    if (
+      endpoint(parsed.requestUri).origin !==
+      verifierOrigin(options.trusted[parsed.clientId]!.responseOrigin)
+    )
+      throw new RequestError("REQUEST_MALFORMED");
     const response = await (options.fetch ?? fetch)(parsed.requestUri, {
       method: "GET",
       redirect: "error",

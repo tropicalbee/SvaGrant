@@ -20,6 +20,9 @@ import {
   requestCredential,
   buildPresentation,
   sendPresentation,
+  sendVerifiedPresentation,
+  spkiFingerprint,
+  type VerifiedRequest,
 } from "../src/index.js";
 
 let issuer: Awaited<ReturnType<typeof buildIssuerApp>>;
@@ -468,3 +471,122 @@ test("WP-05: a verifier reply other than VERIFIED or REJECTED throws", async () 
       ),
     ).rejects.toThrow("Unable to send presentation");
 });
+
+async function verifiedDestination() {
+  const verified: VerifiedRequest = {
+    clientId: "hospital",
+    nonce: "n".repeat(43),
+    state: "s".repeat(43),
+    responseUri: "https://hospital.synthetic.test/verifications/presentations",
+    claims: approvedClaims,
+    expiresAt: new Date(Date.now() + 300000),
+  };
+  const trusted = {
+    hospital: {
+      jwk: publicJwk,
+      fingerprint: await spkiFingerprint(publicJwk),
+      responseOrigin: "https://hospital.synthetic.test",
+    },
+  };
+  return { verified, trusted };
+}
+
+test("VC-12_FIX_WALLET_verified_send_posts_exact_state_and_challenge", async () => {
+  const { verified, trusted } = await verifiedDestination();
+  const challengeRef = crypto.randomUUID();
+  const calls: { input: unknown; init: RequestInit | undefined }[] = [];
+  const result = await sendVerifiedPresentation(
+    "synthetic-presentation",
+    verified,
+    trusted,
+    challengeRef,
+    (input, init) => {
+      calls.push({ input, init });
+      return Promise.resolve(Response.json({ result: "VERIFIED" }));
+    },
+  );
+  expect(result).toEqual({ status: 200, result: "VERIFIED" });
+  expect(calls).toHaveLength(1);
+  expect(calls[0]!.input).toBe(verified.responseUri);
+  expect(calls[0]!.init).toMatchObject({
+    method: "POST",
+    redirect: "error",
+    headers: { "content-type": "application/json" },
+  });
+  expect(JSON.parse(calls[0]!.init!.body as string)).toEqual({
+    challenge_ref: challengeRef,
+    presentation: "synthetic-presentation",
+    state: verified.state,
+  });
+});
+
+test.each([
+  { responseUri: "https://foreign.test/verifications/presentations" },
+  {
+    responseUri:
+      "https://hospital.synthetic.test:444/verifications/presentations",
+  },
+  { responseUri: "https://hospital.synthetic.test/another-path" },
+  {
+    responseUri:
+      "https://user@hospital.synthetic.test/verifications/presentations",
+  },
+  {
+    responseUri:
+      "https://hospital.synthetic.test/verifications/presentations?secret=x",
+  },
+  {
+    responseUri:
+      "https://hospital.synthetic.test/verifications/presentations#fragment",
+  },
+  { clientId: "unknown" },
+  { clientId: "toString" },
+  { state: "" },
+])(
+  "VC-07_FIX_WALLET_verified_send_refuses_destination_before_fetch %j",
+  async (change) => {
+    const { verified, trusted } = await verifiedDestination();
+    let calls = 0;
+    await expect(
+      sendVerifiedPresentation(
+        "synthetic-presentation",
+        { ...verified, ...change },
+        trusted,
+        crypto.randomUUID(),
+        () => {
+          calls++;
+          return Promise.resolve(Response.json({ result: "VERIFIED" }));
+        },
+      ),
+    ).rejects.toThrow("Unable to send presentation");
+    expect(calls).toBe(0);
+  },
+);
+
+test.each(["status", "redirected"])(
+  "VC-07_FIX_WALLET_verified_send_refuses_redirect_%s",
+  async (kind) => {
+    const { verified, trusted } = await verifiedDestination();
+    const response = Response.json(
+      { result: "VERIFIED" },
+      { status: kind === "status" ? 307 : 200 },
+    );
+    if (kind === "redirected")
+      Object.defineProperty(response, "redirected", { value: true });
+    let calls = 0;
+    await expect(
+      sendVerifiedPresentation(
+        "synthetic-presentation",
+        verified,
+        trusted,
+        crypto.randomUUID(),
+        (_input, init) => {
+          calls++;
+          expect(init?.redirect).toBe("error");
+          return Promise.resolve(response);
+        },
+      ),
+    ).rejects.toThrow("Unable to send presentation");
+    expect(calls).toBe(1);
+  },
+);
