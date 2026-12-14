@@ -63,7 +63,14 @@ test.each([
     () => () => Promise.resolve(new Response("no", { status: 500 })),
   ],
   ["a network failure", () => () => Promise.reject(new Error("down"))],
-  ["a redirect", () => () => Promise.reject(new TypeError("redirect"))],
+  [
+    "VC-11_FIX_MINOR_a_redirect",
+    (c: { statusToken: () => Promise<string> }) => async () => {
+      const response = await listResponse(c.statusToken())();
+      Object.defineProperty(response, "redirected", { value: true });
+      return response;
+    },
+  ],
   [
     "a wrong content type",
     (c: { statusToken: () => Promise<string> }) =>

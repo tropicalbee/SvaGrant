@@ -15,6 +15,7 @@ type ReadResult =
 export interface RequestStore {
   put(token: string, expiresAt: Date, now: Date): string | undefined;
   take(id: string, now: Date): ReadResult;
+  remove(id: string): void;
 }
 interface Row {
   token: string;
@@ -43,6 +44,9 @@ export class MemoryRequestStore implements RequestStore {
       return { ok: false, status: 410, code: "REQUEST_URI_REPLAYED" };
     row.served = true;
     return { ok: true, token: row.token };
+  }
+  remove(id: string): void {
+    this.rows.delete(id);
   }
 }
 
@@ -90,6 +94,7 @@ export function createRequestIssuer(
       const id = store.put(token, expiresAt, current);
       if (!id) return undefined;
       return {
+        requestId: id,
         requestUri: origin + "/oid4vp/requests/" + id,
         state,
         stateSha256: createHash("sha256").update(state).digest("hex"),

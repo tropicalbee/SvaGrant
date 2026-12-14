@@ -68,6 +68,28 @@ test("U2: an issuer without a configured status URL is REJECTED and nothing is f
   expect(h.statusFetches).toEqual([]);
 });
 
+test("VC-11_FIX_MINOR_redirected_successful_status_response_is_REJECTED", async () => {
+  const credential = await mintCredential();
+  const h = await makeHarness({ issuer: credential });
+  open.push(h);
+  h.setStatusResponse(async () => {
+    const response = new Response(await credential.statusToken(), {
+      status: 200,
+      headers: { "content-type": "application/statuslist+jwt" },
+    });
+    Object.defineProperty(response, "redirected", { value: true });
+    return response;
+  });
+  const challenge = await h.challenge();
+  const response = await h.submit({
+    challenge_ref: challenge.challenge_ref,
+    presentation: await present(credential, { nonce: challenge.nonce }),
+  });
+  expect(response.statusCode).toBe(200);
+  expect(response.json()).toEqual({ result: "REJECTED" });
+  expect(h.statusFetches).toEqual([statusUrl]);
+});
+
 test("U2: a credential naming a different status URI is REJECTED and that URI is never fetched", async () => {
   const otherUri = `${issuerId}/status-lists/2`;
   const credential = await mintCredential(undefined, otherUri);

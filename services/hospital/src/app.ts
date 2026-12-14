@@ -545,7 +545,10 @@ export function buildHospitalApp(options: HospitalAppOptions) {
         verificationMethod: body.verification_method ?? "sd_jwt_demo",
         ...(cross ? { stateSha256: cross.stateSha256 } : {}),
       });
-      if (!saved) return fail(reply, 409, "NONCE_REPLAY");
+      if (!saved) {
+        if (cross) requestStore.remove(cross.requestId);
+        return fail(reply, 409, "NONCE_REPLAY");
+      }
       return {
         nonce: issued.nonce,
         audience: config.verifierId,
