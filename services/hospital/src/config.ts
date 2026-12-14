@@ -21,10 +21,34 @@ export interface HospitalConfig {
   // SHA-256 of the officer secret; absent leaves the officer route unregistered.
   officerTokenSha256?: string;
   slots: string[];
+  publicBaseUrl?: string;
+  requestTtlSeconds?: number;
 }
 
 export const serviceId = "demo-hospital";
 export const defaultVerifierId = "demo-hospital";
+export function validatePublicBaseUrl(value: string): string {
+  try {
+    const url = new URL(value);
+    const local =
+      url.hostname.endsWith(".localhost") || url.hostname.endsWith(".test");
+    if (
+      !(url.protocol === "https:" || (url.protocol === "http:" && local)) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      value.includes("?") ||
+      value.includes("#") ||
+      !["", "/"].includes(url.pathname) ||
+      /\s/.test(value)
+    )
+      throw new Error();
+    return url.origin;
+  } catch {
+    throw new Error("Invalid hospital public base URL");
+  }
+}
 export const defaultSlots = [
   "2026-12-10T09:00:00Z",
   "2026-12-10T09:30:00Z",
@@ -144,6 +168,18 @@ function statusListUrls(value: string | undefined): Record<string, string> {
 export async function loadConfig(
   env: NodeJS.ProcessEnv,
 ): Promise<HospitalConfig> {
+  const publicBaseUrl = validatePublicBaseUrl(
+    env.SVAGRANT_HOSPITAL_PUBLIC_BASE_URL?.trim() ||
+      "http://hospital.svagrant.localhost",
+  );
+  const rawTtl = env.SVAGRANT_HOSPITAL_REQUEST_TTL_SECONDS?.trim() || "300";
+  const requestTtlSeconds = Number(rawTtl);
+  if (
+    !/^[0-9]{1,3}$/.test(rawTtl) ||
+    requestTtlSeconds < 1 ||
+    requestTtlSeconds > 600
+  )
+    throw new Error("Invalid hospital request TTL");
   const policy = parsePolicy(
     await readFile(setting(env, "SVAGRANT_HOSPITAL_POLICY_FILE"), "utf8").catch(
       () => {
@@ -205,6 +241,8 @@ export async function loadConfig(
     .map((slot) => slot.trim())
     .filter(Boolean);
   return {
+    publicBaseUrl,
+    requestTtlSeconds,
     serviceId,
     verifierId: env.SVAGRANT_HOSPITAL_VERIFIER_ID?.trim() || defaultVerifierId,
     policyVersion: policy.version,

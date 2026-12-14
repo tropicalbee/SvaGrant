@@ -146,7 +146,7 @@ export async function present(
 }
 
 // Persistence substitute for the challenge store; it mirrors atomic single use.
-export function memoryChallenges() {
+export function memoryChallenges(clock: () => Date = () => now) {
   const rows = new Map<string, { ref: string; used: boolean; expires: Date }>();
   return {
     isConsumed(nonce: string) {
@@ -154,7 +154,7 @@ export function memoryChallenges() {
     },
     issue(requestRef: string) {
       const nonce = randomBytes(32).toString("base64url");
-      const expiresAt = new Date(now.getTime() + 300000);
+      const expiresAt = new Date(clock().getTime() + 300000);
       rows.set(sha256(nonce), {
         ref: requestRef,
         used: false,
@@ -164,7 +164,7 @@ export function memoryChallenges() {
     },
     consume(nonce: string) {
       const row = rows.get(sha256(nonce));
-      if (!row || row.used || row.expires <= now)
+      if (!row || row.used || row.expires <= clock())
         return Promise.resolve({
           ok: false as const,
           code: "NONCE_REPLAY" as const,
@@ -201,10 +201,11 @@ export async function makeHarness(
     slots?: string[];
     issuer?: Credential;
     officer?: boolean;
+    now?: () => Date;
   } = {},
 ) {
   const memory = memoryRepository();
-  const challenges = memoryChallenges();
+  const challenges = memoryChallenges(options.now);
   const repository = memory.repository;
   const gatewayKey = await exportedKeyPair("gateway-test");
   const receiptKey = await exportedKeyPair("dev-hospital-test");
@@ -247,7 +248,7 @@ export async function makeHarness(
     config,
     repository,
     challenges,
-    now: () => now,
+    now: options.now ?? (() => now),
     fetchImpl: (url, init) => {
       const requested =
         typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
@@ -330,6 +331,17 @@ export async function makeHarness(
       result,
     };
     await repository.recordReceipt(receipt);
+    const seeded = await repository.saveIntent(receipt.workflowId, {
+      department: "TEST_PRIVATE_DEPARTMENT_SEED",
+      slot: config.slots[0]!,
+      reason: null,
+    });
+    if (seeded.status !== "SAVED") throw new Error("Intent seed failed");
+    await repository.markIntentSynced(
+      seeded.intent.intentRef,
+      seeded.intent.version,
+      now,
+    );
     return receipt;
   }
 
@@ -338,14 +350,15 @@ export async function makeHarness(
     custom: AuthorizationOptions = {},
   ): Promise<{ jwt: string; idempotencyKey: string }> {
     const idempotencyKey = randomUUID();
+    const intent = await repository.latestIntent(receipt.workflowId);
     const payload: Record<string, unknown> = {
       idempotency_key: idempotencyKey,
       workflow_id: receipt.workflowId,
       operation: "book_appointment",
       receipt_ref: receipt.receiptRef,
       service_subject_ref: receipt.serviceSubjectRef,
-      intent_ref: null,
-      intent_version: null,
+      intent_ref: intent?.intentRef ?? null,
+      intent_version: intent?.version ?? null,
       ...custom.claims,
     };
     for (const name of custom.remove ?? []) delete payload[name];

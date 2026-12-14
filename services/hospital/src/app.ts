@@ -1,4 +1,9 @@
-import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import {
+  createHash,
+  randomBytes,
+  randomUUID,
+  timingSafeEqual,
+} from "node:crypto";
 import type { Writable } from "node:stream";
 
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
@@ -8,8 +13,16 @@ import { verifyPresentation } from "../../../packages/verifier-core/src/index.js
 import { verifyAuthorization } from "./authorization.js";
 import type { HospitalConfig } from "./config.js";
 import { signReceipt } from "./receipts.js";
-import type { Repository } from "./repository.js";
+import type { InputBinding, PrivateIntent, Repository } from "./repository.js";
+import { InvalidIntentError } from "./repository.js";
 import { deriveSubjectRef } from "./subject.js";
+import {
+  createRequestIssuer,
+  MemoryRequestStore,
+  openid4vpUri,
+  requestObjectPlugin,
+  type RequestStore,
+} from "./oid4vp.js";
 
 export type { HospitalConfig } from "./config.js";
 
@@ -28,6 +41,7 @@ export interface HospitalAppOptions {
   now?: () => Date;
   fetchImpl?: typeof fetch;
   logStream?: Writable;
+  requestStore?: RequestStore;
 }
 
 const operation = "book_appointment";
@@ -82,6 +96,10 @@ const messages: Record<string, string> = {
   RECEIPT_DELIVERY_FAILED: "Receipt could not be delivered.",
   INTERNAL_ERROR: "Internal error.",
   INVALID_REQUEST: "Invalid request.",
+  SLOT_UNAVAILABLE: "Selected slot is unavailable.",
+  INTENT_SYNC_FAILED: "Private selection could not be synchronized.",
+  STATE_MISMATCH: "Presentation state does not match.",
+  GATEWAY_UNAVAILABLE: "Request service is unavailable.",
 };
 
 function fail(reply: FastifyReply, status: number, code: string) {
@@ -196,6 +214,9 @@ export function buildHospitalApp(options: HospitalAppOptions) {
       throw new Error("Invalid hospital clock");
     return new Date(value);
   };
+  const requestStore = options.requestStore ?? new MemoryRequestStore();
+  const requestIssuer = createRequestIssuer(config, requestStore, clock);
+  app.register(requestObjectPlugin, { store: requestStore, now: clock });
 
   app.setErrorHandler((error, _request, reply) => {
     const status =
@@ -221,6 +242,212 @@ export function buildHospitalApp(options: HospitalAppOptions) {
     return undefined;
   }
 
+  const inputBindings = new WeakMap<FastifyRequest, InputBinding>();
+  async function requireInput(request: FastifyRequest, reply: FastifyReply) {
+    const match = /^Bearer (sgi_[A-Za-z0-9_-]{43})$/.exec(
+      request.headers.authorization ?? "",
+    );
+    const hash = sha256(match?.[1] ?? "");
+    const binding = match ? await repository.findInput(hash) : undefined;
+    if (
+      !match ||
+      !binding ||
+      binding.operation !== operation ||
+      binding.expiresAt <= clock() ||
+      !/^[0-9a-f]{64}$/.test(binding.inputHash) ||
+      !timingSafeEqual(
+        Buffer.from(hash, "hex"),
+        Buffer.from(binding.inputHash, "hex"),
+      )
+    )
+      return fail(reply, 401, "UNAUTHENTICATED");
+    inputBindings.set(request, binding);
+    return undefined;
+  }
+  const intentResponse = {
+    type: "object",
+    additionalProperties: false,
+    required: ["intent_ref", "intent_version", "department", "slot", "reason"],
+    properties: {
+      intent_ref: uuidSchema,
+      intent_version: { type: "integer", minimum: 1 },
+      department: { type: "string" },
+      slot: { type: "string" },
+      reason: { type: ["string", "null"] },
+    },
+  };
+  function citizenIntent(row: PrivateIntent) {
+    return {
+      intent_ref: row.intentRef,
+      intent_version: row.version,
+      department: row.department,
+      slot: row.slot,
+      reason: row.reason,
+    };
+  }
+  async function syncIntent(row: PrivateIntent): Promise<boolean> {
+    if (row.syncedAt) return true;
+    try {
+      const response = await fetchImpl(
+        new URL("/api/v1/services/intents", config.gatewayReceiptUrl),
+        {
+          method: "POST",
+          redirect: "error",
+          credentials: "omit",
+          headers: {
+            authorization: `Bearer ${config.serviceToken}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            workflow_id: row.workflowId,
+            operation,
+            intent_ref: row.intentRef,
+            intent_version: row.version,
+          }),
+          signal: AbortSignal.timeout(10000),
+        },
+      );
+      await response.body?.cancel();
+      if (!response.ok || response.redirected) return false;
+      await repository.markIntentSynced(row.intentRef, row.version, clock());
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  app.post<{ Body: { workflow_id: string; operation: string } }>(
+    "/intents/inputs",
+    {
+      onRequest: requireGateway,
+      schema: {
+        querystring: emptyQuery,
+        body: {
+          type: "object",
+          additionalProperties: false,
+          required: ["workflow_id", "operation"],
+          properties: {
+            workflow_id: uuidSchema,
+            operation: { const: operation },
+          },
+        },
+        response: {
+          ...errors,
+          200: {
+            type: "object",
+            additionalProperties: false,
+            required: ["input_token", "expires_at"],
+            properties: {
+              input_token: {
+                type: "string",
+                pattern: "^sgi_[A-Za-z0-9_-]{43}$",
+              },
+              expires_at: { type: "string", format: "date-time" },
+            },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const token = "sgi_" + randomBytes(32).toString("base64url");
+      const expiresAt = new Date(clock().getTime() + 15 * 60 * 1000);
+      await repository.saveInput({
+        inputHash: sha256(token),
+        workflowId: request.body.workflow_id,
+        operation: request.body.operation,
+        expiresAt,
+      });
+      reply.header("Cache-Control", "no-store");
+      return { input_token: token, expires_at: expiresAt.toISOString() };
+    },
+  );
+  app.get(
+    "/intents/slots",
+    {
+      onRequest: requireInput,
+      schema: {
+        querystring: emptyQuery,
+        response: {
+          ...errors,
+          200: {
+            type: "object",
+            additionalProperties: false,
+            required: ["slots"],
+            properties: { slots: { type: "array", items: { type: "string" } } },
+          },
+        },
+      },
+    },
+    async (_request, reply) => {
+      reply.header("Cache-Control", "no-store");
+      return { slots: await repository.availableSlots(config.slots) };
+    },
+  );
+  app.get(
+    "/intents/current",
+    {
+      onRequest: requireInput,
+      schema: {
+        querystring: emptyQuery,
+        response: { ...errors, 200: intentResponse },
+      },
+    },
+    async (request, reply) => {
+      const row = await repository.latestIntent(
+        inputBindings.get(request)!.workflowId,
+      );
+      if (!row) return fail(reply, 404, "NOT_FOUND");
+      reply.header("Cache-Control", "no-store");
+      return citizenIntent(row);
+    },
+  );
+  app.post<{ Body: { department: string; slot: string; reason?: string } }>(
+    "/intents",
+    {
+      onRequest: requireInput,
+      schema: {
+        querystring: emptyQuery,
+        body: {
+          type: "object",
+          additionalProperties: false,
+          required: ["department", "slot"],
+          properties: {
+            department: { type: "string", minLength: 1, maxLength: 64 },
+            slot: { type: "string", minLength: 1, maxLength: 128 },
+            reason: { type: "string", maxLength: 256 },
+          },
+        },
+        response: { ...errors, 200: intentResponse },
+      },
+    },
+    async (request, reply) => {
+      if (!config.slots.includes(request.body.slot))
+        return fail(reply, 422, "VALIDATION_ERROR");
+      const workflowId = inputBindings.get(request)!.workflowId;
+      // Contending submissions retry pending syncs, without editing immutable rows.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const pending = await repository.latestIntent(workflowId, false);
+        if (pending && !pending.syncedAt && !(await syncIntent(pending)))
+          return fail(reply, 502, "INTENT_SYNC_FAILED");
+        const written = await repository.saveIntent(workflowId, {
+          ...request.body,
+          reason: request.body.reason ?? null,
+        });
+        if (
+          written.status === "CONFLICT" ||
+          written.status === "SLOT_UNAVAILABLE"
+        )
+          return fail(reply, 409, written.status);
+        if (written.status === "PENDING") continue;
+        if (!(await syncIntent(written.intent)))
+          return fail(reply, 502, "INTENT_SYNC_FAILED");
+        reply.header("Cache-Control", "no-store");
+        return citizenIntent(written.intent);
+      }
+      return fail(reply, 502, "INTENT_SYNC_FAILED");
+    },
+  );
+
   app.post<{
     Body: {
       challenge_ref: string;
@@ -231,6 +458,7 @@ export function buildHospitalApp(options: HospitalAppOptions) {
       policy_version: string;
       required_claims: string[];
       verification_method?: "sd_jwt_demo" | "assisted_manual";
+      cross_device?: true;
     };
   }>(
     "/verifications/challenges",
@@ -248,6 +476,9 @@ export function buildHospitalApp(options: HospitalAppOptions) {
               nonce: { type: "string", pattern: "^[A-Za-z0-9_-]{43}$" },
               audience: { type: "string" },
               expires_at: { type: "string", format: "date-time" },
+              request_uri: { type: "string" },
+              openid4vp_uri: { type: "string" },
+              state: { type: "string", pattern: "^[A-Za-z0-9_-]{43}$" },
             },
           },
         },
@@ -277,12 +508,15 @@ export function buildHospitalApp(options: HospitalAppOptions) {
               items: { type: "string", maxLength: 64 },
             },
             verification_method: { enum: ["sd_jwt_demo", "assisted_manual"] },
+            cross_device: { const: true },
           },
         },
       },
     },
     async (request, reply) => {
       const body = request.body;
+      if (body.cross_device && body.verification_method === "assisted_manual")
+        return fail(reply, 422, "VALIDATION_ERROR");
       const claims = new Set(body.required_claims);
       if (
         body.operation !== operation ||
@@ -294,6 +528,11 @@ export function buildHospitalApp(options: HospitalAppOptions) {
         return fail(reply, 422, "VALIDATION_ERROR");
       const challengeRef = body.challenge_ref;
       const issued = await challenges.issue(challengeRef);
+      const cross = body.cross_device
+        ? await requestIssuer.issue(issued.nonce, issued.expiresAt)
+        : undefined;
+      if (body.cross_device && !cross)
+        return fail(reply, 503, "GATEWAY_UNAVAILABLE");
       const saved = await repository.saveBinding({
         challengeRef,
         nonceSha256: sha256(issued.nonce),
@@ -304,12 +543,20 @@ export function buildHospitalApp(options: HospitalAppOptions) {
         policyVersion: body.policy_version,
         requiredClaims: [...config.requiredClaims],
         verificationMethod: body.verification_method ?? "sd_jwt_demo",
+        ...(cross ? { stateSha256: cross.stateSha256 } : {}),
       });
       if (!saved) return fail(reply, 409, "NONCE_REPLAY");
       return {
         nonce: issued.nonce,
         audience: config.verifierId,
         expires_at: issued.expiresAt.toISOString(),
+        ...(cross
+          ? {
+              request_uri: cross.requestUri,
+              openid4vp_uri: openid4vpUri(config.verifierId, cross.requestUri),
+              state: cross.state,
+            }
+          : {}),
       };
     },
   );
@@ -333,7 +580,9 @@ export function buildHospitalApp(options: HospitalAppOptions) {
     }
   }
 
-  app.post<{ Body: { challenge_ref: string; presentation: string } }>(
+  app.post<{
+    Body: { challenge_ref: string; presentation: string; state?: string };
+  }>(
     "/verifications/presentations",
     {
       bodyLimit: 65536,
@@ -355,6 +604,7 @@ export function buildHospitalApp(options: HospitalAppOptions) {
           properties: {
             challenge_ref: uuidSchema,
             presentation: { type: "string", minLength: 1, maxLength: 60000 },
+            state: { type: "string", maxLength: 255 },
           },
         },
       },
@@ -363,6 +613,17 @@ export function buildHospitalApp(options: HospitalAppOptions) {
       const { challenge_ref: challengeRef, presentation } = request.body;
       const binding = await repository.findBinding(challengeRef);
       if (!binding) return fail(reply, 409, "NONCE_REPLAY");
+      if (
+        binding.stateSha256 !== undefined &&
+        (typeof request.body.state !== "string" ||
+          !/^[A-Za-z0-9_-]{43}$/.test(request.body.state) ||
+          !/^[0-9a-f]{64}$/.test(binding.stateSha256) ||
+          !timingSafeEqual(
+            Buffer.from(sha256(request.body.state), "hex"),
+            Buffer.from(binding.stateSha256, "hex"),
+          ))
+      )
+        return fail(reply, 422, "STATE_MISMATCH");
       // An assisted request completes only through the officer route; a
       // presentation never consumes it.
       if (binding.verificationMethod === "assisted_manual")
@@ -569,16 +830,52 @@ export function buildHospitalApp(options: HospitalAppOptions) {
         receipt.operation !== authorization.operation
       )
         return fail(reply, 403, "INVALID_AUTHORIZATION");
-      const record = await repository.book({
-        idempotencyKey: authorization.idempotencyKey,
-        receiptRef: receipt.receiptRef,
-        serviceSubjectRef: receipt.serviceSubjectRef,
-        workflowId: receipt.workflowId,
-        slots: config.slots,
-      });
-      return record.status === "SUCCEEDED"
-        ? { status: "SUCCEEDED", service_result_ref: record.serviceResultRef }
-        : { status: "FAILED", code: record.code };
+      const intent =
+        authorization.intentRef !== null && authorization.intentVersion !== null
+          ? await repository.findIntent(
+              authorization.intentRef,
+              authorization.intentVersion,
+            )
+          : undefined;
+      if (
+        !intent ||
+        !intent.syncedAt ||
+        intent.workflowId !== authorization.workflowId
+      )
+        return fail(reply, 403, "INVALID_AUTHORIZATION");
+      const cached = await repository.findOperation(
+        authorization.idempotencyKey,
+        authorization.workflowId,
+      );
+      if (cached)
+        return cached.status === "SUCCEEDED"
+          ? { status: "SUCCEEDED", service_result_ref: cached.serviceResultRef }
+          : { status: "FAILED", code: cached.code };
+      const latest = await repository.latestIntent(authorization.workflowId);
+      if (
+        !latest ||
+        latest.intentRef !== intent.intentRef ||
+        latest.version !== intent.version
+      )
+        return fail(reply, 403, "INVALID_AUTHORIZATION");
+      try {
+        const record = await repository.book({
+          idempotencyKey: authorization.idempotencyKey,
+          receiptRef: receipt.receiptRef,
+          serviceSubjectRef: receipt.serviceSubjectRef,
+          workflowId: receipt.workflowId,
+          slot: intent.slot,
+          intentRef: intent.intentRef,
+          intentVersion: intent.version,
+        });
+        return record.status === "SUCCEEDED"
+          ? { status: "SUCCEEDED", service_result_ref: record.serviceResultRef }
+          : { status: "FAILED", code: record.code };
+      } catch (error) {
+        if (error instanceof InvalidIntentError)
+          return fail(reply, 403, "INVALID_AUTHORIZATION");
+        throw error;
+      }
     },
   );
 

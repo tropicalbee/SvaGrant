@@ -8,6 +8,8 @@ import {
   type IssuedReceipt,
   type Repository,
 } from "../src/repository.js";
+import { buildHospitalApp } from "../src/app.js";
+import { makeHarness, now, requiredClaims, sha256 } from "./support.js";
 
 let pool: pg.Pool;
 let repository: Repository;
@@ -60,17 +62,36 @@ async function receipt(
   );
   return issued;
 }
-const input = (
+const input = async (
   issued: IssuedReceipt,
-  slots: string[],
+  slot: string,
   idempotencyKey = randomUUID(),
-) => ({
-  idempotencyKey,
-  receiptRef: issued.receiptRef,
-  serviceSubjectRef: issued.serviceSubjectRef,
-  workflowId: issued.workflowId,
-  slots,
-});
+) => {
+  let intent = await repository.latestIntent(issued.workflowId);
+  if (!intent) {
+    const saved = await repository.saveIntent(issued.workflowId, {
+      department: "TEST_PRIVATE_DB_DEPARTMENT",
+      slot,
+      reason: null,
+    });
+    if (!("intent" in saved)) throw new Error("Intent seed failed");
+    await repository.markIntentSynced(
+      saved.intent.intentRef,
+      saved.intent.version,
+      new Date(),
+    );
+    intent = saved.intent;
+  }
+  return {
+    idempotencyKey,
+    receiptRef: issued.receiptRef,
+    serviceSubjectRef: issued.serviceSubjectRef,
+    workflowId: issued.workflowId,
+    slot,
+    intentRef: intent.intentRef,
+    intentVersion: intent.version,
+  };
+};
 
 test("challenge bindings round-trip", async () => {
   const nonce = randomBytes(32).toString("base64url");
@@ -156,8 +177,8 @@ test("AUTH-05: the same idempotency key books one slot and returns the stored re
   const issued = await receipt();
   const slots = freshSlots(2);
   const key = randomUUID();
-  const first = await repository.book(input(issued, slots, key));
-  const second = await repository.book(input(issued, slots, key));
+  const first = await repository.book(await input(issued, slots[0]!, key));
+  const second = await repository.book(await input(issued, slots[0]!, key));
   expect(first.status).toBe("SUCCEEDED");
   expect(second).toEqual(first);
   expect(await repository.findOperation(key)).toEqual(first);
@@ -172,10 +193,11 @@ test("AUTH-12: concurrent calls with one key give one booking", async () => {
   const issued = await receipt();
   const slots = freshSlots(3);
   const key = randomUUID();
+  const prepared = await input(issued, slots[0]!, key);
   const same = await Promise.all([
-    repository.book(input(issued, slots, key)),
-    repository.book(input(issued, slots, key)),
-    repository.book(input(issued, slots, key)),
+    repository.book(prepared),
+    repository.book(prepared),
+    repository.book(prepared),
   ]);
   expect(new Set(same.map((record) => record.serviceResultRef)).size).toBe(1);
   const booked = await pool.query(
@@ -186,10 +208,14 @@ test("AUTH-12: concurrent calls with one key give one booking", async () => {
 });
 
 test("AUTH-12: concurrent calls with different keys never double-book a slot", async () => {
-  const issued = await receipt();
   const slots = freshSlots(2);
+  const prepared = await Promise.all(
+    Array.from({ length: 5 }, async (_, index) =>
+      input(await receipt(), slots[index % slots.length]!),
+    ),
+  );
   const results = await Promise.all(
-    Array.from({ length: 5 }, () => repository.book(input(issued, slots))),
+    prepared.map((row) => repository.book(row)),
   );
   expect(
     results.filter((record) => record.status === "SUCCEEDED"),
@@ -207,7 +233,11 @@ test("AUTH-12: concurrent calls with different keys never double-book a slot", a
 test("a full day gives SLOT_UNAVAILABLE and the failure is stored for its key", async () => {
   const issued = await receipt();
   const key = randomUUID();
-  const failed = await repository.book(input(issued, [], key));
+  const slot = freshSlots(1)[0]!;
+  expect((await repository.book(await input(issued, slot))).status).toBe(
+    "SUCCEEDED",
+  );
+  const failed = await repository.book(await input(issued, slot, key));
   expect(failed).toEqual({
     idempotencyKey: key,
     status: "FAILED",
@@ -226,7 +256,213 @@ test("the database refuses a booking that names no stored receipt", async () => 
     operation: "book_appointment",
     result: "VERIFIED" as const,
   };
-  await expect(repository.book(input(orphan, freshSlots(1)))).rejects.toThrow(
-    "Hospital storage operation failed",
+  await expect(
+    repository.book(await input(orphan, freshSlots(1)[0]!)),
+  ).rejects.toThrow("Hospital storage operation failed");
+});
+
+test("AUTH-13: intent inputs and immutable versions round trip, and only booking locks", async () => {
+  const workflowId = randomUUID();
+  const token = "sgi_" + randomBytes(32).toString("base64url");
+  const inputHash = createHash("sha256").update(token).digest("hex");
+  const binding = {
+    inputHash,
+    workflowId,
+    operation: "book_appointment",
+    expiresAt: new Date(Date.now() + 900000),
+  };
+  await repository.saveInput(binding);
+  expect(await repository.findInput(inputHash)).toEqual(binding);
+  const rows = await pool.query(
+    "SELECT * FROM hospital_intent_inputs WHERE input_hash = $1",
+    [inputHash],
   );
+  expect(JSON.stringify(rows.rows)).not.toContain(token);
+  const slot = freshSlots(1)[0]!;
+  const first = await repository.saveIntent(workflowId, {
+    department: "TEST_PRIVATE_DB_ONE",
+    slot,
+    reason: null,
+  });
+  expect(first.status).toBe("SAVED");
+  if (!("intent" in first)) throw new Error("Intent missing");
+  expect(await repository.latestIntent(workflowId)).toBeUndefined();
+  expect(
+    (
+      await repository.saveIntent(workflowId, {
+        department: "TEST_PRIVATE_DB_TWO",
+        slot,
+        reason: null,
+      })
+    ).status,
+  ).toBe("PENDING");
+  await repository.markIntentSynced(first.intent.intentRef, 1, new Date());
+  const second = await repository.saveIntent(workflowId, {
+    department: "TEST_PRIVATE_DB_TWO",
+    slot,
+    reason: null,
+  });
+  if (!("intent" in second)) throw new Error("Intent missing");
+  expect(second.intent.intentRef).toBe(first.intent.intentRef);
+  expect(second.intent.version).toBe(2);
+  expect(
+    (await repository.findIntent(first.intent.intentRef, 1))!.department,
+  ).toBe("TEST_PRIVATE_DB_ONE");
+  await repository.markIntentSynced(second.intent.intentRef, 2, new Date());
+  const issued = {
+    receiptRef: randomUUID(),
+    serviceSubjectRef: randomUUID(),
+    workflowId,
+    operation: "book_appointment",
+    result: "VERIFIED" as const,
+  };
+  await repository.recordReceipt(issued);
+  const prepared = {
+    idempotencyKey: randomUUID(),
+    receiptRef: issued.receiptRef,
+    serviceSubjectRef: issued.serviceSubjectRef,
+    workflowId,
+    slot,
+    intentRef: second.intent.intentRef,
+    intentVersion: 2,
+  };
+  await expect(
+    repository.book({ ...prepared, intentVersion: 1 }),
+  ).rejects.toThrow("Hospital storage operation failed");
+  expect((await repository.book(prepared)).status).toBe("SUCCEEDED");
+  expect(
+    (await repository.findIntent(second.intent.intentRef, 2))!.lockedAt,
+  ).not.toBeNull();
+  expect(
+    (
+      await repository.saveIntent(workflowId, {
+        department: "TEST_PRIVATE_DB_THREE",
+        slot,
+        reason: null,
+      })
+    ).status,
+  ).toBe("CONFLICT");
+});
+
+test("AGENT-08: a failed SQL booking stays replayable and permits a new version", async () => {
+  const slot = freshSlots(1)[0]!,
+    replacement = freshSlots(1)[0]!;
+  const first = await receipt(),
+    second = await receipt();
+  expect((await repository.book(await input(first, slot))).status).toBe(
+    "SUCCEEDED",
+  );
+  const failedInput = await input(second, slot);
+  const failed = await repository.book(failedInput);
+  expect(failed.status).toBe("FAILED");
+  expect(
+    (await repository.findIntent(
+      failedInput.intentRef,
+      failedInput.intentVersion,
+    ))!.lockedAt,
+  ).toBeNull();
+  const changed = await repository.saveIntent(second.workflowId, {
+    department: "TEST_PRIVATE_DB_NEW_SLOT",
+    slot: replacement,
+    reason: null,
+  });
+  expect(changed.status).toBe("SAVED");
+  if (!("intent" in changed)) throw new Error("Intent missing");
+  await repository.markIntentSynced(
+    changed.intent.intentRef,
+    changed.intent.version,
+    new Date(),
+  );
+  expect(
+    (
+      await repository.book({
+        ...failedInput,
+        idempotencyKey: randomUUID(),
+        slot: replacement,
+        intentVersion: changed.intent.version,
+      })
+    ).status,
+  ).toBe("SUCCEEDED");
+  expect(await repository.book(failedInput)).toEqual(failed);
+});
+
+test("VC-12_U3_cross_device_state_binding_survives_a_new_app_instance", async () => {
+  const h = await makeHarness();
+  const first = buildHospitalApp({
+    config: h.config,
+    repository,
+    challenges: h.challenges,
+    now: () => now,
+  });
+  try {
+    const challengeRef = randomUUID();
+    const response = await first.inject({
+      method: "POST",
+      url: "/verifications/challenges",
+      headers: h.bearer,
+      payload: {
+        challenge_ref: challengeRef,
+        consent_request_id: randomUUID(),
+        verification_request_id: randomUUID(),
+        workflow_id: randomUUID(),
+        operation: "book_appointment",
+        policy_version: "1.0.0",
+        required_claims: requiredClaims,
+        cross_device: true,
+      },
+    });
+    expect(response.statusCode).toBe(200);
+    const body = response.json<{
+      state: string;
+      nonce: string;
+      request_uri: string;
+    }>();
+    await first.close();
+    const restartedRepository = createPgRepository(pool);
+    expect(
+      (await restartedRepository.findBinding(challengeRef))!.stateSha256,
+    ).toBe(sha256(body.state));
+    const stored = await pool.query(
+      "SELECT * FROM hospital_challenge_bindings WHERE challenge_ref = $1",
+      [challengeRef],
+    );
+    expect(JSON.stringify(stored.rows)).not.toContain(body.state);
+    const restarted = buildHospitalApp({
+      config: h.config,
+      repository: restartedRepository,
+      challenges: h.challenges,
+      now: () => now,
+    });
+    try {
+      expect(
+        (
+          await restarted.inject({
+            method: "GET",
+            url: new URL(body.request_uri).pathname,
+          })
+        ).statusCode,
+      ).toBe(404);
+      for (const state of [undefined, "TEST_PRIVATE_WRONG_STATE"]) {
+        const refused = await restarted.inject({
+          method: "POST",
+          url: "/verifications/presentations",
+          payload: {
+            challenge_ref: challengeRef,
+            presentation: "not-a-presentation",
+            ...(state ? { state } : {}),
+          },
+        });
+        expect(refused.statusCode).toBe(422);
+        expect(refused.json<{ error: { code: string } }>().error.code).toBe(
+          "STATE_MISMATCH",
+        );
+        expect(h.challenges.isConsumed(body.nonce)).toBe(false);
+      }
+    } finally {
+      await restarted.close();
+    }
+  } finally {
+    await first.close();
+    await h.app.close();
+  }
 });
