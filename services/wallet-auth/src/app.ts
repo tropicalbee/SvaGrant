@@ -70,7 +70,7 @@ const structured = (url: string) =>
   /^\/v1\/(gateway-assertions|consents\/)/.test(url.split("?")[0]!);
 const password = { type: "string", minLength: 1, maxLength: 256 };
 // One process-local dummy hash uses the same parameters as real account hashes.
-// Every login awaits initialization and performs exactly one password check.
+// Admitted logins and reauthentications perform one real password check.
 const dummyPasswordHash = hashPassword("wallet-auth-timing-dummy");
 
 function optionalEmptyBody(
@@ -90,6 +90,7 @@ export function buildWalletAuthApp(options: {
   issuer?: IssuerConfig;
 }) {
   const { repository } = options;
+  const passwordChecks = new Map<string, true>();
   const app = Fastify({
     bodyLimit: 1024,
     ajv: {
@@ -169,30 +170,48 @@ export function buildWalletAuthApp(options: {
     },
     async (request, reply) => {
       const now = clock();
-      const dummyHash = await dummyPasswordHash;
       const account = await repository.findAccount(request.body.profileId);
-      const locked = account?.lockedUntil ? account.lockedUntil > now : false;
-      const passwordMatches = await verifyPassword(
-        request.body.password,
-        account && !locked ? account.passwordHash : dummyHash,
-      );
-      if (!account || locked)
-        return reply.code(401).send({ error: "AUTHENTICATION_FAILED" });
-      if (!passwordMatches) {
-        await repository.recordFailure(account.id, now);
+      const sourceHash = tokenHash(request.ip);
+      const pair = account ? `${account.id}:${sourceHash}` : undefined;
+      if (pair && passwordChecks.has(pair)) {
+        await repository.recordPairFailure(account!.id, sourceHash, now);
+        await verifyPassword(request.body.password, await dummyPasswordHash);
         return reply.code(401).send({ error: "AUTHENTICATION_FAILED" });
       }
-      const token = randomBytes(32).toString("base64url");
-      const session = await repository.createSession(
-        account.id,
-        tokenHash(token),
-        now,
-      );
-      if (!session)
-        return reply.code(401).send({ error: "AUTHENTICATION_FAILED" });
-      return reply
-        .code(201)
-        .send({ token, expiresAt: session.expiresAt.toISOString() });
+      if (pair) passwordChecks.set(pair, true);
+      try {
+        const sourceAllowed = account
+          ? await repository.sourceAllowed(account.id, sourceHash, now)
+          : false;
+        const locked = account?.lockedUntil ? account.lockedUntil > now : false;
+        const dummyHash = await dummyPasswordHash;
+        const passwordMatches = await verifyPassword(
+          request.body.password,
+          account && !locked && sourceAllowed
+            ? account.passwordHash
+            : dummyHash,
+        );
+        if (!account || locked || !sourceAllowed)
+          return reply.code(401).send({ error: "AUTHENTICATION_FAILED" });
+        if (!passwordMatches) {
+          await repository.recordFailure(account.id, sourceHash, now);
+          return reply.code(401).send({ error: "AUTHENTICATION_FAILED" });
+        }
+        const token = randomBytes(32).toString("base64url");
+        const session = await repository.createSession(
+          account.id,
+          tokenHash(token),
+          now,
+        );
+        if (!session)
+          return reply.code(401).send({ error: "AUTHENTICATION_FAILED" });
+        await repository.clearSource(account.id, sourceHash);
+        return reply
+          .code(201)
+          .send({ token, expiresAt: session.expiresAt.toISOString() });
+      } finally {
+        if (pair) passwordChecks.delete(pair);
+      }
     },
   );
 
@@ -217,17 +236,39 @@ export function buildWalletAuthApp(options: {
       if (!activeSession(session, now))
         return reply.code(401).send({ error: "SESSION_INVALID" });
       const account = await repository.findAccountById(session.accountId);
-      if (!account || (account.lockedUntil && account.lockedUntil > now))
-        return reply.code(401).send({ error: "AUTHENTICATION_FAILED" });
-      if (
-        !(await verifyPassword(request.body.password, account.passwordHash))
-      ) {
-        await repository.recordFailure(account.id, now);
+      const sourceHash = tokenHash(request.ip);
+      const pair = account ? `${account.id}:${sourceHash}` : undefined;
+      if (pair && passwordChecks.has(pair)) {
+        await repository.recordPairFailure(account!.id, sourceHash, now);
+        await verifyPassword(request.body.password, await dummyPasswordHash);
         return reply.code(401).send({ error: "AUTHENTICATION_FAILED" });
       }
-      if (!(await repository.reauthenticate(hash!, now)))
-        return reply.code(401).send({ error: "SESSION_INVALID" });
-      return reply.code(204).send();
+      if (pair) passwordChecks.set(pair, true);
+      try {
+        const sourceAllowed = account
+          ? await repository.sourceAllowed(account.id, sourceHash, now)
+          : false;
+        const locked = account?.lockedUntil ? account.lockedUntil > now : false;
+        const dummyHash = await dummyPasswordHash;
+        const passwordMatches = await verifyPassword(
+          request.body.password,
+          account && !locked && sourceAllowed
+            ? account.passwordHash
+            : dummyHash,
+        );
+        if (!account || locked || !sourceAllowed)
+          return reply.code(401).send({ error: "AUTHENTICATION_FAILED" });
+        if (!passwordMatches) {
+          await repository.recordFailure(account.id, sourceHash, now);
+          return reply.code(401).send({ error: "AUTHENTICATION_FAILED" });
+        }
+        if (!(await repository.reauthenticate(hash!, now)))
+          return reply.code(401).send({ error: "SESSION_INVALID" });
+        await repository.clearSource(account.id, sourceHash);
+        return reply.code(204).send();
+      } finally {
+        if (pair) passwordChecks.delete(pair);
+      }
     },
   );
 

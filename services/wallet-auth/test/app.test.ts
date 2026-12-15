@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Writable } from "node:stream";
 
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
@@ -14,6 +14,8 @@ const passwords = {
   meera: "TEST_PRIVATE_MEERA_PASSWORD_52A0",
   tara: "TEST_PRIVATE_TARA_PASSWORD_83B1",
 };
+const sourceDigest = (source: string) =>
+  createHash("sha256").update(source).digest("hex");
 let hashes: Record<"meera" | "tara", string>;
 let memory: ReturnType<typeof memoryRepository>;
 let app: ReturnType<typeof buildWalletAuthApp>;
@@ -318,19 +320,20 @@ test("CONS-05: missing unknown and malformed bearer tokens fail identically", as
   }
 });
 
-test("CONS-05: five failures lock for 15 minutes with generic errors and recovery at boundary", async () => {
+test("WAL-LOCK-04_CONS-05_twenty_sources_lock_for_15_minutes_and_recover_at_boundary", async () => {
   const failures = [];
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 20; i++) {
     const response = await app.inject({
       method: "POST",
       url: "/v1/sessions",
+      remoteAddress: `192.0.2.${i + 1}`,
       payload: { profileId: "meera", password: "wrong" },
     });
     expect(response.statusCode).toBe(401);
     failures.push(response.body);
   }
   expect((await memory.repository.findAccount("meera"))!.failedAttempts).toBe(
-    5,
+    20,
   );
   const locked = await app.inject({
     method: "POST",
@@ -360,15 +363,19 @@ test("CONS-05: five failures lock for 15 minutes with generic errors and recover
   expect((await memory.repository.findAccount("meera"))!.failedAttempts).toBe(
     0,
   );
-});
+}, 30000);
 
 test.each(["unknown", "locked"] as const)(
   "CONS-05: %s login branch performs one real password check",
   async (branch) => {
     if (branch === "locked") {
       const account = (await memory.repository.findAccount("meera"))!;
-      for (let i = 0; i < 5; i++)
-        await memory.repository.recordFailure(account.id, now);
+      for (let i = 0; i < 20; i++)
+        await memory.repository.recordFailure(
+          account.id,
+          sourceDigest(`192.0.2.${i + 1}`),
+          now,
+        );
     }
     const check = vi.spyOn(passwordFunctions, "verifyPassword");
     try {
@@ -389,6 +396,285 @@ test.each(["unknown", "locked"] as const)(
     }
   },
 );
+
+const sourceA = "192.0.2.100";
+const sourceB = "192.0.2.101";
+const sourceLogin = (
+  source: string,
+  candidate = "wrong",
+  profileId = "meera",
+) =>
+  app.inject({
+    method: "POST",
+    url: "/v1/sessions",
+    remoteAddress: source,
+    payload: { profileId, password: candidate },
+  });
+const sourceReauth = (token: string, source: string, candidate = "wrong") =>
+  app.inject({
+    method: "POST",
+    url: "/v1/sessions/reauth",
+    remoteAddress: source,
+    headers: auth(token),
+    payload: { password: candidate },
+  });
+
+test("WAL-LOCK-01_CONS-05_waiting_source_does_not_block_another_source_or_store_raw_ips", async () => {
+  for (let i = 0; i < 3; i++)
+    expect((await sourceLogin(sourceA)).statusCode).toBe(401);
+  expect((await sourceLogin(sourceA, passwords.meera)).statusCode).toBe(401);
+  expect((await sourceLogin(sourceB, passwords.meera)).statusCode).toBe(201);
+  const account = (await memory.repository.findAccount("meera"))!;
+  expect(memory.sourceFailures.size).toBe(1);
+  expect(
+    memory.sourceFailures.get(`${account.id}:${sourceDigest(sourceA)}`),
+  ).toEqual({
+    accountId: account.id,
+    sourceHash: sourceDigest(sourceA),
+    failures: 3,
+    nextAllowedAt: new Date(now.getTime() + 1000),
+  });
+  for (const source of [sourceA, sourceB]) {
+    expect(JSON.stringify([...memory.sourceFailures]).includes(source)).toBe(
+      false,
+    );
+    expect(logs.join("").includes(source)).toBe(false);
+  }
+});
+
+test("WAL-LOCK-02_CONS-05_backoff_doubles_from_one_second_and_caps_at_15_minutes", async () => {
+  const account = (await memory.repository.findAccount("meera"))!;
+  const key = `${account.id}:${sourceDigest(sourceA)}`;
+  for (let failure = 1; failure <= 14; failure++) {
+    expect((await sourceLogin(sourceA)).statusCode).toBe(401);
+    const row = memory.sourceFailures.get(key)!;
+    expect(row.failures).toBe(failure);
+    if (failure < 3) {
+      expect(row.nextAllowedAt).toBe(null);
+      continue;
+    }
+    const delay = Math.min(2 ** (failure - 3) * 1000, 900000);
+    const deadline = new Date(now.getTime() + delay);
+    expect(row.nextAllowedAt).toEqual(deadline);
+    now = new Date(deadline.getTime() - 1);
+    expect((await sourceLogin(sourceA, passwords.meera)).statusCode).toBe(401);
+    expect(memory.sourceFailures.get(key)!.failures).toBe(failure);
+    now = deadline;
+  }
+  expect((await memory.repository.findAccount("meera"))!.lockedUntil).toBe(
+    null,
+  );
+}, 30000);
+
+test("WAL-LOCK-03_CONS-05_success_clears_only_the_successful_source", async () => {
+  for (const source of [sourceA, sourceB])
+    for (let i = 0; i < 2; i++)
+      expect((await sourceLogin(source)).statusCode).toBe(401);
+  const account = (await memory.repository.findAccount("meera"))!;
+  const other = structuredClone(
+    memory.sourceFailures.get(`${account.id}:${sourceDigest(sourceB)}`),
+  );
+  expect(other!.failures).toBe(2);
+  expect((await sourceLogin(sourceA, passwords.meera)).statusCode).toBe(201);
+  expect(
+    memory.sourceFailures.has(`${account.id}:${sourceDigest(sourceA)}`),
+  ).toBe(false);
+  expect(
+    memory.sourceFailures.get(`${account.id}:${sourceDigest(sourceB)}`),
+  ).toEqual(other);
+  expect((await sourceLogin(sourceB, passwords.meera)).statusCode).toBe(201);
+  expect(memory.sourceFailures.size).toBe(0);
+});
+
+test("WAL-LOCK-05_CONS-05_login_and_reauth_share_backoff_and_reauth_clears_only_its_source", async () => {
+  const token = await login();
+  expect((await sourceLogin(sourceA)).statusCode).toBe(401);
+  for (let i = 0; i < 2; i++)
+    expect((await sourceReauth(token, sourceA)).statusCode).toBe(401);
+  expect((await sourceReauth(token, sourceA, passwords.meera)).statusCode).toBe(
+    401,
+  );
+  expect(
+    (await memory.repository.findSession(tokenHash(token)))!.reauthenticatedAt,
+  ).toBe(null);
+  expect((await sourceReauth(token, sourceB, passwords.meera)).statusCode).toBe(
+    204,
+  );
+  const account = (await memory.repository.findAccount("meera"))!;
+  const key = `${account.id}:${sourceDigest(sourceA)}`;
+  expect(memory.sourceFailures.get(key)!.failures).toBe(3);
+  now = new Date(now.getTime() + 1000);
+  expect((await sourceReauth(token, sourceA, passwords.meera)).statusCode).toBe(
+    204,
+  );
+  expect(memory.sourceFailures.has(key)).toBe(false);
+  expect((await memory.repository.findAccount("meera"))!.failedAttempts).toBe(
+    3,
+  );
+  expect(
+    (await memory.repository.findSession(tokenHash(token)))!.reauthenticatedAt,
+  ).toEqual(now);
+});
+
+test("WAL-LOCK-06_CONS-05_refusal_bodies_and_real_password_check_paths_are_identical", async () => {
+  const token = await login();
+  const wrong = await sourceLogin(sourceA);
+  expect(wrong.statusCode).toBe(401);
+  for (let i = 0; i < 2; i++)
+    expect((await sourceLogin(sourceA)).statusCode).toBe(401);
+  const check = vi.spyOn(passwordFunctions, "verifyPassword");
+  try {
+    for (const attempt of [
+      () => sourceLogin(sourceA, passwords.meera),
+      () => sourceReauth(token, sourceA, passwords.meera),
+      () => sourceLogin(sourceB, passwords.meera, "unknown"),
+    ]) {
+      check.mockClear();
+      const response = await attempt();
+      expect(response.statusCode).toBe(401);
+      expect(response.body).toBe(wrong.body);
+      expect(check).toHaveBeenCalledTimes(1);
+      // The spy delegates to real scrypt; waiting and unknown paths use the dummy.
+      expect(check.mock.calls[0]![1]).not.toBe(hashes.meera);
+    }
+    for (let i = 0; i < 17; i++)
+      expect((await sourceLogin(`198.51.100.${i + 1}`)).statusCode).toBe(401);
+    expect((await memory.repository.findAccount("meera"))!.lockedUntil).toEqual(
+      new Date(now.getTime() + 900000),
+    );
+    for (const attempt of [
+      () => sourceLogin(sourceB, passwords.meera),
+      () => sourceReauth(token, sourceB, passwords.meera),
+    ]) {
+      check.mockClear();
+      const response = await attempt();
+      expect(response.statusCode).toBe(401);
+      expect(response.body).toBe(wrong.body);
+      expect(check).toHaveBeenCalledTimes(1);
+      expect(check.mock.calls[0]![1]).not.toBe(hashes.meera);
+    }
+  } finally {
+    check.mockRestore();
+  }
+}, 30000);
+
+test.each(["login", "reauth", "mixed"] as const)(
+  "WAL-LOCK-07_CONS-05_twenty_concurrent_%s_failures_only_lock_the_source",
+  async (route) => {
+    const token = route === "login" ? undefined : await login();
+    const check = vi.spyOn(passwordFunctions, "verifyPassword");
+    try {
+      const responses = await Promise.all(
+        Array.from({ length: 20 }, (_, index) =>
+          route === "reauth" || (route === "mixed" && index % 2 === 1)
+            ? sourceReauth(token!, sourceA)
+            : sourceLogin(sourceA),
+        ),
+      );
+      expect(responses.every((response) => response.statusCode === 401)).toBe(
+        true,
+      );
+      expect(new Set(responses.map((response) => response.body)).size).toBe(1);
+      expect(check).toHaveBeenCalledTimes(20);
+      expect(
+        check.mock.calls.filter(([, hash]) => hash === hashes.meera),
+      ).toHaveLength(1);
+      expect(
+        check.mock.calls.filter(([, hash]) => hash !== hashes.meera),
+      ).toHaveLength(19);
+      const account = (await memory.repository.findAccount("meera"))!;
+      expect(account.failedAttempts).toBe(1);
+      expect(account.lockedUntil).toBe(null);
+      expect(
+        memory.sourceFailures.get(`${account.id}:${sourceDigest(sourceA)}`),
+      ).toEqual({
+        accountId: account.id,
+        sourceHash: sourceDigest(sourceA),
+        failures: 20,
+        nextAllowedAt: new Date(now.getTime() + 900000),
+      });
+      expect((await sourceLogin(sourceB, passwords.meera)).statusCode).toBe(
+        201,
+      );
+    } finally {
+      check.mockRestore();
+    }
+  },
+  30000,
+);
+
+test.each(["login", "reauth"] as const)(
+  "WAL-LOCK-13_CONS-05_inflight_%s_refusal_awaits_a_real_dummy_password_check",
+  async (route) => {
+    const check = vi.spyOn(passwordFunctions, "verifyPassword");
+    const completedAtResponse: unknown[] = [];
+    app.addHook("onSend", (request, _reply, payload, done) => {
+      if (request.ip === sourceA) {
+        const candidate = (request.body as { password: string }).password;
+        const index = check.mock.calls.findIndex(
+          ([value]) => value === candidate,
+        );
+        completedAtResponse.push(check.mock.settledResults[index]);
+      }
+      done(null, payload);
+    });
+    try {
+      const token = route === "reauth" ? await login() : undefined;
+      check.mockClear();
+      const responses = await Promise.all(
+        Array.from({ length: 2 }, (_, index) =>
+          route === "reauth"
+            ? sourceReauth(token!, sourceA, `wrong-${index}`)
+            : sourceLogin(sourceA, `wrong-${index}`),
+        ),
+      );
+      for (const response of responses) {
+        expect(response.statusCode).toBe(401);
+        expect(response.json()).toEqual({ error: "AUTHENTICATION_FAILED" });
+      }
+      expect(check).toHaveBeenCalledTimes(2);
+      expect(
+        check.mock.calls.filter(([, hash]) => hash === hashes.meera),
+      ).toHaveLength(1);
+      expect(
+        check.mock.calls.filter(([, hash]) => hash !== hashes.meera),
+      ).toHaveLength(1);
+      expect(completedAtResponse).toEqual([
+        { type: "fulfilled", value: false },
+        { type: "fulfilled", value: false },
+      ]);
+      const account = (await memory.repository.findAccount("meera"))!;
+      expect(account.failedAttempts).toBe(1);
+      expect(account.lockedUntil).toBe(null);
+      expect(
+        memory.sourceFailures.get(`${account.id}:${sourceDigest(sourceA)}`)!
+          .failures,
+      ).toBe(2);
+    } finally {
+      check.mockRestore();
+    }
+  },
+);
+
+test("WAL-LOCK-08_CONS-05_source_is_account_bound_and_proxy_headers_cannot_bypass_wait", async () => {
+  for (let i = 0; i < 3; i++)
+    expect((await sourceLogin(sourceA)).statusCode).toBe(401);
+  const spoofed = await app.inject({
+    method: "POST",
+    url: "/v1/sessions",
+    remoteAddress: sourceA,
+    headers: { "x-forwarded-for": sourceB },
+    payload: { profileId: "meera", password: passwords.meera },
+  });
+  expect(spoofed.statusCode).toBe(401);
+  expect((await sourceLogin(sourceA, passwords.tara, "tara")).statusCode).toBe(
+    201,
+  );
+  const meera = (await memory.repository.findAccount("meera"))!;
+  expect(
+    memory.sourceFailures.get(`${meera.id}:${sourceDigest(sourceA)}`)!.failures,
+  ).toBe(3);
+});
 
 test("CONS-05: wrong reauthentication password never stamps a session", async () => {
   const token = await login();

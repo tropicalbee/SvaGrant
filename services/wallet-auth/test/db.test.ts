@@ -178,16 +178,18 @@ test("CONS-05: parallel failed logins lock atomically and expire after 15 minute
   const account = (await repository.findAccount("meera"))!;
   await repository.createSession(account.id, hash(token()), now);
   await Promise.all(
-    Array.from({ length: 5 }, () => repository.recordFailure(account.id, now)),
+    Array.from({ length: 20 }, (_, index) =>
+      repository.recordFailure(account.id, hash(`source-${index}`), now),
+    ),
   );
   const locked = (await repository.findAccountById(account.id))!;
-  expect(locked.failedAttempts).toBe(5);
+  expect(locked.failedAttempts).toBe(20);
   expect(locked.lockedUntil).toEqual(new Date(now.getTime() + 900000));
   expect(
     await repository.createSession(account.id, hash(token()), now),
   ).toBeUndefined();
   const after = new Date(now.getTime() + 900000);
-  await repository.recordFailure(account.id, after);
+  await repository.recordFailure(account.id, hash("source-after-lock"), after);
   const reset = (await repository.findAccountById(account.id))!;
   expect(reset.failedAttempts).toBe(1);
   expect(reset.lockedUntil).toBe(null);
@@ -195,4 +197,165 @@ test("CONS-05: parallel failed logins lock atomically and expire after 15 minute
     (await repository.createSession(account.id, hash(token()), after))!
       .accountId,
   ).toBe(account.id);
+});
+
+interface StoredSourceFailure {
+  accountId: string;
+  sourceHash: string;
+  failures: number;
+  nextAllowedAt: Date | null;
+}
+
+async function lockoutAccount() {
+  const template = (await repository.findAccount("meera"))!;
+  return (await repository.createAccount(
+    `lockout-${token()}`,
+    template.passwordHash,
+  ))!;
+}
+
+async function sourceRows(accountId: string) {
+  return (
+    await pool.query<StoredSourceFailure>(
+      `SELECT account_id AS "accountId", source_hash AS "sourceHash",
+        failures, next_allowed_at AS "nextAllowedAt"
+      FROM wallet_login_failures WHERE account_id = $1 ORDER BY source_hash`,
+      [accountId],
+    )
+  ).rows;
+}
+
+test("WAL-LOCK-09_CONS-05_database_source_backoff_doubles_and_caps_at_15_minutes", async () => {
+  const account = await lockoutAccount();
+  const sourceA = hash("203.0.113.10");
+  const sourceB = hash("203.0.113.11");
+  const delays = [
+    0, 0, 1000, 2000, 4000, 8000, 16000, 32000, 64000, 128000, 256000, 512000,
+    900000, 900000,
+  ];
+  let clock = new Date(now);
+  expect(await repository.sourceAllowed(account.id, sourceA, clock)).toBe(true);
+  for (const [index, delay] of delays.entries()) {
+    await repository.recordFailure(account.id, sourceA, clock);
+    const rows = await sourceRows(account.id);
+    expect(rows).toEqual([
+      {
+        accountId: account.id,
+        sourceHash: sourceA,
+        failures: index + 1,
+        nextAllowedAt: delay ? new Date(clock.getTime() + delay) : null,
+      },
+    ]);
+    expect((await repository.findAccountById(account.id))!.failedAttempts).toBe(
+      index + 1,
+    );
+    expect(await repository.sourceAllowed(account.id, sourceB, clock)).toBe(
+      true,
+    );
+    if (delay) {
+      expect(
+        await repository.sourceAllowed(
+          account.id,
+          sourceA,
+          new Date(clock.getTime() + delay - 1),
+        ),
+      ).toBe(false);
+      clock = new Date(clock.getTime() + delay);
+    }
+    expect(await repository.sourceAllowed(account.id, sourceA, clock)).toBe(
+      true,
+    );
+  }
+  const stored = JSON.stringify(await sourceRows(account.id));
+  expect(stored).not.toContain("203.0.113.10");
+  expect(stored).not.toContain("203.0.113.11");
+  expect((await repository.findAccountById(account.id))!.lockedUntil).toBe(
+    null,
+  );
+});
+
+test("WAL-LOCK-10_CONS-05_database_clear_source_preserves_other_sources_and_accounts", async () => {
+  const account = await lockoutAccount();
+  const other = await lockoutAccount();
+  const sourceA = hash("203.0.113.20");
+  const sourceB = hash("203.0.113.21");
+  for (let index = 0; index < 3; index++) {
+    await repository.recordFailure(account.id, sourceA, now);
+    await repository.recordFailure(other.id, sourceA, now);
+  }
+  for (let index = 0; index < 2; index++)
+    await repository.recordFailure(account.id, sourceB, now);
+  const beforeB = (await sourceRows(account.id)).find(
+    (row) => row.sourceHash === sourceB,
+  )!;
+  const beforeOther = await sourceRows(other.id);
+  await repository.clearSource(account.id, sourceA);
+  expect(await sourceRows(account.id)).toEqual([beforeB]);
+  expect(await sourceRows(other.id)).toEqual(beforeOther);
+  expect(await repository.sourceAllowed(account.id, sourceA, now)).toBe(true);
+  expect(await repository.sourceAllowed(other.id, sourceA, now)).toBe(false);
+  expect((await repository.findAccountById(account.id))!.failedAttempts).toBe(
+    5,
+  );
+});
+
+test("WAL-LOCK-11_CONS-05_database_pair_only_failures_do_not_lock_the_account", async () => {
+  const account = await lockoutAccount();
+  const source = hash("203.0.113.30");
+  await Promise.all(
+    Array.from({ length: 20 }, () =>
+      repository.recordPairFailure(account.id, source, now),
+    ),
+  );
+  expect(await sourceRows(account.id)).toEqual([
+    {
+      accountId: account.id,
+      sourceHash: source,
+      failures: 20,
+      nextAllowedAt: new Date(now.getTime() + 900000),
+    },
+  ]);
+  const stored = (await repository.findAccountById(account.id))!;
+  expect(stored.failedAttempts).toBe(0);
+  expect(stored.lockedUntil).toBe(null);
+  expect(await repository.sourceAllowed(account.id, source, now)).toBe(false);
+  expect(
+    await repository.sourceAllowed(account.id, hash("203.0.113.31"), now),
+  ).toBe(true);
+  expect(
+    (await repository.createSession(account.id, hash(token()), now))!.accountId,
+  ).toBe(account.id);
+});
+
+test("WAL-LOCK-12_CONS-05_database_20_distinct_sources_lock_until_the_exact_boundary", async () => {
+  const account = await lockoutAccount();
+  const sessionHash = hash(token());
+  await repository.createSession(account.id, sessionHash, now);
+  for (let index = 0; index < 19; index++)
+    await repository.recordFailure(account.id, hash(`spread-${index}`), now);
+  const before = (await repository.findAccountById(account.id))!;
+  expect(before.failedAttempts).toBe(19);
+  expect(before.lockedUntil).toBe(null);
+  await repository.recordFailure(account.id, hash("spread-19"), now);
+  const locked = (await repository.findAccountById(account.id))!;
+  expect(locked.failedAttempts).toBe(20);
+  expect(locked.lockedUntil).toEqual(new Date(now.getTime() + 900000));
+  expect(await sourceRows(account.id)).toHaveLength(20);
+  expect(
+    await repository.sourceAllowed(account.id, hash("fresh-source"), now),
+  ).toBe(true);
+  const justBefore = new Date(now.getTime() + 899999);
+  expect(
+    await repository.createSession(account.id, hash(token()), justBefore),
+  ).toBeUndefined();
+  expect(await repository.reauthenticate(sessionHash, justBefore)).toBe(false);
+  const boundary = new Date(now.getTime() + 900000);
+  expect(await repository.reauthenticate(sessionHash, boundary)).toBe(true);
+  expect(
+    (await repository.createSession(account.id, hash(token()), boundary))!
+      .accountId,
+  ).toBe(account.id);
+  expect((await repository.findAccountById(account.id))!.failedAttempts).toBe(
+    0,
+  );
 });
