@@ -169,6 +169,37 @@ def test_AGENT_10_shared_guard_uses_observed_branch_not_parent(
         gateway.close()
 
 
+def test_AGENT_05_shared_module_refuses_response_for_another_workflow() -> None:
+    foreign = "00000000-0000-4000-8000-000000000099"
+    requests = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        body = workflow("READY_FOR_EXECUTION")
+        body["workflow_id"] = foreign
+        return httpx.Response(200, json=body)
+
+    gateway = Gateway(
+        "http://127.0.0.1:3000",
+        TOKEN,
+        UUID(SUBJECT),
+        transport=httpx.MockTransport(handle),
+    )
+    try:
+        result = gateway.call("get_workflow", {"workflow_id": WORKFLOW})
+        assert result.data == {"error": {"code": "INVALID_RESPONSE"}}
+        assert len(requests) == 1
+        for target in (foreign, WORKFLOW):
+            refused = gateway.call(
+                "execute_operation",
+                {"workflow_id": target, "operation": "book_appointment"},
+            )
+            assert refused.data == {"error": {"code": "VALIDATION_ERROR"}}
+        assert len(requests) == 1
+    finally:
+        gateway.close()
+
+
 @pytest.mark.parametrize("kind", ["timeout", "server", "malformed"])
 def test_AGENT_10_uncertain_dispatch_latches_shared_hold(kind: str) -> None:
     requests = []

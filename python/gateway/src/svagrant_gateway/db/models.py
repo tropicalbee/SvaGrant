@@ -206,7 +206,12 @@ class Participant(Identified, Created, Base):
 
 class WorkflowOperation(Identified, Created, Base):
     __tablename__ = "workflow_operations"
-    __table_args__ = (state_check(__tablename__, BRANCH_STATES),)
+    __table_args__ = (
+        state_check(__tablename__, BRANCH_STATES),
+        UniqueConstraint(
+            "workflow_id", "operation", name="uq_workflow_operations_workflow_operation"
+        ),
+    )
     workflow_id: Mapped[UUID] = mapped_column(ForeignKey("workflows.id"))
     participant_id: Mapped[UUID] = mapped_column(ForeignKey("participants.id"))
     subject_ref: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
@@ -302,12 +307,21 @@ class ConsentEvent(Identified, Base):
 
 class VerificationRequest(Identified, Base):
     __tablename__ = "verification_requests"
-    __table_args__ = (state_check(__tablename__, VERIFICATION_STATES),)
+    __table_args__ = (
+        state_check(__tablename__, VERIFICATION_STATES),
+        CheckConstraint(
+            "verification_method IN ('sd_jwt_demo', 'assisted_manual')",
+            name="ck_verification_requests_method",
+        ),
+    )
     consent_request_id: Mapped[UUID] = mapped_column(ForeignKey("consent_requests.id"))
     workflow_id: Mapped[UUID] = mapped_column(ForeignKey("workflows.id"))
     subject_ref: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     service_ref: Mapped[UUID] = mapped_column(ForeignKey("services.id"))
     verifier_id: Mapped[str] = mapped_column(String(64))
+    verification_method: Mapped[str] = mapped_column(
+        String(32), default="sd_jwt_demo", server_default="sd_jwt_demo"
+    )
     verifier_challenge_ref: Mapped[UUID] = mapped_column(Uuid())
     policy_version: Mapped[str] = mapped_column(String(32))
     operation: Mapped[str] = mapped_column(String(64))
@@ -331,6 +345,16 @@ class VerificationReceipt(Identified, Base):
             "verification_method IN ('sd_jwt_demo', 'assisted_manual')",
             name="ck_receipts_verification_method",
         ),
+        CheckConstraint(
+            "assurance_level IN ('credential_demo', 'assisted_unverified')",
+            name="ck_receipts_assurance_level",
+        ),
+        CheckConstraint(
+            "(verification_method = 'sd_jwt_demo' AND assurance_level = "
+            "'credential_demo') OR (verification_method = 'assisted_manual' AND "
+            "assurance_level = 'assisted_unverified')",
+            name="ck_receipts_method_assurance_pair",
+        ),
     )
     verification_request_id: Mapped[UUID] = mapped_column(
         ForeignKey("verification_requests.id"), unique=True
@@ -346,6 +370,7 @@ class VerificationReceipt(Identified, Base):
     operation: Mapped[str] = mapped_column(String(64))
     policy_version: Mapped[str] = mapped_column(String(32))
     verification_method: Mapped[str] = mapped_column(String(32))
+    assurance_level: Mapped[str] = mapped_column(String(32))
     result: Mapped[str] = mapped_column(String(32))
     token_sha256: Mapped[str] = mapped_column(String(64))
     issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -383,7 +408,15 @@ class Invitation(Identified, Base):
     inviter_ref: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     subject_ref: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     participant_id: Mapped[UUID | None] = mapped_column(ForeignKey("participants.id"))
-    token_sha256: Mapped[str] = mapped_column(String(64), unique=True)
+    service_ref: Mapped[UUID] = mapped_column(
+        ForeignKey("services.id", name="fk_invitations_service_ref")
+    )
+    operation: Mapped[str] = mapped_column(String(64))
+    # Null until the owner approves: the attendant link uses this gateway-minted
+    # reference, never the hospital's (ADR-033).
+    appointment_ref: Mapped[UUID | None] = mapped_column(Uuid())
+    # Null until the owner approves; only the hash is ever stored.
+    token_sha256: Mapped[str | None] = mapped_column(String(64), unique=True)
     issued_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now
     )
@@ -414,4 +447,20 @@ class AuditEvent(Identified, Base):
     )
     occurred_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now
+    )
+    # Hash chain (ADR-030): the first row is 1 and its prev is 64 zeros.
+    chain_seq: Mapped[int] = mapped_column(Integer)
+    prev_sha256: Mapped[str] = mapped_column(String(64))
+    row_sha256: Mapped[str] = mapped_column(String(64))
+    __table_args__ = (
+        UniqueConstraint("chain_seq", name="uq_audit_events_chain_seq"),
+        UniqueConstraint("row_sha256", name="uq_audit_events_row_sha256"),
+        # PostgreSQL regex operator; the SQLite test tables skip it.
+        CheckConstraint(
+            "prev_sha256 ~ '^[0-9a-f]{64}$'", name="ck_audit_events_prev_sha256"
+        ).ddl_if(dialect="postgresql"),
+        # PostgreSQL regex operator; the SQLite test tables skip it.
+        CheckConstraint(
+            "row_sha256 ~ '^[0-9a-f]{64}$'", name="ck_audit_events_row_sha256"
+        ).ddl_if(dialect="postgresql"),
     )

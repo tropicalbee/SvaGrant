@@ -48,6 +48,7 @@ export async function setup(
   const keys = resolve(directory, "keys", randomUUID());
   await mkdir(keys, { recursive: true, mode: 0o700 });
   const env: Record<string, string> = {};
+  env.SVAGRANT_ISSUER_OFFER_SECRET = randomBytes(32).toString("base64url");
   const token = (name: string, prefix: string, hash: string) => {
     const value = prefix + randomBytes(32).toString("base64url");
     env[name] = value;
@@ -91,6 +92,7 @@ export async function setup(
     "postgresql+psycopg:",
   );
   env.SVAGRANT_MEERA_PASSWORD = randomBytes(24).toString("base64url");
+  env.SVAGRANT_TARA_PASSWORD = randomBytes(24).toString("base64url");
   async function key(
     name: string,
     script?: string,
@@ -159,6 +161,8 @@ export async function setup(
   env.SVAGRANT_HOSPITAL_ISSUER_JWKS_FILE = await publicFile("issuer", {
     "https://issuer.synthetic.test": [issuer.publicKey],
   });
+  env.SVAGRANT_ATTENDANT_ISSUER_JWKS_FILE =
+    env.SVAGRANT_HOSPITAL_ISSUER_JWKS_FILE;
   env.SVAGRANT_HOSPITAL_SUBJECT_KEY_FILE = resolve(
     keys,
     "hospital-subject.key",
@@ -173,15 +177,47 @@ export async function setup(
     "policies/demo-hospital/book_appointment/1.0.0.yaml",
   );
   env.SVAGRANT_HOSPITAL_VERIFIER_ID = "demo-hospital";
-  env.SVAGRANT_HOSPITAL_SLOTS =
-    "2026-12-10T09:00:00Z,2026-12-10T09:30:00Z,2026-12-10T10:00:00Z";
+  // Eight slots so repeated story runs on one database still find a free one.
+  env.SVAGRANT_HOSPITAL_SLOTS = [
+    "09:00",
+    "09:30",
+    "10:00",
+    "10:30",
+    "11:00",
+    "11:30",
+    "12:00",
+    "12:30",
+  ]
+    .map((time) => `2026-12-10T${time}:00Z`)
+    .join(",");
   env.SVAGRANT_HOSPITAL_PORT = "3003";
+  env.SVAGRANT_ATTENDANT_RECEIPT_JWK_FILE = attendant.path;
+  env.SVAGRANT_ATTENDANT_SUBJECT_KEY_FILE = resolve(
+    keys,
+    "attendant-subject.key",
+  );
+  await writeFile(
+    env.SVAGRANT_ATTENDANT_SUBJECT_KEY_FILE,
+    randomBytes(32).toString("base64url"),
+    { flag: "wx", mode: 0o600 },
+  );
+  env.SVAGRANT_ATTENDANT_POLICY_FILE = resolve(
+    root,
+    "policies/demo-attendant/issue_attendant_pass/1.0.0.yaml",
+  );
+  env.SVAGRANT_ATTENDANT_VERIFIER_ID = "demo-attendant";
+  env.SVAGRANT_ATTENDANT_PORT = "3004";
   env.SVAGRANT_ISSUER_URL = "http://issuer.svagrant.localhost:3001";
   env.SVAGRANT_GATEWAY_URL = "http://gateway.svagrant.localhost:3000";
   env.SVAGRANT_WALLET_AUTH_URL = "http://wallet.svagrant.localhost:3002";
   env.SVAGRANT_HOSPITAL_URL = "http://hospital.svagrant.localhost:3003";
+  env.SVAGRANT_HOSPITAL_PUBLIC_BASE_URL = env.SVAGRANT_HOSPITAL_URL;
+  env.SVAGRANT_HOSPITAL_REQUEST_TTL_SECONDS = "300";
+  env.SVAGRANT_ATTENDANT_URL = "http://attendant.svagrant.localhost:3004";
   env.SVAGRANT_WALLET_GATEWAY_URL = env.SVAGRANT_GATEWAY_URL;
   env.SVAGRANT_HOSPITAL_GATEWAY_RECEIPT_URL = `${env.SVAGRANT_GATEWAY_URL}/api/v1/verifications/receipt`;
+  env.SVAGRANT_ATTENDANT_GATEWAY_RECEIPT_URL =
+    env.SVAGRANT_HOSPITAL_GATEWAY_RECEIPT_URL;
   env.SVAGRANT_REGISTRY_DIR = resolve(directory, "registry/services");
   env.SVAGRANT_AGENTS_DIR = resolve(directory, "agents");
   const result = spawnSync(

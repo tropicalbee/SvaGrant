@@ -12,7 +12,16 @@ export interface ReceiptFields {
   serviceSubjectRef: string;
   policyVersion: string;
   result: "VERIFIED" | "REJECTED";
+  verificationMethod?: VerificationMethod;
 }
+
+export type VerificationMethod = "sd_jwt_demo" | "assisted_manual";
+
+// One fixed pair per method; the two never share a level (ADR-034).
+export const assuranceLevels: Record<VerificationMethod, string> = {
+  sd_jwt_demo: "credential_demo",
+  assisted_manual: "assisted_unverified",
+};
 
 // ADR-021 receipt: the exact claim set, no claim value, at most 300 seconds.
 export async function signReceipt(
@@ -21,6 +30,7 @@ export async function signReceipt(
   now: Date,
 ): Promise<{ receiptRef: string; token: string }> {
   const receiptRef = randomUUID();
+  const method = fields.verificationMethod ?? "sd_jwt_demo";
   const issuedAt = Math.floor(now.getTime() / 1000);
   const token = await new SignJWT({
     workflow_id: fields.workflowId,
@@ -30,7 +40,8 @@ export async function signReceipt(
     operation: fields.operation,
     service_subject_ref: fields.serviceSubjectRef,
     policy_version: fields.policyVersion,
-    verification_method: "sd_jwt_demo",
+    verification_method: method,
+    assurance_level: assuranceLevels[method],
     result: fields.result,
   })
     .setProtectedHeader({

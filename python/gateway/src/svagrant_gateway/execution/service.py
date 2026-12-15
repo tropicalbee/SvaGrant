@@ -14,7 +14,7 @@ from svagrant_gateway.delegation.authorize import authorize_operation
 from svagrant_gateway.delegation.records import GrantRecord
 from svagrant_gateway.delegation.rules import move
 from svagrant_gateway.policy import GrantView, PolicyEngine, ReceiptView
-from svagrant_gateway.receipts import verify
+from svagrant_gateway.receipts import ALTERNATIVE_METHODS, METHOD_ASSURANCE, verify
 from svagrant_gateway.registry import Registry
 from svagrant_gateway.registry.errors import ApiError
 from svagrant_gateway.workflow import release_reservation, transition
@@ -34,6 +34,84 @@ class ExecutionContext:
     signer: Signer
     client: ServiceClient
     now: datetime
+
+
+def sync_intent(
+    ctx: ExecutionContext,
+    service_id: str,
+    workflow_id: UUID,
+    operation: str,
+    intent: Intent,
+) -> dict:
+    with ctx.repository.transaction() as tx:
+        workflow = tx.workflow(workflow_id, lock=True)
+        if workflow is None:
+            raise ApiError("NOT_FOUND")
+        branch = next(
+            (
+                b
+                for b in tx.operations(workflow_id)
+                if b.service_id == service_id and b.operation == operation
+            ),
+            None,
+        )
+        if branch is None:
+            raise ApiError("NOT_FOUND")
+        branch = tx.operation(branch.id, lock=True)
+        assert branch is not None
+        current = tx.intent(branch.id)
+        if current == intent:
+            return {"status": "SYNCED"}
+        grants = tx.grants(branch.id)
+        if (
+            branch.state
+            in {"EXECUTING", "UNKNOWN", "COMPLETED", "CANCELLED", "EXPIRED", "FAILED"}
+            or workflow.state
+            in {"COMPLETED", "PARTIALLY_COMPLETED", "CANCELLED", "FAILED", "EXPIRED"}
+            or any(
+                g.grant_type == "OPERATION_AUTHORIZATION"
+                and g.state in {"RESERVED", "CONSUMED"}
+                for g in grants
+            )
+            or (current.ref is not None and current.ref != intent.ref)
+            or intent.version != (current.version or 0) + 1
+        ):
+            raise ApiError("CONFLICT")
+        revoked = None
+        if branch.state == "READY_FOR_EXECUTION":
+            for grant in grants:
+                if (
+                    grant.grant_type == "OPERATION_AUTHORIZATION"
+                    and grant.state == "ACTIVE"
+                ):
+                    tx.set_grant_state(
+                        grant.id, move("grant", grant.state, "REVOKED"), ctx.now
+                    )
+                    revoked = grant.id
+            tx.set_operation_state(
+                branch.id,
+                str(
+                    transition(
+                        "branch",
+                        branch.state,
+                        "AWAITING_OPERATION_APPROVAL",
+                        intent_changed=True,
+                    ).value
+                ),
+            )
+        tx.set_intent(branch.id, intent)
+        tx.audit(
+            EventType.OPERATION_INTENT_CHANGED,
+            References(
+                subject_ref=branch.subject_ref,
+                agent_ref=workflow.agent_ref,
+                service_id=service_id,
+                workflow_id=workflow_id,
+                operation_ref=branch.id,
+                grant_id=revoked,
+            ),
+        )
+    return {"status": "SYNCED"}
 
 
 def accept_receipt(ctx: ExecutionContext, service: str, token: str) -> dict:
@@ -63,6 +141,19 @@ def accept_receipt(ctx: ExecutionContext, service: str, token: str) -> dict:
             or receipt.policy_version != ctx.registry.public(service).policy_version
         ):
             raise ApiError("POLICY_CHANGED")
+        if METHOD_ASSURANCE.get(receipt.verification_method) != receipt.assurance_level:
+            raise ApiError("VERIFIER_MISMATCH")
+        if receipt.verification_method != verification.verification_method:
+            raise ApiError("VERIFIER_MISMATCH")
+        if receipt.verification_method == "assisted_manual":
+            policy = ctx.policies.get(
+                (service, receipt.operation, receipt.policy_version)
+            )
+            if policy is None or not any(
+                ALTERNATIVE_METHODS.get(name) == "assisted_manual"
+                for name in policy.alternatives
+            ):
+                raise ApiError("POLICY_DENIED")
         if (
             verification.state != "AWAITING_PRESENTATION"
             or tx.receipt(receipt.jti) is not None
@@ -95,7 +186,10 @@ def accept_receipt(ctx: ExecutionContext, service: str, token: str) -> dict:
         )
         workflow = tx.workflow(consent.workflow_id)
         tx.audit(
-            EventType.VERIFICATION_SUCCEEDED
+            EventType.ASSISTED_VERIFICATION_COMPLETED
+            if receipt.verification_method == "assisted_manual"
+            and receipt.result == "VERIFIED"
+            else EventType.VERIFICATION_SUCCEEDED
             if receipt.result == "VERIFIED"
             else EventType.VERIFICATION_FAILED,
             References(
@@ -231,9 +325,14 @@ def reserve(
         if existing is not None:
             return existing
         operation_grant = next(
-            (g for g in grants if g.grant_type == "OPERATION_AUTHORIZATION"), None
+            (
+                g
+                for g in grants
+                if g.grant_type == "OPERATION_AUTHORIZATION" and g.state != "REVOKED"
+            ),
+            None,
         )
-        if operation_grant is None:
+        if operation_grant is None or operation_grant.state == "REVOKED":
             raise ApiError("GRANT_REQUIRED")
         operation_grant = tx.grant(operation_grant.id, lock=True)
         assert operation_grant is not None
@@ -291,6 +390,21 @@ def reserve(
             raise ApiError("CONSENT_REQUIRED")
         consent = tx.consent(record.receipt.consent_request_id)
         r = record.receipt
+        if METHOD_ASSURANCE.get(r.verification_method) != r.assurance_level:
+            raise ApiError("VERIFIER_MISMATCH")
+        if r.verification_method == "assisted_manual":
+            policy = ctx.policies.get(
+                (
+                    branch.service_id,
+                    operation,
+                    ctx.registry.public(branch.service_id).policy_version,
+                )
+            )
+            if policy is None or not any(
+                ALTERNATIVE_METHODS.get(name) == "assisted_manual"
+                for name in policy.alternatives
+            ):
+                raise ApiError("POLICY_DENIED")
         decision = ctx.engine.check_execution(
             grant_view(operation_grant),
             policy_consent_view(consent, ctx.now) if consent else None,
@@ -302,6 +416,8 @@ def reserve(
                 policy_version=r.policy_version,
                 expires_at=datetime.fromtimestamp(r.exp, UTC),
                 result=r.result,
+                verification_method=r.verification_method,
+                assurance_level=r.assurance_level,
             ),
             ctx.now,
         )

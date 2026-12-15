@@ -1,7 +1,7 @@
 import { ES256, hasher } from "@owf/crypto";
 import { uint8ArrayToBase64Url } from "@sd-jwt/core";
 import { decodeJwt } from "jose";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 
 import { verifyPresentation, type VerifyErrorCode } from "../src/index.js";
 import {
@@ -14,6 +14,8 @@ import {
   mintedFixture,
   nowSeconds,
   publicKey,
+  profilePresentation,
+  requiredClaims,
   type CredentialFixture,
 } from "./fixtures.js";
 
@@ -62,6 +64,7 @@ test("VC-01: valid issuer signature and holder-bound presentation accepted", asy
 });
 
 test("VC-02: modified issuer payload rejected with a fresh valid holder binding", async () => {
+  // A shape-valid modification reaches signature verification after profile checks.
   const parts = (await basePresentation(fixture)).split("~");
   const jwt = parts[0]!.split(".");
   const payload = decodeJwt(parts[0]!);
@@ -99,6 +102,7 @@ test("VC-03: tampered extra disclosure is rejected rather than silently dropped"
 });
 
 test("VC-04: a key registered only under another issuer does not authorize this issuer", async () => {
+  // Profile checks run first; this valid profile then fails the issuer allow-list.
   const config = expected(fixture);
   config.trustedIssuers = { "https://other.synthetic.test": [fixture.key] };
   await rejected(
@@ -311,13 +315,26 @@ test("VC-11: duplicate required claims and invalid clocks fail closed", async ()
   });
 });
 
-test("VC-11: credential-supplied status URLs are refused", async () => {
+test("VC-11: credential-supplied status URLs are never fetched", async () => {
   const status = await mintedFixture({ status: true });
-  await rejected(
-    await bind(await basePresentation(status), status.holder.privateKey),
-    "MALFORMED",
-    expected(status),
-  );
+  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => {
+    throw new Error("Credential URL must not be contacted");
+  });
+  try {
+    const good = await verifyPresentation(
+      await bind(await basePresentation(fixture), fixture.holder.privateKey),
+      expected(fixture),
+    );
+    expect(good.ok).toBe(true);
+    await rejected(
+      await bind(await basePresentation(status), status.holder.privateKey),
+      "STATUS_UNAVAILABLE",
+      expected(status),
+    );
+    expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    fetch.mockRestore();
+  }
 });
 
 test.each(["private", "metadata"] as const)(
@@ -348,10 +365,160 @@ test("VC-02: issuer algorithm label must be ES256 even with a valid EC signature
       await basePresentation(mislabeled),
       mislabeled.holder.privateKey,
     ),
-    "INVALID_SIGNATURE",
+    "MALFORMED",
     expected(mislabeled),
   );
 });
+
+const profileFaults: [string, Parameters<typeof profilePresentation>[0]][] = [
+  ["typ missing", { removeHeader: "typ" }],
+  ["typ unsupported", { header: { typ: "JWT" } }],
+  ["typ media prefix", { header: { typ: "application/dc+sd-jwt" } }],
+  ["alg missing", { removeHeader: "alg" }],
+  ["alg none", { header: { alg: "none" } }],
+  ["alg HS256", { header: { alg: "HS256" } }],
+  ["alg ES384", { header: { alg: "ES384" } }],
+  ["iss missing", { removePayload: "iss" }],
+  ["iss empty", { payload: { iss: "" } }],
+  ["id missing", { removePayload: "id" }],
+  ["id malformed", { payload: { id: "not-an-id" } }],
+  [
+    "id wrong version",
+    { payload: { id: "00000000-0000-1000-8000-000000000000" } },
+  ],
+  ["iat missing", { removePayload: "iat" }],
+  ["iat wrong type", { payload: { iat: "now" } }],
+  ["iat non-finite", { nonFiniteClaim: "iat" }],
+  ["exp missing", { removePayload: "exp" }],
+  ["exp wrong type", { payload: { exp: "later" } }],
+  ["exp non-finite", { nonFiniteClaim: "exp" }],
+  ["vct missing", { removePayload: "vct" }],
+  ["status missing", { removePayload: "status" }],
+  ["status null", { payload: { status: null } }],
+  ["status list missing", { payload: { status: {} } }],
+  ["status uri missing", { payload: { status: { status_list: { idx: 0 } } } }],
+  [
+    "status uri wrong type",
+    { payload: { status: { status_list: { idx: 0, uri: 3 } } } },
+  ],
+  [
+    "status index missing",
+    {
+      payload: {
+        status: { status_list: { uri: "https://unreviewed.invalid/status" } },
+      },
+    },
+  ],
+  [
+    "status index negative",
+    {
+      payload: {
+        status: {
+          status_list: { idx: -1, uri: "https://unreviewed.invalid/status" },
+        },
+      },
+    },
+  ],
+  [
+    "status index fractional",
+    {
+      payload: {
+        status: {
+          status_list: { idx: 0.5, uri: "https://unreviewed.invalid/status" },
+        },
+      },
+    },
+  ],
+  [
+    "status index wrong type",
+    {
+      payload: {
+        status: {
+          status_list: { idx: "0", uri: "https://unreviewed.invalid/status" },
+        },
+      },
+    },
+  ],
+  ["digest algorithm missing", { removePayload: "_sd_alg" }],
+  ["digest algorithm wrong", { payload: { _sd_alg: "sha-512" } }],
+  ["digests missing", { removePayload: "_sd" }],
+  ["digests empty", { payload: { _sd: [] } }],
+  ["digests wrong type", { payload: { _sd: [42] } }],
+  ["cnf missing", { removePayload: "cnf" }],
+  ["holder jwk missing", { payload: { cnf: {} } }],
+  [
+    "holder curve wrong",
+    { payload: { cnf: { jwk: { kty: "EC", crv: "P-384" } } } },
+  ],
+  [
+    "holder type wrong",
+    { payload: { cnf: { jwk: { kty: "RSA", crv: "P-256" } } } },
+  ],
+  [
+    "nested protected disclosure",
+    {
+      payload: {
+        status: {
+          status_list: {
+            idx: 0,
+            uri: "https://unreviewed.invalid/status",
+            _sd: ["hidden"],
+          },
+        },
+      },
+    },
+  ],
+];
+
+test.each(profileFaults)(
+  "U1: %s is malformed before cryptographic acceptance",
+  async (_name, fault) => {
+    const forged = await profilePresentation(fault);
+    await rejected(forged.presentation, "MALFORMED", expected(forged.fixture));
+  },
+);
+
+test.each(["dc+sd-jwt", "vc+sd-jwt"])(
+  "U1: accepts exactly the supported profile type %s",
+  async (typ) => {
+    const forged = await profilePresentation({ header: { typ } });
+    const result = await verifyPresentation(
+      forged.presentation,
+      expected(forged.fixture),
+    );
+    expect(result).toEqual({
+      ok: true,
+      claims: { full_name: fullName, age_over_18: true },
+      holderJwk: publicKey(forged.fixture.holder.publicKey),
+    });
+  },
+);
+
+test("U1: a future issuer timestamp fails the configured time window", async () => {
+  const future = await profilePresentation({
+    payload: { iat: nowSeconds + 600 },
+  });
+  await rejected(
+    future.presentation,
+    "INVALID_SIGNATURE",
+    expected(future.fixture),
+  );
+});
+
+test.each(["status", "nbf", "id", "iat"] as const)(
+  "U1: protected %s cannot be selectively disclosed",
+  async (protectedClaim) => {
+    const hidden = await mintedFixture({ protectedClaim });
+    await rejected(
+      await bind(
+        await basePresentation(hidden, [...requiredClaims, protectedClaim]),
+        hidden.holder.privateKey,
+      ),
+      "MALFORMED",
+      expected(hidden),
+    );
+  },
+);
 
 test("VC-06: holder algorithm label must be ES256 even with a valid EC signature", async () => {
   await rejected(

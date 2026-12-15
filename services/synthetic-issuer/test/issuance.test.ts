@@ -1,12 +1,19 @@
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 
 import { ES256, generateSalt, hasher } from "@owf/crypto";
-import { SdJwtVcInstance } from "@sd-jwt/sd-jwt-vc";
-import { decodeJwt, type JWK } from "jose";
-import { afterEach, expect, test } from "vitest";
+import { SdJwtInstance } from "@sd-jwt/core";
+import { SdJwtVcInstance, type SdJwtVcPayload } from "@sd-jwt/sd-jwt-vc";
+import {
+  SignJWT,
+  decodeJwt,
+  decodeProtectedHeader,
+  importJWK,
+  type JWK,
+} from "jose";
+import { afterEach, beforeAll, expect, test } from "vitest";
 
 import { buildIssuerApp } from "../src/app.js";
 
@@ -14,8 +21,12 @@ const scratch = resolve(
   dirname(fileURLToPath(import.meta.url)),
   "../../../.scratch",
 );
+beforeAll(async () => {
+  await mkdir(scratch, { recursive: true });
+});
 const issuer = "https://issuer.synthetic.test";
 const now = new Date("2026-12-04T00:00:00Z");
+const offerSecret = "ISS-AUTH-test-offer-" + "x".repeat(32);
 const apps: Awaited<ReturnType<typeof buildIssuerApp>>[] = [];
 const claimNames = [
   "identity_number",
@@ -45,6 +56,7 @@ async function appAt(clock = now, logStream?: Writable) {
   const app = await buildIssuerApp({
     keyDirectory: await mkdtemp(join(scratch, "P1-ISSUER-ISSUE-")),
     issuer,
+    offerSecret,
     clock: () => clock,
     logStream,
     profilesFile: fileURLToPath(
@@ -59,9 +71,54 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.close();
 });
 
+async function accessToken(
+  app: Awaited<ReturnType<typeof buildIssuerApp>>,
+  profileId = "meera",
+) {
+  const offer = await app.inject({
+    method: "POST",
+    url: "/offers",
+    headers: { authorization: `Bearer ${offerSecret}` },
+    payload: { profile_id: profileId },
+  });
+  expect(offer.statusCode).toBe(201);
+  const token = await app.inject({
+    method: "POST",
+    url: "/token",
+    payload: {
+      grant_type: "urn:ietf:params:oauth:grant-type:pre-authorized_code",
+      "pre-authorized_code": offer.json<{ pre_authorized_code: string }>()
+        .pre_authorized_code,
+    },
+  });
+  expect(token.statusCode).toBe(200);
+  return token.json<{ access_token: string; c_nonce: string }>();
+}
+
+async function proofBody(
+  nonce: string,
+  publicKey: JWK,
+  privateKey: JWK,
+  clock = now,
+) {
+  const jwt = await new SignJWT({
+    aud: issuer,
+    nonce,
+    iat: Math.floor(clock.getTime() / 1000),
+  })
+    .setProtectedHeader({
+      typ: "openid4vci-proof+jwt",
+      alg: "ES256",
+      jwk: publicKey,
+    })
+    .sign(await importJWK(privateKey, "ES256"));
+  return { proof: { proof_type: "jwt", jwt } };
+}
+
 async function issue(
   app: Awaited<ReturnType<typeof buildIssuerApp>>,
   profileId = "meera",
+  clock = now,
 ) {
   const holder = await ES256.generateKeyPair();
   const submittedKey: JWK = {
@@ -70,10 +127,17 @@ async function issue(
     use: "sig",
     alg: "ES256",
   };
+  const token = await accessToken(app, profileId);
   const response = await app.inject({
     method: "POST",
     url: "/credentials",
-    payload: { profile_id: profileId, holder_jwk: submittedKey },
+    headers: { authorization: `Bearer ${token.access_token}` },
+    payload: await proofBody(
+      token.c_nonce,
+      submittedKey,
+      holder.privateKey,
+      clock,
+    ),
   });
   expect(response.statusCode).toBe(200);
   return {
@@ -87,7 +151,7 @@ async function verifyIssued(
   profileId = "meera",
   clock = now,
 ) {
-  const { credential, holder } = await issue(app, profileId);
+  const { credential, holder } = await issue(app, profileId, clock);
   const jwks = await app.inject({
     method: "GET",
     url: "/.well-known/jwks.json",
@@ -110,7 +174,7 @@ async function verifyIssued(
       },
     },
   });
-  const verifier = new SdJwtVcInstance({
+  const verifier = new SdJwtInstance<SdJwtVcPayload>({
     hasher,
     verifier: await ES256.getVerifier(issuerKey),
     kbVerifier: async (data, signature, payload) => {
@@ -121,7 +185,6 @@ async function verifyIssued(
   const result = await verifier.verify(presentation, {
     currentDate: Math.floor(clock.getTime() / 1000),
     expectedIssuer: issuer,
-    expectedVct: "demo.identity.v1",
     allowedIssuerAlgorithms: ["ES256"],
     allowedKeyBindingAlgorithms: ["ES256"],
     keyBindingNonce: nonce,
@@ -130,6 +193,91 @@ async function verifyIssued(
   expect(result.kb).toBeDefined();
   return { result, credential, holder, issuerKey };
 }
+
+test("U1: synthetic credentials have a public profile and seven hidden identity claims", async () => {
+  const app = await appAt();
+  const { credential, holder } = await issue(app);
+  const token = credential.split("~")[0]!;
+  const header = decodeProtectedHeader(token);
+  const payload = decodeJwt(token);
+  expect(header).toMatchObject({ typ: "dc+sd-jwt", alg: "ES256" });
+  expect(header.kid).toEqual(expect.stringMatching(/^dev-/));
+  expect(new URL(issuer).hostname).toBe("issuer.synthetic.test");
+  expect(payload.iss).toBe(issuer);
+  expect(payload.id).toEqual(
+    expect.stringMatching(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    ),
+  );
+  expect(payload.iat).toBe(Math.floor(now.getTime() / 1000));
+  expect(payload.exp).toBe(
+    Math.floor(now.getTime() / 1000) + 30 * 24 * 60 * 60,
+  );
+  expect(payload.status).toEqual({
+    status_list: { idx: 0, uri: `${issuer}/status-lists/1` },
+  });
+  expect(payload._sd_alg).toBe("sha-256");
+  expect(payload._sd).toHaveLength(7);
+  expect(
+    Array.isArray(payload._sd) &&
+      payload._sd.every((digest: unknown) => typeof digest === "string"),
+  ).toBe(true);
+  expect(payload.cnf).toEqual({
+    jwk: {
+      kty: "EC",
+      crv: "P-256",
+      x: holder.publicKey.x,
+      y: holder.publicKey.y,
+    },
+  });
+  const fixtures = JSON.parse(
+    await readFile(
+      new URL("../../../fixtures/identities.test.json", import.meta.url),
+      "utf8",
+    ),
+  ) as Record<string, Record<string, unknown>>;
+  for (const name of claimNames) {
+    expect(Object.hasOwn(payload, name)).toBe(false);
+    expect(JSON.stringify(payload)).not.toContain(
+      `:${JSON.stringify(fixtures.meera![name])}`,
+    );
+  }
+});
+
+test("U1: repeated issuances allocate distinct ids and status indices", async () => {
+  const app = await appAt();
+  const holder = await ES256.generateKeyPair();
+  const issueSameRequest = async () => {
+    const token = await accessToken(app);
+    return app.inject({
+      method: "POST",
+      url: "/credentials",
+      headers: { authorization: `Bearer ${token.access_token}` },
+      payload: await proofBody(
+        token.c_nonce,
+        holder.publicKey,
+        holder.privateKey,
+      ),
+    });
+  };
+  const firstResponse = await issueSameRequest();
+  const secondResponse = await issueSameRequest();
+  expect(firstResponse.statusCode).toBe(200);
+  expect(secondResponse.statusCode).toBe(200);
+  const first = decodeJwt(
+    firstResponse.json<{ credential: string }>().credential.split("~")[0]!,
+  );
+  const second = decodeJwt(
+    secondResponse.json<{ credential: string }>().credential.split("~")[0]!,
+  );
+  expect(second.id).not.toBe(first.id);
+  expect(first.status).toEqual({
+    status_list: { idx: 0, uri: `${issuer}/status-lists/1` },
+  });
+  expect(second.status).toEqual({
+    status_list: { idx: 1, uri: `${issuer}/status-lists/1` },
+  });
+});
 
 test.each(["meera", "tara"])(
   "VC-01 groundwork: %s credential verifies with published issuer key and bound holder",
@@ -206,11 +354,11 @@ test.each([
 
 test("VC-01 groundwork: unknown demo profile is refused with a generic 404", async () => {
   const app = await appAt();
-  const holder = await ES256.generateKeyPair();
   const response = await app.inject({
     method: "POST",
-    url: "/credentials",
-    payload: { profile_id: "unknown", holder_jwk: holder.publicKey },
+    url: "/offers",
+    headers: { authorization: `Bearer ${offerSecret}` },
+    payload: { profile_id: "unknown" },
   });
   expect(response.statusCode).toBe(404);
   expect(response.json<{ error: string }>().error).toBe("Unknown profile");
@@ -231,10 +379,12 @@ test.each(["private", "curve", "missing", "off-curve"])(
       key.x = "A".repeat(43);
       key.y = "B".repeat(43);
     }
+    const token = await accessToken(app);
     const response = await app.inject({
       method: "POST",
       url: "/credentials",
-      payload: { profile_id: "meera", holder_jwk: key },
+      headers: { authorization: `Bearer ${token.access_token}` },
+      payload: await proofBody(token.c_nonce, key, holder.privateKey),
     });
     expect(response.statusCode).toBe(400);
   },
@@ -243,12 +393,13 @@ test.each(["private", "curve", "missing", "off-curve"])(
 test("VC-01 groundwork: rejects extra request fields rather than stripping them", async () => {
   const app = await appAt();
   const holder = await ES256.generateKeyPair();
+  const token = await accessToken(app);
   const response = await app.inject({
     method: "POST",
     url: "/credentials",
+    headers: { authorization: `Bearer ${token.access_token}` },
     payload: {
-      profile_id: "meera",
-      holder_jwk: holder.publicKey,
+      ...(await proofBody(token.c_nonce, holder.publicKey, holder.privateKey)),
       unrelated: "TEST_PRIVATE_EXTRA",
     },
   });
@@ -257,21 +408,26 @@ test("VC-01 groundwork: rejects extra request fields rather than stripping them"
 
 test("VC-01 groundwork: rejects a request larger than four KB", async () => {
   const app = await appAt();
-  const holder = await ES256.generateKeyPair();
+  const token = await accessToken(app);
   const response = await app.inject({
     method: "POST",
     url: "/credentials",
-    payload: { profile_id: "x".repeat(5000), holder_jwk: holder.publicKey },
+    headers: { authorization: `Bearer ${token.access_token}` },
+    payload: { proof: { proof_type: "jwt", jwt: "x".repeat(5000) } },
   });
   expect(response.statusCode).toBe(413);
 });
 
 test("VC-01 groundwork: unsupported media type preserves a generic 415", async () => {
   const app = await appAt();
+  const token = await accessToken(app);
   const response = await app.inject({
     method: "POST",
     url: "/credentials",
-    headers: { "content-type": "application/xml" },
+    headers: {
+      "content-type": "application/xml",
+      authorization: `Bearer ${token.access_token}`,
+    },
     payload: "TEST_PRIVATE_UNSUPPORTED",
   });
   expect(response.statusCode).toBe(415);
@@ -280,10 +436,14 @@ test("VC-01 groundwork: unsupported media type preserves a generic 415", async (
 
 test("VC-01 groundwork: malformed JSON is a generic 400", async () => {
   const app = await appAt();
+  const token = await accessToken(app);
   const response = await app.inject({
     method: "POST",
     url: "/credentials",
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${token.access_token}`,
+    },
     payload: '{"secret":"TEST_PRIVATE_MALFORMED"',
   });
   expect(response.statusCode).toBe(400);
@@ -331,24 +491,49 @@ test("PRIV-03 groundwork: issuer logs contain no marker, date of birth or gender
   ];
   const statuses = [404, 400, 400, 400, 400, 400, 413];
   for (const [index, payload] of invalidRequests.entries()) {
+    const unknown = payload.profile_id === "unknown";
+    const token = unknown ? undefined : await accessToken(app);
+    const proof = token
+      ? await proofBody(token.c_nonce, payload.holder_jwk, holder.privateKey)
+      : undefined;
     const response = await app.inject({
       method: "POST",
-      url: "/credentials",
-      payload,
+      url: unknown ? "/offers" : "/credentials",
+      headers: {
+        authorization: `Bearer ${unknown ? offerSecret : token!.access_token}`,
+      },
+      payload: unknown
+        ? { profile_id: "unknown" }
+        : payload.profile_id.length > 4096
+          ? { proof: { proof_type: "jwt", jwt: payload.profile_id } }
+          : {
+              ...proof,
+              ...("unrelated" in payload
+                ? { unrelated: payload.unrelated }
+                : {}),
+            },
     });
     expect(response.statusCode).toBe(statuses[index]);
   }
+  const malformedToken = await accessToken(app);
   const malformed = await app.inject({
     method: "POST",
     url: "/credentials",
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${malformedToken.access_token}`,
+    },
     payload: '{"secret":"TEST_PRIVATE_MALFORMED"',
   });
   expect(malformed.statusCode).toBe(400);
+  const unsupportedToken = await accessToken(app);
   const unsupported = await app.inject({
     method: "POST",
     url: "/credentials",
-    headers: { "content-type": "application/xml" },
+    headers: {
+      "content-type": "application/xml",
+      authorization: `Bearer ${unsupportedToken.access_token}`,
+    },
     payload: "TEST_PRIVATE_UNSUPPORTED",
   });
   expect(unsupported.statusCode).toBe(415);

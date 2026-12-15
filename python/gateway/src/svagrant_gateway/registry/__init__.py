@@ -43,6 +43,7 @@ class Registry:
 
     def callback_allowed(self, service_id: str, url: str) -> bool:
         """Exact string match against the reviewed list; no normalisation at all."""
+        # Reserved for a future callback route; currently unused.
         allowed = self.private(service_id).allowed_callbacks
         return isinstance(url, str) and any(url == entry for entry in allowed)
 

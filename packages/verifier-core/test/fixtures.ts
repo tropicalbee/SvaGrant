@@ -4,9 +4,22 @@ import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 
 import { ES256, generateSalt, hasher } from "@owf/crypto";
-import { KbJwt, uint8ArrayToBase64Url, type KbJwtPayload } from "@sd-jwt/core";
+import {
+  KbJwt,
+  SdJwtInstance,
+  uint8ArrayToBase64Url,
+  type KbJwtPayload,
+} from "@sd-jwt/core";
 import { SdJwtVcInstance } from "@sd-jwt/sd-jwt-vc";
-import type { JWK } from "jose";
+import { deflateSync } from "node:zlib";
+
+import {
+  SignJWT,
+  decodeJwt,
+  decodeProtectedHeader,
+  importJWK,
+  type JWK,
+} from "jose";
 
 import { buildIssuerApp } from "../../../services/synthetic-issuer/src/app.js";
 import type { ExpectedPresentation } from "../src/index.js";
@@ -25,6 +38,53 @@ export interface CredentialFixture {
   holder: Holder;
   key: JWK;
   issuer: string;
+  issuerSigner?: (data: string) => Promise<string>;
+  statusList: { uri: string; token: string };
+}
+
+export const statusUri = `${issuerId}/status-lists/1`;
+
+export async function mintStatusList(
+  signer: (data: string) => Promise<string>,
+  kid: string | undefined,
+  options: {
+    entries?: number[];
+    sub?: string;
+    typ?: string;
+    alg?: string;
+    bits?: number;
+    iat?: number;
+    exp?: number;
+    lst?: string;
+  } = {},
+): Promise<string> {
+  const entries = options.entries ?? [0];
+  const bytes = Buffer.alloc(Math.max(1, Math.ceil(entries.length / 4)));
+  entries.forEach((value, index) => {
+    bytes[(index * 2) >> 3]! |= value << ((index * 2) & 7);
+  });
+  const encode = (part: unknown) =>
+    Buffer.from(JSON.stringify(part)).toString("base64url");
+  const unsigned = [
+    {
+      alg: options.alg ?? "ES256",
+      typ: options.typ ?? "statuslist+jwt",
+      ...(kid ? { kid } : {}),
+    },
+    {
+      sub: options.sub ?? statusUri,
+      iat: options.iat ?? nowSeconds,
+      exp: options.exp ?? nowSeconds + 300,
+      ttl: 300,
+      status_list: {
+        bits: options.bits ?? 2,
+        lst: options.lst ?? deflateSync(bytes).toString("base64url"),
+      },
+    },
+  ]
+    .map(encode)
+    .join(".");
+  return `${unsigned}.${await signer(unsigned)}`;
 }
 
 export function publicKey(key: JWK): JWK {
@@ -37,11 +97,13 @@ export function expected(fixture: CredentialFixture): ExpectedPresentation {
     nonce,
     requiredClaims: [...requiredClaims],
     trustedIssuers: { [fixture.issuer]: [fixture.key] },
+    statusList: fixture.statusList,
     now,
   };
 }
 
 export async function issuedFixture(clock = now): Promise<CredentialFixture> {
+  const offerSecret = "ISS-AUTH-verifier-offer-" + "x".repeat(32);
   const scratch = resolve(
     dirname(fileURLToPath(import.meta.url)),
     "../../../.scratch",
@@ -55,6 +117,7 @@ export async function issuedFixture(clock = now): Promise<CredentialFixture> {
   const app = await buildIssuerApp({
     keyDirectory: await mkdtemp(join(scratch, "P1-VERIFIER-CORE-")),
     issuer: issuerId,
+    offerSecret,
     profilesFile: fileURLToPath(
       new URL("../../../fixtures/identities.test.json", import.meta.url),
     ),
@@ -63,10 +126,42 @@ export async function issuedFixture(clock = now): Promise<CredentialFixture> {
   });
   apps.push(app);
   const holder = await ES256.generateKeyPair();
+  const offer = await app.inject({
+    method: "POST",
+    url: "/offers",
+    headers: { authorization: `Bearer ${offerSecret}` },
+    payload: { profile_id: "meera" },
+  });
+  if (offer.statusCode !== 201)
+    throw new Error("Synthetic issuance fixture failed");
+  const token = await app.inject({
+    method: "POST",
+    url: "/token",
+    payload: {
+      grant_type: "urn:ietf:params:oauth:grant-type:pre-authorized_code",
+      "pre-authorized_code": offer.json<{ pre_authorized_code: string }>()
+        .pre_authorized_code,
+    },
+  });
+  if (token.statusCode !== 200)
+    throw new Error("Synthetic issuance fixture failed");
+  const grant = token.json<{ access_token: string; c_nonce: string }>();
+  const proof = await new SignJWT({
+    aud: issuerId,
+    nonce: grant.c_nonce,
+    iat: Math.floor(clock.getTime() / 1000),
+  })
+    .setProtectedHeader({
+      typ: "openid4vci-proof+jwt",
+      alg: "ES256",
+      jwk: holder.publicKey,
+    })
+    .sign(await importJWK(holder.privateKey, "ES256"));
   const response = await app.inject({
     method: "POST",
     url: "/credentials",
-    payload: { profile_id: "meera", holder_jwk: holder.publicKey },
+    headers: { authorization: `Bearer ${grant.access_token}` },
+    payload: { proof: { proof_type: "jwt", jwt: proof } },
   });
   if (response.statusCode !== 200)
     throw new Error("Synthetic issuance fixture failed");
@@ -74,11 +169,13 @@ export async function issuedFixture(clock = now): Promise<CredentialFixture> {
     method: "GET",
     url: "/.well-known/jwks.json",
   });
+  const list = await app.inject({ method: "GET", url: "/status-lists/1" });
   return {
     credential: response.json<{ credential: string }>().credential,
     holder,
     key: jwks.json<{ keys: JWK[] }>().keys[0]!,
     issuer: issuerId,
+    statusList: { uri: statusUri, token: list.body },
   };
 }
 
@@ -91,20 +188,24 @@ export async function mintedFixture(
     vct?: string;
     embedKey?: boolean;
     privateRegistryKey?: boolean;
+    protectedClaim?: "nbf" | "status" | "id" | "iat";
   } = {},
 ): Promise<CredentialFixture> {
   const signing = await ES256.generateKeyPair();
   const key: JWK = { ...signing.publicKey, kid: `dev-${crypto.randomUUID()}` };
   const holder = await ES256.generateKeyPair();
-  const instance = new SdJwtVcInstance({
+  const signer = await ES256.getSigner(signing.privateKey);
+  const configuration = {
     hasher,
     saltGenerator: generateSalt,
-    signer: await ES256.getSigner(signing.privateKey),
+    signer,
     signAlg: options.signAlg ?? "ES256",
-  });
+  };
+  const instance = new SdJwtInstance(configuration);
   const credential = await instance.issue(
     {
       iss: issuerId,
+      id: crypto.randomUUID(),
       iat: nowSeconds,
       vct: options.vct ?? "demo.identity.v1",
       cnf: {
@@ -121,24 +222,84 @@ export async function mintedFixture(
       ...(options.exp === null
         ? {}
         : { exp: options.exp ?? nowSeconds + 3600 }),
-      ...(options.status
-        ? {
-            status: {
-              status_list: { idx: 0, uri: "https://unreviewed.invalid/status" },
-            },
-          }
-        : {}),
+      status: {
+        status_list: {
+          idx: 0,
+          uri: options.status
+            ? "https://unreviewed.invalid/status"
+            : `${issuerId}/status-lists/1`,
+        },
+      },
+      ...(options.protectedClaim === "nbf" ? { nbf: nowSeconds - 1 } : {}),
       full_name: fullName,
       age_over_18: true,
     },
-    { _sd: ["full_name", "age_over_18"] },
-    { header: { kid: key.kid, ...(options.embedKey ? { jwk: key } : {}) } },
+    {
+      _sd: [
+        "full_name",
+        "age_over_18",
+        ...(options.protectedClaim ? [options.protectedClaim] : []),
+      ],
+    },
+    {
+      header: {
+        typ: "dc+sd-jwt",
+        kid: key.kid,
+        ...(options.embedKey ? { jwk: key } : {}),
+      },
+    },
   );
   return {
     credential,
     holder,
     key: options.privateRegistryKey ? { ...key, d: signing.privateKey.d } : key,
     issuer: issuerId,
+    issuerSigner: signer,
+    statusList: {
+      uri: statusUri,
+      token: await mintStatusList(signer, key.kid),
+    },
+  };
+}
+
+export async function profilePresentation(options: {
+  header?: Record<string, unknown>;
+  payload?: Record<string, unknown>;
+  removeHeader?: string;
+  removePayload?: string;
+  nonFiniteClaim?: "iat" | "exp";
+}): Promise<{ fixture: CredentialFixture; presentation: string }> {
+  const fixture = await mintedFixture();
+  const parts = (await basePresentation(fixture)).split("~");
+  const header: Record<string, unknown> = {
+    ...decodeProtectedHeader(parts[0]!),
+    ...options.header,
+  };
+  const payload: Record<string, unknown> = {
+    ...decodeJwt(parts[0]!),
+    ...options.payload,
+  };
+  if (options.removeHeader) delete header[options.removeHeader];
+  if (options.removePayload) delete payload[options.removePayload];
+  if (options.nonFiniteClaim) payload[options.nonFiniteClaim] = null;
+  const unsigned = [header, payload]
+    .map((part, index) => {
+      const json = JSON.stringify(part);
+      const encoded =
+        index === 1 && options.nonFiniteClaim
+          ? json.replace(
+              `"${options.nonFiniteClaim}":null`,
+              `"${options.nonFiniteClaim}":1e999`,
+            )
+          : json;
+      return Buffer.from(encoded).toString("base64url");
+    })
+    .join(".");
+  if (!fixture.issuerSigner) throw new Error("Signing fixture required");
+  parts[0] = `${unsigned}.${await fixture.issuerSigner(unsigned)}`;
+  return {
+    fixture,
+    presentation: await bind(parts.join("~"), fixture.holder.privateKey),
   };
 }
 

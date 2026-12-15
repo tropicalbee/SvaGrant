@@ -19,6 +19,7 @@ from svagrant_gateway.delegation.context import idempotency_key
 from svagrant_gateway.delegation.idempotency import run_idempotent
 from svagrant_gateway.registry.errors import ApiError
 
+from .authorization_request import install_authorization_request
 from .service import ExecutionContext, accept_receipt, approve, execute, read, reconcile
 
 Agent = Annotated[AgentPrincipal, Depends(agent_principal)]
@@ -59,6 +60,8 @@ def context(request: Request) -> ExecutionContext:
 
 
 def install_execution_routes(app: FastAPI) -> None:
+    install_authorization_request(app)
+
     @app.get("/.well-known/jwks.json")
     def jwks(request: Request) -> dict:
         return {"keys": [request.app.state.gateway_signer.public]}

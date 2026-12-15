@@ -50,6 +50,10 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run check:task
+      - run: npm run eval:heldout
+      - run: npm run eval:baseline:test
+      - run: npm run example:mcp-client:test
+      - run: npm run eval:report:test
       - name: Verify Python lock
         run: |
           .venv/Scripts/python.exe -m uv lock --project python/gateway --check

@@ -547,3 +547,31 @@ def test_CONS_10_consent_history_is_subject_only_with_separate_agent_status_view
         ServicePrincipal("demo-hospital"),
     ):
         assert not can_agent_view_consent_request(principal, workflow)
+
+
+def test_AUTH_MCP_whoami_returns_only_the_agent_identity() -> None:
+    data = AuthFixture()
+    with TestClient(auth_app(data), base_url="https://gateway.test") as client:
+        response = client.get(
+            "/api/v1/agent/whoami",
+            headers={"Authorization": "Bearer " + data.tokens["agent"]},
+        )
+    assert response.status_code == 200
+    assert response.json() == {"principal_ref": str(data.agent_id), "kind": "agent"}
+    assert response.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize("kind", ["none", "wallet", "hospital", "attendant", "citizen"])
+def test_AUTH_MCP_whoami_rejects_every_non_agent_credential(kind: str) -> None:
+    data = AuthFixture()
+    with TestClient(auth_app(data), base_url="https://gateway.test") as client:
+        headers = {}
+        if kind == "citizen":
+            login(client, data)
+        elif kind != "none":
+            headers = {"Authorization": "Bearer " + data.tokens[kind]}
+        response = client.get("/api/v1/agent/whoami", headers=headers)
+    assert response.status_code == 401
+    assert response.json() == {
+        "error": {"code": "UNAUTHENTICATED", "message": "Authentication required"}
+    }

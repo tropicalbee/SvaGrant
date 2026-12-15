@@ -1,6 +1,7 @@
 """Reviewed configuration and an explicit, separate public service representation."""
 
 import re
+import unicodedata
 from typing import Annotated, Literal, Self
 from urllib.parse import urlsplit
 
@@ -19,7 +20,8 @@ Callback = Annotated[
     str, StringConstraints(strict=True, min_length=1, max_length=CALLBACK_MAX_LENGTH)
 ]
 DNS_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
-DOMAIN = re.compile(rf"{DNS_LABEL}(?:\.{DNS_LABEL})+")
+TLD_LABEL = r"(?=[a-z0-9-]*[a-z])[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+DOMAIN = re.compile(rf"(?:{DNS_LABEL}\.)+{TLD_LABEL}")
 ServiceId = Annotated[
     str, StringConstraints(strict=True, pattern=r"^[a-z][a-z0-9-]{0,63}$")
 ]
@@ -50,7 +52,11 @@ def validate_endpoint(value: str) -> str:
 
 
 def validate_organisation_name(value: str) -> str:
-    if value != value.strip() or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+    # Cc (controls incl. C1), Cf (bidi overrides, zero-width), Zl and Zp could disguise
+    # the name the holder reads on a consent screen.
+    if value != value.strip() or any(
+        unicodedata.category(ch) in {"Cc", "Cf", "Zl", "Zp"} for ch in value
+    ):
         raise ValueError("Invalid organisation name")
     return value
 
@@ -130,6 +136,7 @@ class ServiceRecord(BaseModel):
     accepted_issuers: tuple[Bounded, ...] = Field(min_length=1)
 
     trusted_origin: Bounded
+    private_input_url: Bounded | None = None
     verification_endpoint: Bounded
     execution_endpoint: Bounded
     status_endpoint: Bounded
@@ -158,7 +165,11 @@ class ServiceRecord(BaseModel):
     @classmethod
     def origin_only(cls, value: str) -> str:
         parsed = urlsplit(value)
-        if parsed.path not in {"", "/"} or parsed.query:
+        if (
+            parsed.path not in {"", "/"}
+            or parsed.query
+            or parsed.netloc != parsed.netloc.lower()
+        ):
             raise ValueError("Invalid registry origin")
         return value
 
@@ -185,4 +196,31 @@ class ServiceRecord(BaseModel):
         host = urlsplit(self.trusted_origin).hostname or ""
         if host != self.domain and not host.endswith("." + self.domain):
             raise ValueError("Origin outside registered domain")
+        if self.private_input_url is not None:
+            value = self.private_input_url
+            parsed = urlsplit(value)
+            origin = urlsplit(self.trusted_origin)
+            local = parsed.hostname in {"localhost", "127.0.0.1", "::1"} or bool(
+                parsed.hostname and parsed.hostname.endswith(".localhost")
+            )
+            if (
+                not parsed.hostname
+                or not (parsed.scheme == "https" or (parsed.scheme == "http" and local))
+                or parsed.username
+                or parsed.password
+                or "?" in value
+                or "#" in value
+                or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value)
+                or (
+                    parsed.scheme,
+                    parsed.hostname,
+                    parsed.port or (443 if parsed.scheme == "https" else 80),
+                )
+                != (
+                    origin.scheme,
+                    origin.hostname,
+                    origin.port or (443 if origin.scheme == "https" else 80),
+                )
+            ):
+                raise ValueError("Invalid private input URL")
         return self

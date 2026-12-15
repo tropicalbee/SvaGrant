@@ -22,6 +22,23 @@ function expanded(value: unknown): string[] {
   return [];
 }
 
+// Rows from a service's own database. Only values are scanned: the column names
+// are public schema, and "service_subject_ref" is one of them.
+export function scanRows(
+  rows: Record<string, unknown>[],
+  forbiddenValues: string[],
+): void {
+  scanTranscript(
+    [
+      {
+        body: JSON.stringify(rows.map((row) => Object.values(row))),
+        headers: {},
+      },
+    ],
+    forbiddenValues,
+  );
+}
+
 export function scanTranscript(
   responses: AgentResponse[],
   forbiddenValues: string[],

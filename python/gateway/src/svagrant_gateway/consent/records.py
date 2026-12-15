@@ -37,6 +37,7 @@ class VerificationRecord:
     state: str
     issued_at: datetime
     expires_at: datetime
+    verification_method: str = "sd_jwt_demo"
 
 
 @dataclass(frozen=True)

@@ -149,7 +149,11 @@ def test_CONS_01_request_builds_claims_from_policy_and_asks_no_verifier(
         "policy_version",
         "status",
         "expires_at",
+        "verification_method",
+        "assurance_level",
     }
+    assert view["verification_method"] == "sd_jwt_demo"
+    assert view["assurance_level"] == "credential_demo"
     assert env.data.verifier.calls == []
     assert env.branch_state(workflow["workflow_id"]) == "AWAITING_CONSENT"
     stored = env.stored(view["request_id"])

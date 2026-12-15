@@ -10,6 +10,33 @@ export interface GatewayConfig {
   fetch?: typeof fetch;
 }
 
+export interface IssuerConfig {
+  url: string;
+  offerSecret: string;
+  fetch?: typeof fetch;
+}
+
+export function loadIssuerConfig(env: NodeJS.ProcessEnv): IssuerConfig {
+  const invalidIssuer = "Invalid wallet-auth issuer configuration";
+  try {
+    const secret = env.SVAGRANT_ISSUER_OFFER_SECRET;
+    if (typeof secret !== "string" || secret.length < 32)
+      throw new Error(invalidIssuer);
+    const url = new URL(env.SVAGRANT_ISSUER_URL ?? "");
+    if (
+      !["http:", "https:"].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.hash ||
+      url.search
+    )
+      throw new Error(invalidIssuer);
+    return { url: url.toString(), offerSecret: secret };
+  } catch {
+    throw new Error(invalidIssuer);
+  }
+}
+
 const invalid = "Invalid wallet-auth gateway configuration";
 
 function setting(env: NodeJS.ProcessEnv, name: string): string {

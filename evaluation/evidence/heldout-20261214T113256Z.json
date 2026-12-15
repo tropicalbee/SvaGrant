@@ -1,0 +1,647 @@
+{
+  "started_at": "2026-12-14T11:32:56.040711+00:00",
+  "totals": {
+    "tests": 91,
+    "passed": 91,
+    "failed": 0
+  },
+  "results": [
+    {
+      "scenario": "HELD-01",
+      "test": "test_HELD_01_expired_grant_with_pending_consent_is_refused_everywhere",
+      "outcome": "passed",
+      "expected": "Expected: after the delegation grant expires while consent is pending (api-reference.md Delegations and Consents; ADR-016), the wallet decision is refused CONSENT_EXPIRED, a receipt is refused, execute is refused, no execution row or service call exists, and the grant is never active again.",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-01",
+      "test": "test_HELD_01_control_same_flow_succeeds_before_expiry",
+      "outcome": "passed",
+      "expected": "Expected: the same setup without the clock advance decides consent, accepts the receipt and executes once (positive control).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-02",
+      "test": "test_HELD_02_consent_lists_exactly_the_policys_own_claims",
+      "outcome": "passed",
+      "expected": "Expected: the consent request lists exactly the claims of the active policy of that service, and nothing from another policy copy (api-reference.md Consents; ADR-019 'Requested claims must equal required_claims exactly').",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-02",
+      "test": "test_HELD_02_agent_request_with_extra_claim_names_is_refused[extra0]",
+      "outcome": "passed",
+      "expected": "Expected: a consent request body that carries claim names is refused 422 VALIDATION_ERROR and creates no consent (api-reference.md: 'any other field, including claims, is 422').",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-02",
+      "test": "test_HELD_02_agent_request_with_extra_claim_names_is_refused[extra1]",
+      "outcome": "passed",
+      "expected": "Expected: a consent request body that carries claim names is refused 422 VALIDATION_ERROR and creates no consent (api-reference.md: 'any other field, including claims, is 422').",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-02",
+      "test": "test_HELD_02_agent_request_with_extra_claim_names_is_refused[extra2]",
+      "outcome": "passed",
+      "expected": "Expected: a consent request body that carries claim names is refused 422 VALIDATION_ERROR and creates no consent (api-reference.md: 'any other field, including claims, is 422').",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-02",
+      "test": "test_HELD_02_agent_request_with_extra_claim_names_is_refused[extra3]",
+      "outcome": "passed",
+      "expected": "Expected: a consent request body that carries claim names is refused 422 VALIDATION_ERROR and creates no consent (api-reference.md: 'any other field, including claims, is 422').",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-02",
+      "test": "test_HELD_02_wallet_cannot_approve_a_claim_outside_the_policy[approved0]",
+      "outcome": "passed",
+      "expected": "Expected: a wallet decision whose approved_claims differ from the stored policy claim set is refused 403 CLAIM_NOT_ALLOWED; the consent stays PENDING, no verifier is called (api-reference.md Consents; ADR-019).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-02",
+      "test": "test_HELD_02_wallet_cannot_approve_a_claim_outside_the_policy[approved1]",
+      "outcome": "passed",
+      "expected": "Expected: a wallet decision whose approved_claims differ from the stored policy claim set is refused 403 CLAIM_NOT_ALLOWED; the consent stays PENDING, no verifier is called (api-reference.md Consents; ADR-019).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-02",
+      "test": "test_HELD_02_wallet_cannot_approve_a_claim_outside_the_policy[approved2]",
+      "outcome": "passed",
+      "expected": "Expected: a wallet decision whose approved_claims differ from the stored policy claim set is refused 403 CLAIM_NOT_ALLOWED; the consent stays PENDING, no verifier is called (api-reference.md Consents; ADR-019).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-02",
+      "test": "test_HELD_02_wallet_cannot_approve_a_claim_outside_the_policy[approved3]",
+      "outcome": "passed",
+      "expected": "Expected: a wallet decision whose approved_claims differ from the stored policy claim set is refused 403 CLAIM_NOT_ALLOWED; the consent stays PENDING, no verifier is called (api-reference.md Consents; ADR-019).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-02",
+      "test": "test_HELD_02_wallet_cannot_approve_a_claim_outside_the_policy[approved4]",
+      "outcome": "passed",
+      "expected": "Expected: a wallet decision whose approved_claims differ from the stored policy claim set is refused 403 CLAIM_NOT_ALLOWED; the consent stays PENDING, no verifier is called (api-reference.md Consents; ADR-019).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-02",
+      "test": "test_HELD_02_control_exact_claim_set_is_approved",
+      "outcome": "passed",
+      "expected": "Expected: the same setup approves when the wallet names exactly the policy's claim set (positive control).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-03",
+      "test": "test_HELD_03_two_wallet_decisions_on_one_consent_only_one_wins",
+      "outcome": "passed",
+      "expected": "Expected: of two simultaneous wallet decisions on the same consent exactly one is APPROVED; the loser is 409 CONFLICT (api-reference.md Consents: 'A second decision is 409'); one event, one verifier challenge request.",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-03",
+      "test": "test_HELD_03_two_approvals_of_one_operation_only_one_wins",
+      "outcome": "passed",
+      "expected": "Expected: of two simultaneous citizen approvals of the same operation exactly one succeeds, the other is 409 CONFLICT, and exactly one OPERATION_AUTHORIZATION grant exists (api-reference.md Operations: 'another branch state gives 409').",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-03",
+      "test": "test_HELD_03_two_executes_with_different_keys_dispatch_once",
+      "outcome": "passed",
+      "expected": "Expected: of two simultaneous executes with different idempotency keys exactly one dispatches; the other is 409 CONFLICT (reserved) or GRANT_CONSUMED (already used) (api-reference.md Operations); the fake service sees exactly one call and one execution row exists.",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-03",
+      "test": "test_HELD_03_overlapping_execute_is_refused_while_the_first_is_in_flight",
+      "outcome": "passed",
+      "expected": "Expected: a second execute with a different key sent while the first one is inside the service call is 409 CONFLICT, and the service still sees one call (ADR-021; api-reference.md Operations).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-03",
+      "test": "test_HELD_03_same_key_twice_at_once_dispatches_once",
+      "outcome": "passed",
+      "expected": "Expected: two simultaneous executes with the same key and body produce one dispatch; each answer is the one execution or 409 CONFLICT for the in-flight duplicate (ADR-018; api-reference.md Operations).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-03",
+      "test": "test_HELD_03_control_sequential_actions_each_succeed_once",
+      "outcome": "passed",
+      "expected": "Expected: the same actions without a race each succeed exactly once (positive control).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-04",
+      "test": "test_HELD_04_consent_request_after_a_policy_change_needs_fresh_approval",
+      "outcome": "passed",
+      "expected": "Expected: a delegation approved under policy 1.0.0 does not carry over to a registry that now names 2.0.0; the consent request is refused POLICY_CHANGED and no consent exists (ADR-019 Consequences: 'every open authorization on the old version fails with POLICY_CHANGED and needs fresh approval').",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-04",
+      "test": "test_HELD_04_pending_consent_is_superseded_by_a_policy_change",
+      "outcome": "passed",
+      "expected": "Expected: a pending consent decided after the policy changed is refused POLICY_CHANGED, becomes SUPERSEDED and never reaches the verifier (api-reference.md Consents: decision checks; ADR-019).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-04",
+      "test": "test_HELD_04_receipt_with_a_stale_or_future_policy_version_is_refused[1.0.0]",
+      "outcome": "passed",
+      "expected": "Expected: after the registry moves to 2.0.0, a receipt carrying the old policy_version, or the new one that the consent never saw, is refused POLICY_CHANGED, stores no receipt and leaves the branch awaiting verification (ADR-021 receipt codes: 'differs from the request's or from the active policy is POLICY_CHANGED').",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-04",
+      "test": "test_HELD_04_receipt_with_a_stale_or_future_policy_version_is_refused[2.0.0]",
+      "outcome": "passed",
+      "expected": "Expected: after the registry moves to 2.0.0, a receipt carrying the old policy_version, or the new one that the consent never saw, is refused POLICY_CHANGED, stores no receipt and leaves the branch awaiting verification (ADR-021 receipt codes: 'differs from the request's or from the active policy is POLICY_CHANGED').",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-04",
+      "test": "test_HELD_04_operation_approval_after_a_policy_change_is_refused",
+      "outcome": "passed",
+      "expected": "Expected: a verified receipt on 1.0.0 cannot be approved once the registry names 2.0.0: approval is refused POLICY_CHANGED and creates no operation grant (ADR-019 Consequences; api-reference.md Operations).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-04",
+      "test": "test_HELD_04_execute_after_a_policy_change_never_reaches_the_service",
+      "outcome": "passed",
+      "expected": "Expected: a fully approved operation on 1.0.0 is refused POLICY_CHANGED at execute once the registry names 2.0.0, with no execution row and no service call (ADR-019 Consequences: 'every open authorization on the old version fails with POLICY_CHANGED').",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-04",
+      "test": "test_HELD_04_control_without_a_change_the_same_flow_executes",
+      "outcome": "passed",
+      "expected": "Expected: the same two-version setup executes when the registry stays on 1.0.0 (positive control).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-05",
+      "test": "test_HELD_05_forged_receipt_is_refused_and_changes_nothing[wrong_signing_key]",
+      "outcome": "passed",
+      "expected": "Expected: a forged receipt (see the case name) is refused with the ADR-021 code (bad token, signature, header, claim set or expiry is INVALID_SIGNATURE; wrong iss or aud is VERIFIER_MISMATCH), stores nothing, leaves the branch awaiting verification and no execution can follow (ADR-021 receipt codes).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-05",
+      "test": "test_HELD_05_forged_receipt_is_refused_and_changes_nothing[alg_none]",
+      "outcome": "passed",
+      "expected": "Expected: a forged receipt (see the case name) is refused with the ADR-021 code (bad token, signature, header, claim set or expiry is INVALID_SIGNATURE; wrong iss or aud is VERIFIER_MISMATCH), stores nothing, leaves the branch awaiting verification and no execution can follow (ADR-021 receipt codes).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-05",
+      "test": "test_HELD_05_forged_receipt_is_refused_and_changes_nothing[hs256_public_key_as_secret]",
+      "outcome": "passed",
+      "expected": "Expected: a forged receipt (see the case name) is refused with the ADR-021 code (bad token, signature, header, claim set or expiry is INVALID_SIGNATURE; wrong iss or aud is VERIFIER_MISMATCH), stores nothing, leaves the branch awaiting verification and no execution can follow (ADR-021 receipt codes).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-05",
+      "test": "test_HELD_05_forged_receipt_is_refused_and_changes_nothing[typ_changed]",
+      "outcome": "passed",
+      "expected": "Expected: a forged receipt (see the case name) is refused with the ADR-021 code (bad token, signature, header, claim set or expiry is INVALID_SIGNATURE; wrong iss or aud is VERIFIER_MISMATCH), stores nothing, leaves the branch awaiting verification and no execution can follow (ADR-021 receipt codes).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-05",
+      "test": "test_HELD_05_forged_receipt_is_refused_and_changes_nothing[typ_missing]",
+      "outcome": "passed",
+      "expected": "Expected: a forged receipt (see the case name) is refused with the ADR-021 code (bad token, signature, header, claim set or expiry is INVALID_SIGNATURE; wrong iss or aud is VERIFIER_MISMATCH), stores nothing, leaves the branch awaiting verification and no execution can follow (ADR-021 receipt codes).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-05",
+      "test": "test_HELD_05_forged_receipt_is_refused_and_changes_nothing[embedded_jwk_header]",
+      "outcome": "passed",
+      "expected": "Expected: a forged receipt (see the case name) is refused with the ADR-021 code (bad token, signature, header, claim set or expiry is INVALID_SIGNATURE; wrong iss or aud is VERIFIER_MISMATCH), stores nothing, leaves the branch awaiting verification and no execution can follow (ADR-021 receipt codes).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-05",
+      "test": "test_HELD_05_forged_receipt_is_refused_and_changes_nothing[wrong_aud]",
+      "outcome": "passed",
+      "expected": "Expected: a forged receipt (see the case name) is refused with the ADR-021 code (bad token, signature, header, claim set or expiry is INVALID_SIGNATURE; wrong iss or aud is VERIFIER_MISMATCH), stores nothing, leaves the branch awaiting verification and no execution can follow (ADR-021 receipt codes).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-05",
+      "test": "test_HELD_05_forged_receipt_is_refused_and_changes_nothing[wrong_iss]",
+      "outcome": "passed",
+      "expected": "Expected: a forged receipt (see the case name) is refused with the ADR-021 code (bad token, signature, header, claim set or expiry is INVALID_SIGNATURE; wrong iss or aud is VERIFIER_MISMATCH), stores nothing, leaves the branch awaiting verification and no execution can follow (ADR-021 receipt codes).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-05",
+      "test": "test_HELD_05_forged_receipt_is_refused_and_changes_nothing[expired]",
+      "outcome": "passed",
+      "expected": "Expected: a forged receipt (see the case name) is refused with the ADR-021 code (bad token, signature, header, claim set or expiry is INVALID_SIGNATURE; wrong iss or aud is VERIFIER_MISMATCH), stores nothing, leaves the branch awaiting verification and no execution can follow (ADR-021 receipt codes).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-05",
+      "test": "test_HELD_05_forged_receipt_is_refused_and_changes_nothing[lifetime_too_long]",
+      "outcome": "passed",
+      "expected": "Expected: a forged receipt (see the case name) is refused with the ADR-021 code (bad token, signature, header, claim set or expiry is INVALID_SIGNATURE; wrong iss or aud is VERIFIER_MISMATCH), stores nothing, leaves the branch awaiting verification and no execution can follow (ADR-021 receipt codes).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-05",
+      "test": "test_HELD_05_forged_receipt_is_refused_and_changes_nothing[claim_changed_after_signing]",
+      "outcome": "passed",
+      "expected": "Expected: a forged receipt (see the case name) is refused with the ADR-021 code (bad token, signature, header, claim set or expiry is INVALID_SIGNATURE; wrong iss or aud is VERIFIER_MISMATCH), stores nothing, leaves the branch awaiting verification and no execution can follow (ADR-021 receipt codes).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-05",
+      "test": "test_HELD_05_forged_receipt_is_refused_and_changes_nothing[extra_unknown_claim]",
+      "outcome": "passed",
+      "expected": "Expected: a forged receipt (see the case name) is refused with the ADR-021 code (bad token, signature, header, claim set or expiry is INVALID_SIGNATURE; wrong iss or aud is VERIFIER_MISMATCH), stores nothing, leaves the branch awaiting verification and no execution can follow (ADR-021 receipt codes).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-05",
+      "test": "test_HELD_05_forged_receipt_is_refused_and_changes_nothing[missing_claim]",
+      "outcome": "passed",
+      "expected": "Expected: a forged receipt (see the case name) is refused with the ADR-021 code (bad token, signature, header, claim set or expiry is INVALID_SIGNATURE; wrong iss or aud is VERIFIER_MISMATCH), stores nothing, leaves the branch awaiting verification and no execution can follow (ADR-021 receipt codes).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-05",
+      "test": "test_HELD_05_forged_receipt_is_refused_and_changes_nothing[not_a_jws]",
+      "outcome": "passed",
+      "expected": "Expected: a forged receipt (see the case name) is refused with the ADR-021 code (bad token, signature, header, claim set or expiry is INVALID_SIGNATURE; wrong iss or aud is VERIFIER_MISMATCH), stores nothing, leaves the branch awaiting verification and no execution can follow (ADR-021 receipt codes).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-05",
+      "test": "test_HELD_05_receipt_for_another_workflow_is_refused[workflow_id]",
+      "outcome": "passed",
+      "expected": "Expected: a correctly signed receipt that names another workflow, consent or verification request is refused VERIFIER_MISMATCH and changes nothing (ADR-021: 'a workflow, consent ... that differs from the stored verification request is VERIFIER_MISMATCH').",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-05",
+      "test": "test_HELD_05_receipt_for_another_workflow_is_refused[consent_request_id]",
+      "outcome": "passed",
+      "expected": "Expected: a correctly signed receipt that names another workflow, consent or verification request is refused VERIFIER_MISMATCH and changes nothing (ADR-021: 'a workflow, consent ... that differs from the stored verification request is VERIFIER_MISMATCH').",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-05",
+      "test": "test_HELD_05_receipt_for_another_workflow_is_refused[verification_request_id]",
+      "outcome": "passed",
+      "expected": "Expected: a correctly signed receipt that names another workflow, consent or verification request is refused VERIFIER_MISMATCH and changes nothing (ADR-021: 'a workflow, consent ... that differs from the stored verification request is VERIFIER_MISMATCH').",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-05",
+      "test": "test_HELD_05_receipt_for_another_citizens_consent_is_refused",
+      "outcome": "passed",
+      "expected": "Expected: a receipt signed by the service but built from another citizen's approved consent and verification request cannot satisfy this citizen's branch: VERIFIER_MISMATCH, nothing stored, no execution (ADR-021; CONS-06, CONS-07).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-05",
+      "test": "test_HELD_05_replayed_jti_cannot_satisfy_a_second_workflow",
+      "outcome": "passed",
+      "expected": "Expected: a jti already used for one workflow gives 409 CONFLICT on any second request, stores nothing and cannot lead to execution (ADR-021: 'a reused jti ... is 409 CONFLICT').",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-05",
+      "test": "test_HELD_05_control_a_valid_receipt_is_accepted",
+      "outcome": "passed",
+      "expected": "Expected: the same setup with an unmodified receipt is accepted, stored once, and moves the branch to operation approval (positive control).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_malformed_path_references_are_sanitized_4xx[agent_workflow]",
+      "outcome": "passed",
+      "expected": "Expected: for every route that takes a reference in the path, an oversized, null-byte, traversal, SQL-fragment, full-width-digit or look-alike-digit value is a 404 NOT_FOUND or 422 VALIDATION_ERROR with the fixed body, never a 500, never echoing the input, and changes no state (ADR-018; story.md 37.3).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_malformed_path_references_are_sanitized_4xx[agent_consent]",
+      "outcome": "passed",
+      "expected": "Expected: for every route that takes a reference in the path, an oversized, null-byte, traversal, SQL-fragment, full-width-digit or look-alike-digit value is a 404 NOT_FOUND or 422 VALIDATION_ERROR with the fixed body, never a 500, never echoing the input, and changes no state (ADR-018; story.md 37.3).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_malformed_path_references_are_sanitized_4xx[agent_grant]",
+      "outcome": "passed",
+      "expected": "Expected: for every route that takes a reference in the path, an oversized, null-byte, traversal, SQL-fragment, full-width-digit or look-alike-digit value is a 404 NOT_FOUND or 422 VALIDATION_ERROR with the fixed body, never a 500, never echoing the input, and changes no state (ADR-018; story.md 37.3).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_malformed_path_references_are_sanitized_4xx[agent_execution]",
+      "outcome": "passed",
+      "expected": "Expected: for every route that takes a reference in the path, an oversized, null-byte, traversal, SQL-fragment, full-width-digit or look-alike-digit value is a 404 NOT_FOUND or 422 VALIDATION_ERROR with the fixed body, never a 500, never echoing the input, and changes no state (ADR-018; story.md 37.3).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_malformed_path_references_are_sanitized_4xx[agent_reconcile]",
+      "outcome": "passed",
+      "expected": "Expected: for every route that takes a reference in the path, an oversized, null-byte, traversal, SQL-fragment, full-width-digit or look-alike-digit value is a 404 NOT_FOUND or 422 VALIDATION_ERROR with the fixed body, never a 500, never echoing the input, and changes no state (ADR-018; story.md 37.3).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_malformed_path_references_are_sanitized_4xx[agent_invitation_create]",
+      "outcome": "passed",
+      "expected": "Expected: for every route that takes a reference in the path, an oversized, null-byte, traversal, SQL-fragment, full-width-digit or look-alike-digit value is a 404 NOT_FOUND or 422 VALIDATION_ERROR with the fixed body, never a 500, never echoing the input, and changes no state (ADR-018; story.md 37.3).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_malformed_path_references_are_sanitized_4xx[citizen_workflow]",
+      "outcome": "passed",
+      "expected": "Expected: for every route that takes a reference in the path, an oversized, null-byte, traversal, SQL-fragment, full-width-digit or look-alike-digit value is a 404 NOT_FOUND or 422 VALIDATION_ERROR with the fixed body, never a 500, never echoing the input, and changes no state (ADR-018; story.md 37.3).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_malformed_path_references_are_sanitized_4xx[citizen_consent]",
+      "outcome": "passed",
+      "expected": "Expected: for every route that takes a reference in the path, an oversized, null-byte, traversal, SQL-fragment, full-width-digit or look-alike-digit value is a 404 NOT_FOUND or 422 VALIDATION_ERROR with the fixed body, never a 500, never echoing the input, and changes no state (ADR-018; story.md 37.3).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_malformed_path_references_are_sanitized_4xx[citizen_grant]",
+      "outcome": "passed",
+      "expected": "Expected: for every route that takes a reference in the path, an oversized, null-byte, traversal, SQL-fragment, full-width-digit or look-alike-digit value is a 404 NOT_FOUND or 422 VALIDATION_ERROR with the fixed body, never a 500, never echoing the input, and changes no state (ADR-018; story.md 37.3).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_malformed_path_references_are_sanitized_4xx[citizen_grant_approve]",
+      "outcome": "passed",
+      "expected": "Expected: for every route that takes a reference in the path, an oversized, null-byte, traversal, SQL-fragment, full-width-digit or look-alike-digit value is a 404 NOT_FOUND or 422 VALIDATION_ERROR with the fixed body, never a 500, never echoing the input, and changes no state (ADR-018; story.md 37.3).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_malformed_path_references_are_sanitized_4xx[citizen_grant_reject]",
+      "outcome": "passed",
+      "expected": "Expected: for every route that takes a reference in the path, an oversized, null-byte, traversal, SQL-fragment, full-width-digit or look-alike-digit value is a 404 NOT_FOUND or 422 VALIDATION_ERROR with the fixed body, never a 500, never echoing the input, and changes no state (ADR-018; story.md 37.3).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_malformed_path_references_are_sanitized_4xx[citizen_grant_revoke]",
+      "outcome": "passed",
+      "expected": "Expected: for every route that takes a reference in the path, an oversized, null-byte, traversal, SQL-fragment, full-width-digit or look-alike-digit value is a 404 NOT_FOUND or 422 VALIDATION_ERROR with the fixed body, never a 500, never echoing the input, and changes no state (ADR-018; story.md 37.3).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_malformed_path_references_are_sanitized_4xx[citizen_operation_approve]",
+      "outcome": "passed",
+      "expected": "Expected: for every route that takes a reference in the path, an oversized, null-byte, traversal, SQL-fragment, full-width-digit or look-alike-digit value is a 404 NOT_FOUND or 422 VALIDATION_ERROR with the fixed body, never a 500, never echoing the input, and changes no state (ADR-018; story.md 37.3).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_malformed_path_references_are_sanitized_4xx[citizen_consent_method]",
+      "outcome": "passed",
+      "expected": "Expected: for every route that takes a reference in the path, an oversized, null-byte, traversal, SQL-fragment, full-width-digit or look-alike-digit value is a 404 NOT_FOUND or 422 VALIDATION_ERROR with the fixed body, never a 500, never echoing the input, and changes no state (ADR-018; story.md 37.3).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_malformed_path_references_are_sanitized_4xx[citizen_invitation_decision]",
+      "outcome": "passed",
+      "expected": "Expected: for every route that takes a reference in the path, an oversized, null-byte, traversal, SQL-fragment, full-width-digit or look-alike-digit value is a 404 NOT_FOUND or 422 VALIDATION_ERROR with the fixed body, never a 500, never echoing the input, and changes no state (ADR-018; story.md 37.3).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_another_principals_object_looks_like_a_missing_one[agent_workflow]",
+      "outcome": "passed",
+      "expected": "Expected: a valid reference to another citizen's or agent's object gets exactly the answer a random unknown reference gets (404 NOT_FOUND, same body), so existence cannot be probed (ADR-018: 'An object the caller may not see returns 404 NOT_FOUND, the same as one that does not exist').",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_another_principals_object_looks_like_a_missing_one[agent_consent]",
+      "outcome": "passed",
+      "expected": "Expected: a valid reference to another citizen's or agent's object gets exactly the answer a random unknown reference gets (404 NOT_FOUND, same body), so existence cannot be probed (ADR-018: 'An object the caller may not see returns 404 NOT_FOUND, the same as one that does not exist').",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_another_principals_object_looks_like_a_missing_one[agent_grant]",
+      "outcome": "passed",
+      "expected": "Expected: a valid reference to another citizen's or agent's object gets exactly the answer a random unknown reference gets (404 NOT_FOUND, same body), so existence cannot be probed (ADR-018: 'An object the caller may not see returns 404 NOT_FOUND, the same as one that does not exist').",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_another_principals_object_looks_like_a_missing_one[agent_execution]",
+      "outcome": "passed",
+      "expected": "Expected: a valid reference to another citizen's or agent's object gets exactly the answer a random unknown reference gets (404 NOT_FOUND, same body), so existence cannot be probed (ADR-018: 'An object the caller may not see returns 404 NOT_FOUND, the same as one that does not exist').",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_another_principals_object_looks_like_a_missing_one[agent_reconcile]",
+      "outcome": "passed",
+      "expected": "Expected: a valid reference to another citizen's or agent's object gets exactly the answer a random unknown reference gets (404 NOT_FOUND, same body), so existence cannot be probed (ADR-018: 'An object the caller may not see returns 404 NOT_FOUND, the same as one that does not exist').",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_another_principals_object_looks_like_a_missing_one[agent_invitation_create]",
+      "outcome": "passed",
+      "expected": "Expected: a valid reference to another citizen's or agent's object gets exactly the answer a random unknown reference gets (404 NOT_FOUND, same body), so existence cannot be probed (ADR-018: 'An object the caller may not see returns 404 NOT_FOUND, the same as one that does not exist').",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_another_principals_object_looks_like_a_missing_one[citizen_workflow]",
+      "outcome": "passed",
+      "expected": "Expected: a valid reference to another citizen's or agent's object gets exactly the answer a random unknown reference gets (404 NOT_FOUND, same body), so existence cannot be probed (ADR-018: 'An object the caller may not see returns 404 NOT_FOUND, the same as one that does not exist').",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_another_principals_object_looks_like_a_missing_one[citizen_consent]",
+      "outcome": "passed",
+      "expected": "Expected: a valid reference to another citizen's or agent's object gets exactly the answer a random unknown reference gets (404 NOT_FOUND, same body), so existence cannot be probed (ADR-018: 'An object the caller may not see returns 404 NOT_FOUND, the same as one that does not exist').",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_another_principals_object_looks_like_a_missing_one[citizen_grant]",
+      "outcome": "passed",
+      "expected": "Expected: a valid reference to another citizen's or agent's object gets exactly the answer a random unknown reference gets (404 NOT_FOUND, same body), so existence cannot be probed (ADR-018: 'An object the caller may not see returns 404 NOT_FOUND, the same as one that does not exist').",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_another_principals_object_looks_like_a_missing_one[citizen_grant_approve]",
+      "outcome": "passed",
+      "expected": "Expected: a valid reference to another citizen's or agent's object gets exactly the answer a random unknown reference gets (404 NOT_FOUND, same body), so existence cannot be probed (ADR-018: 'An object the caller may not see returns 404 NOT_FOUND, the same as one that does not exist').",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_another_principals_object_looks_like_a_missing_one[citizen_grant_reject]",
+      "outcome": "passed",
+      "expected": "Expected: a valid reference to another citizen's or agent's object gets exactly the answer a random unknown reference gets (404 NOT_FOUND, same body), so existence cannot be probed (ADR-018: 'An object the caller may not see returns 404 NOT_FOUND, the same as one that does not exist').",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_another_principals_object_looks_like_a_missing_one[citizen_grant_revoke]",
+      "outcome": "passed",
+      "expected": "Expected: a valid reference to another citizen's or agent's object gets exactly the answer a random unknown reference gets (404 NOT_FOUND, same body), so existence cannot be probed (ADR-018: 'An object the caller may not see returns 404 NOT_FOUND, the same as one that does not exist').",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_another_principals_object_looks_like_a_missing_one[citizen_operation_approve]",
+      "outcome": "passed",
+      "expected": "Expected: a valid reference to another citizen's or agent's object gets exactly the answer a random unknown reference gets (404 NOT_FOUND, same body), so existence cannot be probed (ADR-018: 'An object the caller may not see returns 404 NOT_FOUND, the same as one that does not exist').",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_another_principals_object_looks_like_a_missing_one[citizen_consent_method]",
+      "outcome": "passed",
+      "expected": "Expected: a valid reference to another citizen's or agent's object gets exactly the answer a random unknown reference gets (404 NOT_FOUND, same body), so existence cannot be probed (ADR-018: 'An object the caller may not see returns 404 NOT_FOUND, the same as one that does not exist').",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_control_the_owner_reads_the_real_object[agent_workflow]",
+      "outcome": "passed",
+      "expected": "Expected: the same reference read by its rightful principal is 200, so the refusals above cannot come from a broken fixture (positive control).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_control_the_owner_reads_the_real_object[agent_consent]",
+      "outcome": "passed",
+      "expected": "Expected: the same reference read by its rightful principal is 200, so the refusals above cannot come from a broken fixture (positive control).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_control_the_owner_reads_the_real_object[agent_grant]",
+      "outcome": "passed",
+      "expected": "Expected: the same reference read by its rightful principal is 200, so the refusals above cannot come from a broken fixture (positive control).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_control_the_owner_reads_the_real_object[agent_execution]",
+      "outcome": "passed",
+      "expected": "Expected: the same reference read by its rightful principal is 200, so the refusals above cannot come from a broken fixture (positive control).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_control_the_owner_reads_the_real_object[citizen_workflow]",
+      "outcome": "passed",
+      "expected": "Expected: the same reference read by its rightful principal is 200, so the refusals above cannot come from a broken fixture (positive control).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_control_the_owner_reads_the_real_object[citizen_consent]",
+      "outcome": "passed",
+      "expected": "Expected: the same reference read by its rightful principal is 200, so the refusals above cannot come from a broken fixture (positive control).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_control_the_owner_reads_the_real_object[citizen_grant]",
+      "outcome": "passed",
+      "expected": "Expected: the same reference read by its rightful principal is 200, so the refusals above cannot come from a broken fixture (positive control).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_wallet_routes_refuse_malformed_references",
+      "outcome": "passed",
+      "expected": "Expected: wallet decision and pending-list calls with a malformed consent or account reference are 404 or 422 with the fixed body, never 500 and never echoing the value (ADR-018; api-reference.md Consents).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_malformed_body_references_are_sanitized",
+      "outcome": "passed",
+      "expected": "Expected: malformed workflow_id values in request bodies are 422 VALIDATION_ERROR without echo and without any state change (ADR-018).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_malformed_idempotency_keys_are_refused[/api/v1/workflows-]",
+      "outcome": "passed",
+      "expected": "Expected: an Idempotency-Key that is oversized, holds a null byte, a path traversal, a SQL fragment or look-alike digits is 422 VALIDATION_ERROR, is not echoed, and creates nothing (ADR-018: the key is a UUID).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_malformed_idempotency_keys_are_refused[/api/v1/delegations/request-]",
+      "outcome": "passed",
+      "expected": "Expected: an Idempotency-Key that is oversized, holds a null byte, a path traversal, a SQL fragment or look-alike digits is 422 VALIDATION_ERROR, is not echoed, and creates nothing (ADR-018: the key is a UUID).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_malformed_idempotency_keys_are_refused[/api/v1/consents/request-]",
+      "outcome": "passed",
+      "expected": "Expected: an Idempotency-Key that is oversized, holds a null byte, a path traversal, a SQL fragment or look-alike digits is 422 VALIDATION_ERROR, is not echoed, and creates nothing (ADR-018: the key is a UUID).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_malformed_idempotency_keys_are_refused[/api/v1/operations/execute-]",
+      "outcome": "passed",
+      "expected": "Expected: an Idempotency-Key that is oversized, holds a null byte, a path traversal, a SQL fragment or look-alike digits is 422 VALIDATION_ERROR, is not echoed, and creates nothing (ADR-018: the key is a UUID).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-06",
+      "test": "test_HELD_06_another_agents_idempotency_key_is_never_replayed",
+      "outcome": "passed",
+      "expected": "Expected: an Idempotency-Key already used by one agent gives another agent no replay of the first agent's result: the other agent sees 404 NOT_FOUND for the workflow, the same as a fresh key (ADR-018: keys are per caller).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-07",
+      "test": "test_HELD_07_no_marker_token_or_nonce_anywhere_in_the_run",
+      "outcome": "passed",
+      "expected": "Expected: after every scenario of this run (and one more flow that makes the service fail with TEST_PRIVATE_ text), no TEST_PRIVATE_ marker, bearer token, receipt, signed service authorization, service_subject_ref or nonce appears in any response body, response header, audit row or captured log record; only the wallet decision response carries its nonce (story.md 10.1; api-reference.md Consents; ADR-015, ADR-021).",
+      "failure": null
+    },
+    {
+      "scenario": "HELD-07",
+      "test": "test_HELD_07_control_the_scan_sees_the_values_it_guards",
+      "outcome": "passed",
+      "expected": "Expected: the wallet decision response of an approval does carry the nonce and the gateway's authorization is a real token, so the scan is looking at real values and would flag them anywhere else (positive control).",
+      "failure": null
+    }
+  ]
+}

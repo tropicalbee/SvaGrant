@@ -1,5 +1,7 @@
 # Wallet authentication
 
+`POST /v1/credential-offers` accepts an empty JSON body and a bearer wallet session with reauthentication no older than five minutes. It requests a single-use code for that session account's profile at the issuer configured by `SVAGRANT_ISSUER_URL`, using `SVAGRANT_ISSUER_OFFER_SECRET` (at least 32 characters), and returns only the code and its lifetime. The issuer client refuses redirects, limits replies to 4 KB and times out after 10 seconds; issuer failures return `502 ISSUER_UNAVAILABLE`.
+
 `buildWalletAuthApp({ repository, now?, logStream? })` creates a headless Fastify app with strict request/response schemas, a 1 KiB body limit, method-only request logging and no CORS plugin. The host owns listening and shutdown. `createPgRepository(pool).migrate()` creates the account, session, approval-request and approval-event tables idempotently. Use only wallet_auth_app against svagrant_wallet_auth.
 
 `seedAccount(repository, profileId, password)` provisions Meera or Tara and refuses duplicates and other profiles. Passwords use Node scrypt (N=32768, r=8, p=1, random 16-byte salt, 32-byte result, 64 MiB maxmem) with timing-safe comparison. Encoded hashes carry fixed validated parameters and salt. No public registration route exists.

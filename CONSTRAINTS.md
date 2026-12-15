@@ -33,4 +33,4 @@ An exception needs an owner, a reason and an expiry date.
 
 | Rule | Where | Reason | Owner | Expires |
 |---|---|---|---|---|
-| none yet | | | | |
+| No new suppressions (`skipif`) | `python/mcp/tests/test_PRIV_MCP.py`, `test_PRIV_05_reference_lists_every_forbidden_tool` | `docs/` is gitignored, so CI has no `docs/mcp-reference.md`. The test runs wherever `docs/` exists. The forbidden-tool security checks run everywhere, in `test_PRIV_05_exact_catalog_and_strict_shared_schemas`. | Claude | When `docs/` is committed, or 2027-03-31 |

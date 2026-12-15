@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { Writable } from "node:stream";
+import { deflateSync } from "node:zlib";
 
 import { ES256, generateSalt, hasher } from "@owf/crypto";
 import { KbJwt, uint8ArrayToBase64Url, type KbJwtPayload } from "@sd-jwt/core";
@@ -45,10 +46,13 @@ export async function exportedKeyPair(kid: string) {
 }
 
 type Pair = Awaited<ReturnType<typeof ES256.generateKeyPair>>;
+export const statusUrl = `${issuerId}/status-lists/1`;
+
 export interface Credential {
   credential: string;
   holder: Pair;
   issuerKey: JWK;
+  statusToken: (entry?: number) => Promise<string>;
 }
 
 export async function mintCredential(
@@ -71,6 +75,8 @@ export async function mintCredential(
   const credential = await instance.issue(
     {
       iss: issuerId,
+      id: randomUUID(),
+      status: { status_list: { idx: 0, uri: `${issuerId}/status-lists/1` } },
       iat: nowSeconds,
       exp: nowSeconds + 3600,
       vct: "demo.identity.v1",
@@ -87,7 +93,26 @@ export async function mintCredential(
     { _sd: Object.keys(claims) } as never,
     { header: { kid: issuerKey.kid } },
   );
-  return { credential, holder, issuerKey };
+  const statusToken = async (entry = 0) =>
+    new SignJWT({
+      status_list: {
+        bits: 2,
+        lst: deflateSync(Buffer.from([entry])).toString("base64url"),
+      },
+      ttl: 300,
+    })
+      .setProtectedHeader({
+        alg: "ES256",
+        typ: "statuslist+jwt",
+        kid: issuerKey.kid!,
+      })
+      .setSubject(statusUrl)
+      .setIssuedAt(nowSeconds)
+      .setExpirationTime(nowSeconds + 300)
+      .sign(
+        await importJWK({ ...signing.privateKey, kid: issuerKey.kid }, "ES256"),
+      );
+  return { credential, holder, issuerKey, statusToken };
 }
 
 export async function present(
@@ -121,7 +146,7 @@ export async function present(
 }
 
 // Persistence substitute for the challenge store; it mirrors atomic single use.
-export function memoryChallenges() {
+export function memoryChallenges(clock: () => Date = () => now) {
   const rows = new Map<string, { ref: string; used: boolean; expires: Date }>();
   return {
     isConsumed(nonce: string) {
@@ -129,7 +154,7 @@ export function memoryChallenges() {
     },
     issue(requestRef: string) {
       const nonce = randomBytes(32).toString("base64url");
-      const expiresAt = new Date(now.getTime() + 300000);
+      const expiresAt = new Date(clock().getTime() + 300000);
       rows.set(sha256(nonce), {
         ref: requestRef,
         used: false,
@@ -139,7 +164,7 @@ export function memoryChallenges() {
     },
     consume(nonce: string) {
       const row = rows.get(sha256(nonce));
-      if (!row || row.used || row.expires <= now)
+      if (!row || row.used || row.expires <= clock())
         return Promise.resolve({
           ok: false as const,
           code: "NONCE_REPLAY" as const,
@@ -172,18 +197,32 @@ export interface AuthorizationOptions {
 }
 
 export async function makeHarness(
-  options: { slots?: string[]; issuer?: Credential } = {},
+  options: {
+    slots?: string[];
+    issuer?: Credential;
+    officer?: boolean;
+    now?: () => Date;
+  } = {},
 ) {
   const memory = memoryRepository();
-  const challenges = memoryChallenges();
+  const challenges = memoryChallenges(options.now);
   const repository = memory.repository;
   const gatewayKey = await exportedKeyPair("gateway-test");
   const receiptKey = await exportedKeyPair("dev-hospital-test");
   const token = `sgg_${randomBytes(32).toString("base64url")}`;
   const serviceToken = `sgs_${randomBytes(32).toString("base64url")}`;
+  const officerToken = `sgo_${randomBytes(32).toString("base64url")}`;
   const sent: { url: string; init: RequestInit }[] = [];
   const logs: string[] = [];
   let gatewayStatus = 201;
+  const statusFetches: string[] = [];
+  let statusResponse: () => Promise<Response> = async () =>
+    options.issuer
+      ? new Response(await options.issuer.statusToken(), {
+          status: 200,
+          headers: { "content-type": "application/statuslist+jwt" },
+        })
+      : new Response("", { status: 404 });
   const config: HospitalConfig = {
     serviceId: "demo-hospital",
     verifierId,
@@ -199,14 +238,24 @@ export async function makeHarness(
     trustedIssuers: options.issuer
       ? { [issuerId]: [options.issuer.issuerKey] }
       : {},
+    statusListUrls: { [issuerId]: statusUrl },
+    ...(options.officer === false
+      ? {}
+      : { officerTokenSha256: sha256(officerToken) }),
     slots: options.slots ?? slots,
   };
   const app = buildHospitalApp({
     config,
     repository,
     challenges,
-    now: () => now,
+    now: options.now ?? (() => now),
     fetchImpl: (url, init) => {
+      const requested =
+        typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
+      if (requested === statusUrl || requested.includes("/status-lists/")) {
+        statusFetches.push(requested);
+        return statusResponse();
+      }
       sent.push({
         url:
           typeof url === "string"
@@ -282,6 +331,17 @@ export async function makeHarness(
       result,
     };
     await repository.recordReceipt(receipt);
+    const seeded = await repository.saveIntent(receipt.workflowId, {
+      department: "TEST_PRIVATE_DEPARTMENT_SEED",
+      slot: config.slots[0]!,
+      reason: null,
+    });
+    if (seeded.status !== "SAVED") throw new Error("Intent seed failed");
+    await repository.markIntentSynced(
+      seeded.intent.intentRef,
+      seeded.intent.version,
+      now,
+    );
     return receipt;
   }
 
@@ -290,14 +350,15 @@ export async function makeHarness(
     custom: AuthorizationOptions = {},
   ): Promise<{ jwt: string; idempotencyKey: string }> {
     const idempotencyKey = randomUUID();
+    const intent = await repository.latestIntent(receipt.workflowId);
     const payload: Record<string, unknown> = {
       idempotency_key: idempotencyKey,
       workflow_id: receipt.workflowId,
       operation: "book_appointment",
       receipt_ref: receipt.receiptRef,
       service_subject_ref: receipt.serviceSubjectRef,
-      intent_ref: null,
-      intent_version: null,
+      intent_ref: intent?.intentRef ?? null,
+      intent_version: intent?.version ?? null,
       ...custom.claims,
     };
     for (const name of custom.remove ?? []) delete payload[name];
@@ -341,11 +402,25 @@ export async function makeHarness(
     });
   }
 
+  function officerComplete(
+    payload: Record<string, unknown>,
+    authorization: string | undefined = `Bearer ${officerToken}`,
+  ) {
+    return app.inject({
+      method: "POST",
+      url: "/officer/registrations/complete",
+      headers: authorization ? { authorization } : {},
+      payload,
+    });
+  }
+
   return {
     app,
     memory,
     token,
     serviceToken,
+    officerToken,
+    officerComplete,
     bearer,
     gatewayKey,
     receiptKey,
@@ -353,6 +428,10 @@ export async function makeHarness(
     challenges,
     sent,
     logs,
+    statusFetches,
+    setStatusResponse(handler: () => Promise<Response>) {
+      statusResponse = handler;
+    },
     setGatewayStatus(status: number) {
       gatewayStatus = status;
     },

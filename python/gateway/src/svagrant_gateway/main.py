@@ -30,6 +30,11 @@ from svagrant_gateway.delegation import (
     install_delegation_routes,
 )
 from svagrant_gateway.execution.client import HttpServiceClient, ServiceClient
+from svagrant_gateway.execution.decline_routes import install_decline_routes
+from svagrant_gateway.execution.intent_routes import (
+    HttpIntentInputClient,
+    install_intent_routes,
+)
 from svagrant_gateway.execution.repository import (
     ExecutionRepository,
     SqlExecutionRepository,
@@ -37,6 +42,11 @@ from svagrant_gateway.execution.repository import (
 from svagrant_gateway.execution.routes import install_execution_routes
 from svagrant_gateway.execution.signer import Signer, SigningConfigurationError
 from svagrant_gateway.idempotency import SqlIdempotencyStore
+from svagrant_gateway.invitations import (
+    HttpLinkClient,
+    LinkClient,
+    install_invitation_routes,
+)
 from svagrant_gateway.policy import PolicyEngine, load_policies
 from svagrant_gateway.policy.models import Alternative, Policy, Requirements
 from svagrant_gateway.registry import PublicService, Registry, load_registry
@@ -58,6 +68,7 @@ def create_app(
     execution_repository: ExecutionRepository | None = None,
     service_client: ServiceClient | None = None,
     idempotency_store: IdempotencyStore | None = None,
+    link_client: LinkClient | None = None,
 ) -> FastAPI:
     root = Path(__file__).resolve().parents[4]
     paginator = Paginator()
@@ -130,7 +141,16 @@ def create_app(
         app.state.delegation_repository = delegation
         app.state.idempotency = idempotency
         app.state.execution_repository = executions
+        app.state.intent_input_client = HttpIntentInputClient()
         app.state.service_client = service_client or HttpServiceClient(
+            {
+                item.service_id: os.environ.get(
+                    app.state.registry.private(item.service_id).gateway_auth_env
+                )
+                for item in app.state.registry.public_list()
+            }
+        )
+        app.state.link_client = link_client or HttpLinkClient(
             {
                 item.service_id: os.environ.get(
                     app.state.registry.private(item.service_id).gateway_auth_env
@@ -153,6 +173,9 @@ def create_app(
     install_delegation_routes(app)
     install_consent_routes(app)
     install_execution_routes(app)
+    install_intent_routes(app)
+    install_decline_routes(app)
+    install_invitation_routes(app)
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:

@@ -1,7 +1,7 @@
 """Explicit PostgreSQL check; retains its isolated schema for user cleanup."""
 
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -20,6 +20,8 @@ from svagrant_gateway.policy import PolicyEngine, load_policies
 from svagrant_gateway.registry import load_registry
 from svagrant_gateway.workflows.schemas import WorkflowCreate
 from svagrant_gateway.workflows.service import create_workflow
+
+SINCE = datetime.now(UTC) - timedelta(days=1)
 
 
 def test_PRIV_03_postgres_workflow_and_audit_share_transaction(monkeypatch) -> None:
@@ -61,10 +63,10 @@ def test_PRIV_03_postgres_workflow_and_audit_share_transaction(monkeypatch) -> N
         )
         workflow_id = create_workflow(ctx, AgentPrincipal(agent), body)
         with repository.transaction() as tx:
-            rows = tx.activity(owner)
+            rows = tx.activity(owner, since=SINCE, after=None, limit=50)
             assert len(rows) == 1 and rows[0].workflow_id == workflow_id
             assert rows[0].event_type == "WORKFLOW_CREATED"
-            assert tx.activity(uuid4()) == []
+            assert tx.activity(uuid4(), since=SINCE, after=None, limit=50) == []
         # A failed database commit rolls back both records. The Session commit
         # boundary is the injected failure, never the audit or permission check.
         transaction = repository.transaction

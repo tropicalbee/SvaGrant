@@ -137,12 +137,24 @@ def state(machine: str, value: str) -> StrEnum:
 
 
 def transition(
-    machine: str, current: str, target: str, *, execution_state: str | None = None
+    machine: str,
+    current: str,
+    target: str,
+    *,
+    execution_state: str | None = None,
+    intent_changed: bool = False,
 ) -> StrEnum:
     if machine not in ENUMS:
         raise IllegalTransition(machine, current, target)
     before = state(machine, current)
     after = state(machine, target)
+    if (
+        machine == "branch"
+        and before == "READY_FOR_EXECUTION"
+        and after == "AWAITING_OPERATION_APPROVAL"
+        and intent_changed
+    ):
+        return after
     if (
         machine == "branch"
         and before == "EXECUTING"

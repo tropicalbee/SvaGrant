@@ -1,5 +1,13 @@
 import { ES256, hasher } from "@owf/crypto";
-import { SdJwtVcInstance } from "@sd-jwt/sd-jwt-vc";
+export {
+  signRequestObject,
+  spkiFingerprint,
+  RequestObjectError,
+  type RequestObjectCode,
+  type RequestObjectOptions,
+} from "./request-object.js";
+import { SdJwtInstance } from "@sd-jwt/core";
+import { checkStatus, type StatusListInput } from "./status.js";
 import { decodeJwt, decodeProtectedHeader, type JWK } from "jose";
 
 export type VerifyErrorCode =
@@ -8,20 +16,102 @@ export type VerifyErrorCode =
   | "VERIFIER_MISMATCH"
   | "CREDENTIAL_EXPIRED"
   | "CLAIM_NOT_ALLOWED"
+  | "CREDENTIAL_REVOKED"
+  | "CREDENTIAL_SUSPENDED"
+  | "STATUS_UNAVAILABLE"
   | "MALFORMED";
+export type { StatusListInput } from "./status.js";
 export type TrustRegistry = Readonly<Record<string, readonly JWK[]>>;
 export interface ExpectedPresentation {
   audience: string;
   nonce: string;
   requiredClaims: string[];
   trustedIssuers: TrustRegistry;
+  statusList: StatusListInput;
   now?: Date;
 }
 export type VerificationResult =
   | { ok: true; claims: Record<string, unknown>; holderJwk: JWK }
   | { ok: false; code: VerifyErrorCode };
 
-const metadata = new Set(["iss", "vct", "iat", "exp", "cnf", "_sd_alg"]);
+const metadata = new Set([
+  "iss",
+  "id",
+  "status",
+  "vct",
+  "iat",
+  "exp",
+  "cnf",
+  "_sd_alg",
+]);
+const protectedClaims = [
+  "iss",
+  "id",
+  "iat",
+  "nbf",
+  "exp",
+  "cnf",
+  "vct",
+  "vct#integrity",
+  "aka_vcts",
+  "status",
+];
+const uuidV4 =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function hasDisclosureParts(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(hasDisclosureParts);
+  return (
+    isObject(value) &&
+    (Object.hasOwn(value, "_sd") ||
+      Object.hasOwn(value, "...") ||
+      Object.values(value).some(hasDisclosureParts))
+  );
+}
+
+function validStatus(status: unknown): boolean {
+  return (
+    isObject(status) &&
+    isObject(status.status_list) &&
+    typeof status.status_list.idx === "number" &&
+    Number.isSafeInteger(status.status_list.idx) &&
+    status.status_list.idx >= 0 &&
+    typeof status.status_list.uri === "string"
+  );
+}
+
+function validProfile(
+  payload: Record<string, unknown>,
+): payload is Record<string, unknown> & { iss: string } {
+  const binding = payload.cnf;
+  return (
+    typeof payload.iss === "string" &&
+    !!payload.iss.trim() &&
+    payload.vct === "demo.identity.v1" &&
+    typeof payload.id === "string" &&
+    uuidV4.test(payload.id) &&
+    typeof payload.iat === "number" &&
+    Number.isFinite(payload.iat) &&
+    typeof payload.exp === "number" &&
+    Number.isFinite(payload.exp) &&
+    payload._sd_alg === "sha-256" &&
+    Array.isArray(payload._sd) &&
+    payload._sd.length > 0 &&
+    payload._sd.every(
+      (digest) => typeof digest === "string" && digest.length > 0,
+    ) &&
+    validStatus(payload.status) &&
+    isObject(binding) &&
+    isObject(binding.jwk) &&
+    binding.jwk.kty === "EC" &&
+    binding.jwk.crv === "P-256" &&
+    !protectedClaims.some((name) => hasDisclosureParts(payload[name]))
+  );
+}
 
 function isPublicP256(key: unknown): key is JWK {
   return (
@@ -85,13 +175,13 @@ export async function verifyPresentation(
     const jwt = parts[0]!;
     const payload = decodeJwt(jwt);
     const header = decodeProtectedHeader(jwt);
+    if (
+      (header.typ !== "dc+sd-jwt" && header.typ !== "vc+sd-jwt") ||
+      header.alg !== "ES256" ||
+      !validProfile(payload)
+    )
+      return { ok: false, code: "MALFORMED" };
     const issuer = payload.iss;
-    if (typeof issuer !== "string" || !issuer)
-      return { ok: false, code: "MALFORMED" };
-    if (typeof payload.exp !== "number" || !Number.isFinite(payload.exp))
-      return { ok: false, code: "MALFORMED" };
-    if (Object.hasOwn(payload, "status"))
-      return { ok: false, code: "MALFORMED" };
     if (!Object.hasOwn(expected.trustedIssuers, issuer))
       return { ok: false, code: "UNTRUSTED_ISSUER" };
     const configuredKeys = expected.trustedIssuers[issuer];
@@ -109,7 +199,7 @@ export async function verifyPresentation(
       return { ok: false, code: "UNTRUSTED_ISSUER" };
     const kbToken = parts[parts.length - 1]!;
     const kbPayload = kbToken ? decodeJwt(kbToken) : undefined;
-    const verifier = new SdJwtVcInstance({
+    const verifier = new SdJwtInstance({
       hasher,
       verifier: await ES256.getVerifier(key),
       kbVerifier: async (data, signature, verifiedPayload) => {
@@ -117,15 +207,11 @@ export async function verifyPresentation(
         if (!bound) return false;
         return (await ES256.getVerifier(bound))(data, signature);
       },
-      loadTypeMetadataFormat: false,
-      fetch: () =>
-        Promise.reject(new Error("Credential discovery is not supported")),
     });
     const options = {
       currentDate,
       skewSeconds: 0,
       expectedIssuer: issuer,
-      expectedVct: "demo.identity.v1",
       allowedIssuerAlgorithms: ["ES256"],
       allowedKeyBindingAlgorithms: ["ES256"],
       keyBindingNonce: expected.nonce,
@@ -165,6 +251,14 @@ export async function verifyPresentation(
     }
     const holderJwk = holderKey(result.data.payload.cnf);
     if (!holderJwk) return { ok: false, code: "INVALID_SIGNATURE" };
+    if (
+      protectedClaims.some(
+        (name) =>
+          Object.hasOwn(result.data.payload, name) &&
+          !Object.hasOwn(payload, name),
+      )
+    )
+      return { ok: false, code: "MALFORMED" };
     const claims = Object.fromEntries(
       Object.entries(result.data.payload).filter(
         ([name]) => !metadata.has(name),
@@ -178,6 +272,16 @@ export async function verifyPresentation(
     )
       return { ok: false, code: "CLAIM_NOT_ALLOWED" };
     if (audienceMismatch) return { ok: false, code: "VERIFIER_MISMATCH" };
+    const reference = (
+      payload.status as { status_list: { idx: number; uri: string } }
+    ).status_list;
+    const statusCode = await checkStatus(
+      expected.statusList,
+      reference,
+      configuredKeys as readonly JWK[],
+      expected.now ?? new Date(),
+    );
+    if (statusCode) return { ok: false, code: statusCode };
     return { ok: true, claims, holderJwk };
   } catch {
     return { ok: false, code: "MALFORMED" };

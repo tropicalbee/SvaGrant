@@ -26,7 +26,7 @@ class MemoryExecutionTransaction(MemoryConsentTransaction):
             self.store.on_grant_read(record)
         return record
 
-    def operation(self, ref):
+    def operation(self, ref, *, lock=False):
         return self.store.operations.get(ref)
 
     def grants(self, operation_ref):
@@ -42,6 +42,9 @@ class MemoryExecutionTransaction(MemoryConsentTransaction):
 
     def intent(self, operation_ref):
         return self.store.intents.get(operation_ref, Intent())
+
+    def set_intent(self, operation_ref, intent):
+        self.store.intents[operation_ref] = intent
 
     def bind_intent(self, grant_id, intent):
         self.store.grant_intents[grant_id] = intent
@@ -121,6 +124,7 @@ class MemoryExecutionRepository(MemoryConsentRepository):
                 "workflows",
                 "operations",
                 "grants",
+                "invitations",
                 "consents",
                 "verifications",
                 "events",

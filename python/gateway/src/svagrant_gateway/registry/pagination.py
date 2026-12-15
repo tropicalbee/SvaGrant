@@ -42,6 +42,20 @@ class Paginator:
             self._key, namespace.encode("utf-8") + b"\0" + payload, "sha256"
         )
 
+    def seal(self, namespace: str, payload: bytes) -> str:
+        return encode(payload) + "." + encode(self.tag(namespace, payload))
+
+    def open(self, namespace: str, cursor: str) -> bytes:
+        """Return the payload of a cursor sealed under this namespace, or refuse."""
+        try:
+            payload, signature = cursor.split(".")
+            raw = decode(payload)
+            if not hmac.compare_digest(self.tag(namespace, raw), decode(signature)):
+                raise ValueError("Invalid cursor")
+            return raw
+        except (ValueError, TypeError, binascii.Error, UnicodeError):
+            raise ApiError("VALIDATION_ERROR") from None
+
     def page(
         self,
         items: Sequence[T],
@@ -57,17 +71,12 @@ class Paginator:
         start = 0
         if cursor is not None:
             try:
-                payload, signature = cursor.split(".")
-                raw = decode(payload)
-                if not hmac.compare_digest(self.tag(namespace, raw), decode(signature)):
-                    raise ValueError("Invalid cursor")
-                last = raw.decode("utf-8")
+                last = self.open(namespace, cursor).decode("utf-8")
                 start = [key(item) for item in ordered].index(last) + 1
-            except (ValueError, TypeError, binascii.Error, UnicodeError):
+            except (ValueError, TypeError, UnicodeError):
                 raise ApiError("VALIDATION_ERROR") from None
         selected = ordered[start : start + limit]
         next_cursor = None
         if start + limit < len(ordered):
-            payload = key(selected[-1]).encode("utf-8")
-            next_cursor = encode(payload) + "." + encode(self.tag(namespace, payload))
+            next_cursor = self.seal(namespace, key(selected[-1]).encode("utf-8"))
         return Page[T](items=list(selected), next_cursor=next_cursor)

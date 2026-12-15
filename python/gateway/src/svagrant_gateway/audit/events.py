@@ -5,13 +5,17 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from uuid import UUID, uuid4
 
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from svagrant_gateway.db.models import AuditEvent
 
+from . import chain
+
 
 class EventType(StrEnum):
     WORKFLOW_CREATED = "WORKFLOW_CREATED"
+    WORKFLOW_CANCELLED = "WORKFLOW_CANCELLED"
     DELEGATION_REQUESTED = "DELEGATION_REQUESTED"
     DELEGATION_APPROVED = "DELEGATION_APPROVED"
     DELEGATION_REJECTED = "DELEGATION_REJECTED"
@@ -22,9 +26,17 @@ class EventType(StrEnum):
     VERIFICATION_SUCCEEDED = "VERIFICATION_SUCCEEDED"
     VERIFICATION_FAILED = "VERIFICATION_FAILED"
     OPERATION_AUTHORIZED = "OPERATION_AUTHORIZED"
+    OPERATION_INTENT_CHANGED = "OPERATION_INTENT_CHANGED"
+    OPERATION_DECLINED = "OPERATION_DECLINED"
     OPERATION_EXECUTED = "OPERATION_EXECUTED"
     GRANT_REVOKED = "GRANT_REVOKED"
     GRANT_CONSUMED = "GRANT_CONSUMED"
+    INVITATION_CREATED = "INVITATION_CREATED"
+    INVITATION_ACCEPTED = "INVITATION_ACCEPTED"
+    INVITATION_APPROVED = "INVITATION_APPROVED"
+    INVITATION_REJECTED = "INVITATION_REJECTED"
+    VERIFICATION_METHOD_CHOSEN = "VERIFICATION_METHOD_CHOSEN"
+    ASSISTED_VERIFICATION_COMPLETED = "ASSISTED_VERIFICATION_COMPLETED"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -96,17 +108,36 @@ def record(
 ) -> None:
     if not session.in_transaction():
         raise ValueError("Audit requires a transaction")
-    session.add(
-        event(
-            event_type,
-            subject_ref=subject_ref,
-            agent_ref=agent_ref,
-            service_ref=service_ref,
-            workflow_id=workflow_id,
-            operation_ref=operation_ref,
-            grant_id=grant_id,
-            consent_request_id=consent_request_id,
-            verification_request_id=verification_request_id,
-            execution_id=execution_id,
-        )
+    row = event(
+        event_type,
+        subject_ref=subject_ref,
+        agent_ref=agent_ref,
+        service_ref=service_ref,
+        workflow_id=workflow_id,
+        operation_ref=operation_ref,
+        grant_id=grant_id,
+        consent_request_id=consent_request_id,
+        verification_request_id=verification_request_id,
+        execution_id=execution_id,
     )
+    _lock_chain(session)
+    tail = session.execute(
+        select(AuditEvent.chain_seq, AuditEvent.row_sha256)
+        .order_by(AuditEvent.chain_seq.desc())
+        .limit(1)
+    ).first()
+    row.chain_seq = 1 if tail is None else tail.chain_seq + 1
+    row.prev_sha256 = chain.GENESIS if tail is None else tail.row_sha256
+    row.row_sha256 = chain.row_hash(row.prev_sha256, row)
+    session.add(row)
+
+
+def _lock_chain(session: Session) -> None:
+    """Serialise appends until the business transaction ends (ADR-030)."""
+    dialect = session.get_bind().dialect.name
+    if dialect == "postgresql":
+        session.execute(
+            text("SELECT pg_advisory_xact_lock(:key)"), {"key": chain.LOCK_KEY}
+        )
+    elif dialect != "sqlite":
+        raise ValueError("Unsupported audit dialect")

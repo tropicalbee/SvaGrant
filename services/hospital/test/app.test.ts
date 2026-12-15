@@ -304,6 +304,7 @@ test("VC-01 (service side): a valid presentation is VERIFIED and a signed ADR-02
   );
   expect(Object.keys(payload).sort()).toEqual(
     [
+      "assurance_level",
       "aud",
       "challenge_ref",
       "consent_request_id",
@@ -325,6 +326,7 @@ test("VC-01 (service side): a valid presentation is VERIFIED and a signed ADR-02
   expect(payload.operation).toBe("book_appointment");
   expect(payload.policy_version).toBe("1.0.0");
   expect(payload.verification_method).toBe("sd_jwt_demo");
+  expect(payload.assurance_level).toBe("credential_demo");
   expect(payload.jti).toMatch(uuid);
   expect(payload.service_subject_ref).toMatch(uuid);
   expect(payload.exp! - payload.iat!).toBeLessThanOrEqual(300);

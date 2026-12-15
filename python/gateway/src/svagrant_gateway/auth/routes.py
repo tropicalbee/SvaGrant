@@ -2,7 +2,7 @@
 
 import secrets
 from datetime import UTC, datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 import jwt
@@ -13,7 +13,9 @@ from svagrant_gateway.registry.errors import ApiError
 
 from .principals import (
     COOKIE,
+    AgentPrincipal,
     CitizenPrincipal,
+    agent_principal,
     citizen_principal,
     current_session,
     digest,
@@ -29,6 +31,11 @@ class Login(BaseModel):
 class LoginResult(BaseModel):
     csrf_token: str
     expires_at: datetime
+
+
+class AgentIdentity(BaseModel):
+    principal_ref: str
+    kind: Literal["agent"] = "agent"
 
 
 def install_auth_routes(app: FastAPI) -> None:
@@ -90,6 +97,14 @@ def install_auth_routes(app: FastAPI) -> None:
         )
         response.headers["Cache-Control"] = "no-store"
         return LoginResult(csrf_token=csrf, expires_at=session.expires_at)
+
+    @app.get("/api/v1/agent/whoami", response_model=AgentIdentity)
+    def whoami(
+        principal: Annotated[AgentPrincipal, Depends(agent_principal)],
+        response: Response,
+    ) -> AgentIdentity:
+        response.headers["Cache-Control"] = "no-store"
+        return AgentIdentity(principal_ref=str(principal.ref))
 
     @app.delete("/api/v1/citizen-sessions/current", status_code=204)
     def logout(

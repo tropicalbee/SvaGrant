@@ -6,18 +6,20 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID, uuid4
 
-from sqlalchemy import Engine, select, update
+from sqlalchemy import Engine, and_, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from svagrant_gateway.audit import EventType, References, record
-from svagrant_gateway.audit.activity import CATEGORY_EVENTS, Activity
+from svagrant_gateway.audit.activity import CATEGORY_EVENTS, Activity, utc
 from svagrant_gateway.audit.transactions import AuditTransaction
 from svagrant_gateway.db.models import (
     AuditEvent,
     ConsentRequest,
     ConsentRequestClaim,
     DelegationGrant,
+    Invitation,
+    OperationExecution,
     Participant,
     Service,
     User,
@@ -26,7 +28,7 @@ from svagrant_gateway.db.models import (
 )
 from svagrant_gateway.registry.models import PublicService
 
-from .records import GrantRecord, OperationRecord, WorkflowRecord
+from .records import GrantRecord, InvitationRecord, OperationRecord, WorkflowRecord
 
 OPEN_GRANT_STATES = ("PROPOSED", "ACTIVE", "RESERVED")
 
@@ -44,6 +46,17 @@ class Transaction(AuditTransaction, Protocol):
         self, workflow: WorkflowRecord, operation: OperationRecord
     ) -> None: ...
     def add_grant(self, grant: GrantRecord) -> None: ...
+    def add_branch(self, operation: OperationRecord) -> None: ...
+    def has_succeeded_execution(self, operation_ref: UUID) -> bool: ...
+    def invitation(
+        self, invitation_id: UUID, *, lock: bool = False
+    ) -> InvitationRecord | None: ...
+    def invitation_by_token(
+        self, token_sha256: str, *, lock: bool = False
+    ) -> InvitationRecord | None: ...
+    def invitations_for(self, workflow_id: UUID) -> list[InvitationRecord]: ...
+    def add_invitation(self, invitation: InvitationRecord) -> None: ...
+    def save_invitation(self, invitation: InvitationRecord) -> None: ...
     def set_workflow_state(self, workflow_id: UUID, state: str) -> None: ...
     def set_grant_state(
         self, grant_id: UUID, state: str, revoked_at: datetime | None = None
@@ -66,39 +79,72 @@ class SqlTransaction:
         service_ref = self._service_ref(refs.service_id) if refs.service_id else None
         record(self.db, event_type, **refs.database_refs(service_ref))
 
-    def activity(self, subject_ref: UUID) -> list[Activity]:
-        rows = self.db.execute(
+    def activity(
+        self,
+        subject_ref: UUID,
+        *,
+        since: datetime,
+        after: tuple[datetime, UUID] | None,
+        limit: int,
+    ) -> list[Activity]:
+        query = (
             select(AuditEvent, Service.service_id)
             .outerjoin(Service, AuditEvent.service_ref == Service.id)
-            .where(AuditEvent.subject_ref == subject_ref)
+            .where(
+                AuditEvent.subject_ref == subject_ref,
+                AuditEvent.occurred_at >= utc(since),
+            )
         )
-        result = []
-        for row, service_id in rows:
-            kind = EventType(row.event_type)
-            claims = ()
-            if kind in CATEGORY_EVENTS and row.consent_request_id is not None:
-                claims = tuple(
-                    sorted(
-                        self.db.scalars(
-                            select(ConsentRequestClaim.claim_name)
-                            .join(
-                                ConsentRequest,
-                                ConsentRequest.id
-                                == ConsentRequestClaim.consent_request_id,
-                            )
-                            .where(
-                                ConsentRequest.id == row.consent_request_id,
-                                ConsentRequest.subject_ref == subject_ref,
-                            )
-                        )
-                    )
-                )
-            result.append(
-                Activity(
-                    row.id, kind, row.occurred_at, row.workflow_id, service_id, claims
+        if after is not None:
+            moment = utc(after[0])
+            query = query.where(
+                or_(
+                    AuditEvent.occurred_at < moment,
+                    and_(AuditEvent.occurred_at == moment, AuditEvent.id < after[1]),
                 )
             )
-        return result
+        rows = self.db.execute(
+            query.order_by(AuditEvent.occurred_at.desc(), AuditEvent.id.desc()).limit(
+                limit + 1
+            )
+        ).all()
+        # One query for the rows of this page only; the extra row is never returned.
+        consent_ids = {
+            row.consent_request_id
+            for row, _ in rows[:limit]
+            if EventType(row.event_type) in CATEGORY_EVENTS
+            and row.consent_request_id is not None
+        }
+        names: dict[UUID, list[str]] = {}
+        if consent_ids:
+            for consent_id, claim in self.db.execute(
+                select(
+                    ConsentRequestClaim.consent_request_id,
+                    ConsentRequestClaim.claim_name,
+                )
+                .join(
+                    ConsentRequest,
+                    ConsentRequest.id == ConsentRequestClaim.consent_request_id,
+                )
+                .where(
+                    ConsentRequest.id.in_(consent_ids),
+                    ConsentRequest.subject_ref == subject_ref,
+                )
+            ):
+                names.setdefault(consent_id, []).append(claim)
+        return [
+            Activity(
+                row.id,
+                EventType(row.event_type),
+                row.occurred_at,
+                row.workflow_id,
+                service_id,
+                tuple(sorted(names.get(row.consent_request_id, ())))
+                if EventType(row.event_type) in CATEGORY_EVENTS
+                else (),
+            )
+            for row, service_id in rows
+        ]
 
     def _service_ref(self, service_id: str) -> UUID:
         if service_id not in self._ids:
@@ -264,6 +310,113 @@ class SqlTransaction:
             )
         )
         self.db.flush()
+
+    def add_branch(self, operation: OperationRecord) -> None:
+        """A participant and its planned branch in an existing workflow."""
+        service_ref = self._service_ref(operation.service_id)
+        self.db.add(
+            Participant(
+                id=operation.participant_id,
+                workflow_id=operation.workflow_id,
+                subject_ref=operation.subject_ref,
+                participant_role=operation.participant_role,
+                state="ACTIVE",
+            )
+        )
+        self.db.flush()
+        self.db.add(
+            WorkflowOperation(
+                id=operation.id,
+                workflow_id=operation.workflow_id,
+                participant_id=operation.participant_id,
+                subject_ref=operation.subject_ref,
+                service_ref=service_ref,
+                operation=operation.operation,
+                policy_version=operation.policy_version,
+                state=operation.state,
+                expires_at=operation.expires_at,
+            )
+        )
+        self.db.flush()
+
+    def has_succeeded_execution(self, operation_ref: UUID) -> bool:
+        return (
+            self.db.scalar(
+                select(OperationExecution.id).where(
+                    OperationExecution.operation_ref == operation_ref,
+                    OperationExecution.state == "SUCCEEDED",
+                    OperationExecution.service_result_ref.is_not(None),
+                )
+            )
+            is not None
+        )
+
+    def _invitation_record(self, row: Invitation) -> InvitationRecord:
+        return InvitationRecord(
+            row.id,
+            row.workflow_id,
+            row.inviter_ref,
+            self._service_id(row.service_ref),
+            row.operation,
+            row.issued_at,
+            row.expires_at,
+            row.appointment_ref,
+            row.token_sha256,
+            row.subject_ref,
+            row.participant_id,
+            row.accepted_at,
+            row.revoked_at,
+        )
+
+    def invitation(
+        self, invitation_id: UUID, *, lock: bool = False
+    ) -> InvitationRecord | None:
+        query = select(Invitation).where(Invitation.id == invitation_id)
+        row = self.db.scalar(query.with_for_update() if lock else query)
+        return self._invitation_record(row) if row else None
+
+    def invitation_by_token(
+        self, token_sha256: str, *, lock: bool = False
+    ) -> InvitationRecord | None:
+        query = select(Invitation).where(Invitation.token_sha256 == token_sha256)
+        row = self.db.scalar(query.with_for_update() if lock else query)
+        return self._invitation_record(row) if row else None
+
+    def invitations_for(self, workflow_id: UUID) -> list[InvitationRecord]:
+        rows = self.db.scalars(
+            select(Invitation).where(Invitation.workflow_id == workflow_id)
+        )
+        return [self._invitation_record(row) for row in rows]
+
+    def add_invitation(self, invitation: InvitationRecord) -> None:
+        self.db.add(
+            Invitation(
+                id=invitation.id,
+                workflow_id=invitation.workflow_id,
+                inviter_ref=invitation.inviter_ref,
+                service_ref=self._service_ref(invitation.service_id),
+                operation=invitation.operation,
+                issued_at=invitation.issued_at,
+                expires_at=invitation.expires_at,
+            )
+        )
+        self.db.flush()
+
+    def save_invitation(self, invitation: InvitationRecord) -> None:
+        result = self.db.execute(
+            update(Invitation)
+            .where(Invitation.id == invitation.id)
+            .values(
+                appointment_ref=invitation.appointment_ref,
+                token_sha256=invitation.token_sha256,
+                subject_ref=invitation.subject_ref,
+                participant_id=invitation.participant_id,
+                accepted_at=invitation.accepted_at,
+                revoked_at=invitation.revoked_at,
+            )
+        )
+        if result.rowcount == 0:
+            raise LookupError("invitation not found")
 
     def add_grant(self, grant: GrantRecord) -> None:
         self.db.add(

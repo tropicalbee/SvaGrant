@@ -586,6 +586,107 @@ test("CONS-01: the nonce reaches only the session holder and never the logs", as
   app = build();
 });
 
+const requestFields = {
+  request_uri:
+    "http://hospital.svagrant.localhost/oid4vp/requests/TEST_PRIVATE_REQUEST_ID",
+  openid4vp_uri:
+    "openid4vp://?client_id=demo-hospital&request_uri=TEST_PRIVATE_LINK",
+  state: "TEST_PRIVATE_STATE_" + "s".repeat(24),
+};
+const approve = { decision: "APPROVED", approved_claims: ["full_name"] };
+
+test("PRIV-U3_wallet_auth_passthrough: the request fields reach the wallet on approve and never the logs", async () => {
+  const requestId = randomUUID();
+  handler = (_request, response) =>
+    json(response, 200, { ...decisionResult(requestId), ...requestFields });
+  const token = await login();
+  await reauth(token);
+  const response = await decide(token, requestId, {
+    ...approve,
+    cross_device: true,
+  });
+  expect(response.statusCode).toBe(200);
+  expect(response.json()).toMatchObject({ ...requestFields, nonce });
+  expect(JSON.parse(calls[0]!.body)).toMatchObject({ cross_device: true });
+  await app.close();
+  const text = logs.join("");
+  for (const value of Object.values(requestFields))
+    expect(text).not.toContain(value);
+  app = build();
+});
+
+test("VC-08_U3_default_unchanged: no flag is forwarded and the reply has no request fields", async () => {
+  const requestId = randomUUID();
+  handler = (_request, response) =>
+    json(response, 200, decisionResult(requestId));
+  const token = await login();
+  await reauth(token);
+  for (const body of [approve, { ...approve, cross_device: false }]) {
+    const response = await decide(token, requestId, body);
+    expect(response.statusCode).toBe(200);
+    expect(Object.keys(response.json<object>())).not.toContain("state");
+    expect(Object.keys(response.json<object>())).not.toContain("request_uri");
+  }
+  for (const call of calls)
+    expect(Object.keys(JSON.parse(call.body) as object)).not.toContain(
+      "cross_device",
+    );
+});
+
+test("PRIV-U3_wallet_auth_passthrough: a reject carries none of the request fields", async () => {
+  const requestId = randomUUID();
+  handler = (_request, response) =>
+    json(response, 200, {
+      request_id: requestId,
+      status: "REJECTED",
+      challenge_ref: null,
+      nonce: null,
+      audience: null,
+      expires_at: null,
+    });
+  const token = await login();
+  const response = await decide(token, requestId, {
+    decision: "REJECTED",
+    approved_claims: [],
+    cross_device: true,
+  });
+  expect(response.statusCode).toBe(200);
+  const keys = Object.keys(response.json<object>());
+  for (const name of ["request_uri", "openid4vp_uri", "state"])
+    expect(keys).not.toContain(name);
+});
+
+test("PRIV-U3_wallet_auth_passthrough: a partial or malformed set from the gateway is an upstream fault", async () => {
+  const requestId = randomUUID();
+  const token = await login();
+  await reauth(token);
+  for (const extra of [
+    { state: requestFields.state },
+    { request_uri: requestFields.request_uri, state: requestFields.state },
+    { ...requestFields, state: 5 },
+  ]) {
+    handler = (_request, response) =>
+      json(response, 200, { ...decisionResult(requestId), ...extra });
+    const response = await decide(token, requestId, {
+      ...approve,
+      cross_device: true,
+    });
+    expect(response.statusCode).toBe(502);
+    expect(response.body).not.toContain(requestFields.state);
+  }
+});
+
+test("CONS-05_U3_cross_device_must_be_a_boolean", async () => {
+  const token = await login();
+  await reauth(token);
+  const response = await decide(token, randomUUID(), {
+    ...approve,
+    cross_device: "yes",
+  });
+  expect(response.statusCode).toBe(400);
+  expect(calls).toEqual([]);
+});
+
 async function writeKey(content: unknown) {
   const directory = await mkdtemp(resolve("../../.scratch/MVP-5-wallet-keys-"));
   const path = join(directory, "key.json");

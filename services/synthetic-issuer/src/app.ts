@@ -4,6 +4,7 @@ import Fastify from "fastify";
 
 import { loadIssuerKey } from "./keys.js";
 import { registerIssuance } from "./issuance.js";
+import { StatusStore, registerStatus } from "./status.js";
 
 export interface IssuerAppOptions {
   keyDirectory: string;
@@ -12,10 +13,16 @@ export interface IssuerAppOptions {
   credentialTtlSeconds?: number;
   clock?: () => Date;
   profilesFile?: string;
+  statusFile?: string;
+  adminSecret?: string;
+  offerSecret?: string;
 }
 
 export async function buildIssuerApp(options: IssuerAppOptions) {
+  if (options.offerSecret !== undefined && options.offerSecret.length < 32)
+    throw new Error("Invalid issuer offer secret");
   const privateJwk = await loadIssuerKey(options.keyDirectory);
+  const statusStore = new StatusStore(options.statusFile);
   const publicJwk = {
     kty: privateJwk.kty,
     crv: privateJwk.crv,
@@ -108,11 +115,23 @@ export async function buildIssuerApp(options: IssuerAppOptions) {
     (_request, reply) => reply.send({ keys: [publicJwk] }),
   );
   app.get("/healthz", () => ({ status: "ok" }));
+  const issuer = options.issuer ?? "https://issuer.synthetic.test";
+  const clock = options.clock ?? (() => new Date());
+  await registerStatus(app, privateJwk, {
+    issuer,
+    store: statusStore,
+    clock,
+    ...(options.adminSecret === undefined
+      ? {}
+      : { adminSecret: options.adminSecret }),
+  });
   await registerIssuance(app, privateJwk, {
-    issuer: options.issuer ?? "https://issuer.synthetic.test",
+    statusStore,
+    issuer,
     credentialTtlSeconds: options.credentialTtlSeconds ?? 30 * 24 * 60 * 60,
     clock: options.clock ?? (() => new Date()),
     profilesFile: options.profilesFile,
+    offerSecret: options.offerSecret,
   });
   return app;
 }

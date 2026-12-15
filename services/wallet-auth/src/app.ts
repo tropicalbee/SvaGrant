@@ -9,7 +9,8 @@ import Fastify, {
 
 import { SignJWT } from "jose";
 
-import type { GatewayConfig } from "./config.js";
+import type { GatewayConfig, IssuerConfig } from "./config.js";
+import { createIssuerClient } from "./issuer.js";
 import {
   createGatewayClient,
   GatewayRefusal,
@@ -86,6 +87,7 @@ export function buildWalletAuthApp(options: {
   now?: () => Date;
   logStream?: Writable;
   gateway?: GatewayConfig;
+  issuer?: IssuerConfig;
 }) {
   const { repository } = options;
   const app = Fastify({
@@ -337,6 +339,50 @@ export function buildWalletAuthApp(options: {
     },
   );
 
+  const issuer = options.issuer
+    ? createIssuerClient(options.issuer)
+    : undefined;
+  app.post(
+    "/v1/credential-offers",
+    {
+      schema: {
+        querystring: emptyObject,
+        body: emptyObject,
+        response: {
+          ...errors,
+          502: errorSchema,
+          201: {
+            type: "object",
+            additionalProperties: false,
+            required: ["pre_authorized_code", "expires_in"],
+            properties: {
+              pre_authorized_code: string,
+              expires_in: { type: "integer" },
+            },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const hash = bearer(request);
+      const session = hash ? await repository.findSession(hash) : undefined;
+      const now = clock();
+      if (!activeSession(session, now))
+        return reply.code(401).send({ error: "AUTHENTICATION_FAILED" });
+      const account = await repository.findAccountById(session.accountId);
+      if (!account)
+        return reply.code(401).send({ error: "AUTHENTICATION_FAILED" });
+      if (!freshReauth(session, now))
+        return reply.code(403).send({ error: "REAUTH_REQUIRED" });
+      try {
+        if (!issuer) throw new Error("Issuer unavailable");
+        const offer = await issuer.offer(account.profileId);
+        return reply.code(201).send(offer);
+      } catch {
+        return reply.code(502).send({ error: "ISSUER_UNAVAILABLE" });
+      }
+    },
+  );
   if (options.gateway) registerGatewayRoutes(options.gateway);
   return app;
 
@@ -458,7 +504,11 @@ export function buildWalletAuthApp(options: {
 
     app.post<{
       Params: { requestId: string };
-      Body: { decision: "APPROVED" | "REJECTED"; approved_claims: string[] };
+      Body: {
+        decision: "APPROVED" | "REJECTED";
+        approved_claims: string[];
+        cross_device?: boolean;
+      };
     }>(
       "/v1/consents/:requestId/decision",
       {
@@ -481,6 +531,7 @@ export function buildWalletAuthApp(options: {
                 maxItems: 32,
                 items: { type: "string", pattern: "^[a-z][a-z0-9_-]{0,63}$" },
               },
+              cross_device: { type: "boolean" },
             },
           },
           response: {
@@ -503,6 +554,9 @@ export function buildWalletAuthApp(options: {
                 nonce: nullableString,
                 audience: nullableString,
                 expires_at: nullableString,
+                request_uri: string,
+                openid4vp_uri: string,
+                state: string,
               },
             },
           },
@@ -527,6 +581,9 @@ export function buildWalletAuthApp(options: {
             wallet_event_ref: randomUUID(),
             decision: request.body.decision,
             approved_claims: request.body.approved_claims,
+            ...(request.body.cross_device === true
+              ? { cross_device: true as const }
+              : {}),
           });
         } catch (error) {
           if (error instanceof GatewayRefusal)

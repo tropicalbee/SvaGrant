@@ -1,7 +1,7 @@
 """Real SDK memory transports and a fake only at the gateway HTTP boundary."""
 
 import json
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -24,6 +24,7 @@ EXECUTION = "dd02d9dd-42f8-44e6-9a99-baa7eb792abd"
 CHALLENGE = "1cd08c0f-cffe-4eb7-9883-be07fdff296a"
 SERVICE_SUBJECT = "1da09adb-fd3f-477b-aaeb-71961ad16db2"
 NONCE = "TEST_PRIVATE_NONCE_P5_MCP"
+AGENT = "7c1e3b7a-5a0f-4c8e-9d52-0f4b1d6e2a93"
 TOKEN = "sga_" + "a" * 43
 READ = {"service_id": "demo-hospital", "operation": "book_appointment"}
 OPERATION = {"workflow_id": WORKFLOW, "operation": "book_appointment"}
@@ -38,9 +39,14 @@ class FakeGateway:
         self.decoding_error = False
         self.display_name = "Demo Hospital"
         self.identities = json.loads(Path("fixtures/identities.test.json").read_text())
+        self.whoami: Callable[[httpx.Request], httpx.Response] = lambda request: (
+            httpx.Response(200, json={"principal_ref": AGENT, "kind": "agent"})
+        )
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
+        if request.url.path == "/api/v1/agent/whoami":
+            return self.whoami(request)
         if self.decoding_error:
             raise httpx.DecodingError(NONCE)
         private = {

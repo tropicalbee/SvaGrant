@@ -45,6 +45,9 @@ class ConsentView(Binding):
 @dataclass(frozen=True)
 class ReceiptView(Binding):
     result: str
+    # Execution rechecks the stored method and assurance before reserving a grant.
+    verification_method: str = "sd_jwt_demo"
+    assurance_level: str = "credential_demo"
 
 
 @dataclass(frozen=True, init=False)

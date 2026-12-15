@@ -51,3 +51,38 @@ class GrantRecord:
     issued_at: datetime
     expires_at: datetime
     revoked_at: datetime | None = None
+
+
+INVITED_ROLE = "invited_participant"
+
+
+@dataclass(frozen=True)
+class InvitationRecord:
+    """The token itself is never held here; only its hash, once the owner approves."""
+
+    id: UUID
+    workflow_id: UUID
+    inviter_ref: UUID
+    service_id: str
+    operation: str
+    issued_at: datetime
+    expires_at: datetime
+    appointment_ref: UUID | None = None
+    token_sha256: str | None = None
+    subject_ref: UUID | None = None
+    participant_id: UUID | None = None
+    accepted_at: datetime | None = None
+    revoked_at: datetime | None = None
+
+    def status(self, now: datetime) -> str:
+        """Derived: there is no status column (ADR-033)."""
+        if self.revoked_at is not None:
+            return "REJECTED"
+        if self.accepted_at is not None:
+            return "ACCEPTED"
+        if self.expires_at <= now:
+            return "EXPIRED"
+        # A reserved appointment_ref alone is still pending: the token comes last.
+        if self.token_sha256 is None:
+            return "PENDING_OWNER_APPROVAL"
+        return "APPROVED"

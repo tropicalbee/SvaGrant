@@ -24,9 +24,11 @@ from .schemas import (
     ConsentView,
     DecisionBody,
     DecisionResult,
+    MethodBody,
     WalletConsentView,
 )
 from .service import (
+    choose_method,
     decide_consent,
     pending_for_wallet,
     read_agent_consent,
@@ -92,6 +94,16 @@ def install_consent_routes(app: FastAPI) -> None:
         request_id: UUID, body: DecisionBody, request: Request, _wallet: Wallet
     ) -> DecisionResult:
         return decide_consent(consent_context(request), request_id, body)
+
+    @app.post(
+        "/api/v1/citizen/consents/{request_id}/method", response_model=ConsentView
+    )
+    def choose(
+        request_id: UUID, body: MethodBody, request: Request, citizen: Citizen
+    ) -> ConsentView:
+        ctx = consent_context(request)
+        choose_method(ctx, citizen, request_id, body)
+        return read_citizen_consent(ctx, citizen, request_id)
 
     @app.get("/api/v1/citizen/consents/{request_id}", response_model=ConsentView)
     def citizen_consent(

@@ -36,3 +36,6 @@ dist/
 coverage/
 playwright-report/
 test-results/
+
+# Evaluation run output (P6); P6-REPORT commits a chosen copy
+evaluation/results/

@@ -5,8 +5,9 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import anyio
+import httpx
 import pytest
-from conftest import SUBJECT, TOKEN
+from conftest import AGENT, SUBJECT, TOKEN, FakeGateway
 from mcp import ClientSession
 from mcp.shared.memory import create_client_server_memory_streams
 
@@ -19,6 +20,7 @@ def test_PRIV_05_cli_serves_sdk_and_closes_on_input_eof(
     monkeypatch.setenv("SVAGRANT_AGENT_TOKEN", TOKEN)
     monkeypatch.setenv("SVAGRANT_GATEWAY_URL", "http://127.0.0.1:3000")
     monkeypatch.setenv("SVAGRANT_MCP_SUBJECT_REF", SUBJECT)
+    monkeypatch.setenv("SVAGRANT_MCP_AGENT_REF", AGENT)
     names = []
 
     @asynccontextmanager
@@ -43,8 +45,8 @@ def test_PRIV_05_cli_serves_sdk_and_closes_on_input_eof(
                 yield server_streams
 
     monkeypatch.setattr(cli, "stdio_server", memory_stdio)
-    assert cli.main([]) == 0
-    assert len(names) == 9
+    assert cli.main([], transport=httpx.MockTransport(FakeGateway().handle)) == 0
+    assert len(names) == 13
     output = capsys.readouterr()
     assert output.out == "" and output.err == ""
 

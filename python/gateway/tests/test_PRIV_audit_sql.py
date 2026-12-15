@@ -21,6 +21,8 @@ from svagrant_gateway.db.models import (
 from svagrant_gateway.delegation.repository import SqlTransaction
 from svagrant_gateway.registry import load_registry
 
+SINCE = datetime.now(UTC) - timedelta(days=1)
+
 
 @pytest.fixture
 def engine():
@@ -151,7 +153,7 @@ def test_PRIV_07_sql_activity_filters_owner_and_joins_categories(engine):
         )
     with Session(engine) as db:
         tx = SqlTransaction(db, services)
-        own = tx.activity(owner)
+        own = tx.activity(owner, since=SINCE, after=None, limit=50)
         assert len(own) == 3
         assert {row.workflow_id for row in own} == {workflow}
         assert {row.service_id for row in own} == {"demo-hospital"}
@@ -161,5 +163,8 @@ def test_PRIV_07_sql_activity_filters_owner_and_joins_categories(engine):
             EventType.CONSENT_APPROVED: ("full_name",),
             EventType.OPERATION_AUTHORIZED: (),
         }
-        assert tx.activity(other)[0].claim_categories == ()
-        assert tx.activity(uuid4()) == []
+        assert (
+            tx.activity(other, since=SINCE, after=None, limit=50)[0].claim_categories
+            == ()
+        )
+        assert tx.activity(uuid4(), since=SINCE, after=None, limit=50) == []

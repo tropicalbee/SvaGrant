@@ -1,13 +1,16 @@
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
 
 import { buildIssuerApp } from "../src/app.js";
 import { loadProfiles, maskIdentityNumber } from "../src/profiles.js";
 
 const apps: Awaited<ReturnType<typeof buildIssuerApp>>[] = [];
+beforeAll(async () => {
+  await mkdir(resolve("../../.scratch"), { recursive: true });
+});
 afterEach(async () => {
   vi.unstubAllEnvs();
   for (const app of apps.splice(0)) await app.close();

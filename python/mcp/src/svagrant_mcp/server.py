@@ -18,6 +18,10 @@ TOOL_ALIASES = {
     "get_workflow_status": "get_workflow",
     "get_pending_actions": "get_pending_actions",
     "execute_authorized_operation": "execute_operation",
+    "invite_participant": "invite_participant",
+    "cancel_pending_workflow": "cancel_workflow",
+    "get_private_input_link": "get_private_input_link",
+    "request_operation_authorization": "request_operation_approval",
 }
 TOOL_DESCRIPTIONS = {
     "discover_services": "List public descriptions of available services.",
@@ -29,20 +33,33 @@ TOOL_DESCRIPTIONS = {
     "get_workflow_status": "Read the restricted state of an accessible workflow.",
     "get_pending_actions": "List the workflow's required human action.",
     "execute_authorized_operation": "Execute a citizen-authorized operation.",
+    "invite_participant": "Propose an invitation for the owner to approve.",
+    "cancel_pending_workflow": "Cancel pending activity in the caller's workflow.",
+    "get_private_input_link": "Read the reviewed public service input form URL.",
+    "request_operation_authorization": "Request citizen operation approval.",
 }
+READ_ONLY = types.ToolAnnotations(read_only_hint=True)
+CREATES_RECORD = types.ToolAnnotations(
+    read_only_hint=False, destructive_hint=False, idempotent_hint=False
+)
 TOOL_ANNOTATIONS = {
-    name: types.ToolAnnotations(read_only_hint=True)
-    for name in (
-        "discover_services",
-        "get_service_requirements",
-        "get_alternative_methods",
-        "get_workflow_status",
-        "get_pending_actions",
-    )
-} | {
+    "invite_participant": CREATES_RECORD,
+    "cancel_pending_workflow": types.ToolAnnotations(
+        read_only_hint=False, destructive_hint=True, idempotent_hint=False
+    ),
+    "get_private_input_link": READ_ONLY,
+    "request_operation_authorization": CREATES_RECORD,
+    "discover_services": READ_ONLY,
+    "get_service_requirements": READ_ONLY,
+    "get_alternative_methods": READ_ONLY,
+    "create_workflow": CREATES_RECORD,
+    "request_delegation": CREATES_RECORD,
+    "request_identity_verification": CREATES_RECORD,
+    "get_workflow_status": READ_ONLY,
+    "get_pending_actions": READ_ONLY,
     "execute_authorized_operation": types.ToolAnnotations(
         read_only_hint=False, destructive_hint=True, idempotent_hint=False
-    )
+    ),
 }
 
 
@@ -55,7 +72,7 @@ def build_server(gateway: Gateway) -> Server[None]:
                 types.Tool(
                     name=name,
                     description=TOOL_DESCRIPTIONS[name],
-                    annotations=TOOL_ANNOTATIONS.get(name),
+                    annotations=TOOL_ANNOTATIONS[name],
                     input_schema=ARGUMENTS[target].model_json_schema(),
                 )
                 for name, target in TOOL_ALIASES.items()
