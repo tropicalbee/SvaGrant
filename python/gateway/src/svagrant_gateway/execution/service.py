@@ -389,6 +389,21 @@ def reserve(
             raise ApiError("CONSENT_REQUIRED")
         consent = tx.consent(record.receipt.consent_request_id)
         r = record.receipt
+        if METHOD_ASSURANCE.get(r.verification_method) != r.assurance_level:
+            raise ApiError("VERIFIER_MISMATCH")
+        if r.verification_method == "assisted_manual":
+            policy = ctx.policies.get(
+                (
+                    branch.service_id,
+                    operation,
+                    ctx.registry.public(branch.service_id).policy_version,
+                )
+            )
+            if policy is None or not any(
+                ALTERNATIVE_METHODS.get(name) == "assisted_manual"
+                for name in policy.alternatives
+            ):
+                raise ApiError("POLICY_DENIED")
         decision = ctx.engine.check_execution(
             grant_view(operation_grant),
             policy_consent_view(consent, ctx.now) if consent else None,

@@ -6,6 +6,8 @@ test_execution.py and stays unchanged.
 """
 
 import json
+from copy import deepcopy
+from dataclasses import replace
 from datetime import timedelta
 from types import MappingProxyType
 from uuid import uuid4
@@ -335,6 +337,74 @@ def test_P3_ALT_the_credential_path_is_unchanged(env) -> None:
     assert verification_of(env, {"request_id": str(stored.id)}).state == "VERIFIED"
     assert "VERIFICATION_SUCCEEDED" in events(env)
     assert "ASSISTED_VERIFICATION_COMPLETED" not in events(env)
+
+
+def execution_stores(env: ExecutionFlow) -> tuple:
+    repo = env.data.repository
+    return deepcopy(
+        (
+            repo.workflows,
+            repo.operations,
+            repo.grants,
+            repo.consents,
+            repo.verifications,
+            repo.receipt_rows,
+            repo.execution_rows,
+            repo.intents,
+            repo.grant_intents,
+            env.data.service.calls,
+        )
+    )
+
+
+def test_ALT_assisted_receipt_refused_at_execution_after_policy_drops_alternative(
+    env,
+) -> None:
+    workflow, consent = assisted(env)
+    assert env.receipt(claims_for(env, workflow, consent)).status_code == 200
+    stored = env.stored(consent["request_id"])
+    assert env.approve(stored.operation_ref).status_code == 200
+    drop_alternatives(env)
+    before = execution_stores(env)
+    before_events = [(e.id, e.event_type) for e in env.data.repository.audit_events]
+    refused = env.execute(workflow)
+    assert refused.status_code == 403
+    assert error_code(refused) == "POLICY_DENIED"
+    assert execution_stores(env) == before
+    assert not env.data.repository.execution_rows
+    assert all(g.state == "ACTIVE" for g in env.data.repository.grants.values())
+    rows = env.data.repository.audit_events
+    assert [(e.id, e.event_type) for e in rows[:-1]] == before_events
+    assert rows[-1].event_type == "POLICY_DENIAL"
+    assert rows[-1].subject_ref == stored.subject_ref
+    assert rows[-1].workflow_id == stored.workflow_id
+    assert rows[-1].operation_ref == stored.operation_ref
+    assert_no_markers(repr(vars(rows[-1])))
+
+
+def test_ALT_assisted_receipt_with_wrong_assurance_refused_at_execution(env) -> None:
+    workflow, consent = assisted(env)
+    assert env.receipt(claims_for(env, workflow, consent)).status_code == 200
+    stored = env.stored(consent["request_id"])
+    assert env.approve(stored.operation_ref).status_code == 200
+    repo = env.data.repository
+    record = next(iter(repo.receipt_rows.values()))
+    # Simulate stored data drift after acceptance to test execution's own guard.
+    repo.receipt_rows[record.id] = replace(
+        record,
+        receipt=record.receipt.model_copy(
+            update={"assurance_level": "credential_demo"}
+        ),
+    )
+    before = execution_stores(env)
+    before_events = [(e.id, e.event_type) for e in repo.audit_events]
+    refused = env.execute(workflow)
+    assert refused.status_code == 403
+    assert error_code(refused) == "VERIFIER_MISMATCH"
+    assert execution_stores(env) == before
+    assert not repo.execution_rows
+    assert all(g.state == "ACTIVE" for g in repo.grants.values())
+    assert [(e.id, e.event_type) for e in repo.audit_events] == before_events
 
 
 # Never equal
