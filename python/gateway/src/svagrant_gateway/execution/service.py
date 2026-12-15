@@ -88,8 +88,9 @@ def sync_intent(
                         grant.id, move("grant", grant.state, "REVOKED"), ctx.now
                     )
                     revoked = grant.id
-            tx.set_operation_state(
+            if not tx.set_operation_state(
                 branch.id,
+                branch.state,
                 str(
                     transition(
                         "branch",
@@ -98,7 +99,8 @@ def sync_intent(
                         intent_changed=True,
                     ).value
                 ),
-            )
+            ):
+                raise ApiError("CONFLICT")
         tx.set_intent(branch.id, intent)
         tx.audit(
             EventType.OPERATION_INTENT_CHANGED,
@@ -117,12 +119,22 @@ def sync_intent(
 def accept_receipt(ctx: ExecutionContext, service: str, token: str) -> dict:
     receipt = verify(token, service, ctx.registry, ctx.now)
     with ctx.repository.transaction() as tx:
-        verification = tx.verification(receipt.verification_request_id, lock=True)
+        verification = tx.verification(receipt.verification_request_id)
         if verification is None:
             raise ApiError("VERIFIER_MISMATCH")
         consent = tx.consent(verification.consent_request_id)
         if consent is None:
             raise ApiError("VERIFIER_MISMATCH")
+        workflow = tx.workflow(verification.workflow_id, lock=True)
+        if workflow is None:
+            raise ApiError("VERIFIER_MISMATCH")
+        branch = tx.operation(consent.operation_ref, lock=True)
+        consent = tx.consent(consent.id, lock=True)
+        verification = tx.verification(verification.id, lock=True)
+        if consent is None or verification is None:
+            raise ApiError("VERIFIER_MISMATCH")
+        if branch is None or branch.state != "AWAITING_VERIFICATION":
+            raise ApiError("CONFLICT")
         if (
             receipt.workflow_id != verification.workflow_id
             or receipt.consent_request_id != verification.consent_request_id
@@ -163,11 +175,8 @@ def accept_receipt(ctx: ExecutionContext, service: str, token: str) -> dict:
             )
         ):
             raise ApiError("CONFLICT")
-        branch = tx.operation(consent.operation_ref)
         if (
-            branch is None
-            or branch.state != "AWAITING_VERIFICATION"
-            or consent.state != "APPROVED"
+            consent.state != "APPROVED"
             or consent.expires_at <= ctx.now
             or verification.expires_at <= ctx.now
         ):
@@ -184,7 +193,6 @@ def accept_receipt(ctx: ExecutionContext, service: str, token: str) -> dict:
         tx.set_verification_state(
             verification.id, move("verification", received, receipt.result)
         )
-        workflow = tx.workflow(consent.workflow_id)
         tx.audit(
             EventType.ASSISTED_VERIFICATION_COMPLETED
             if receipt.verification_method == "assisted_manual"
@@ -203,9 +211,12 @@ def accept_receipt(ctx: ExecutionContext, service: str, token: str) -> dict:
             ),
         )
         if receipt.result == "VERIFIED":
-            tx.set_operation_state(
-                branch.id, move("branch", branch.state, "AWAITING_OPERATION_APPROVAL")
-            )
+            if not tx.set_operation_state(
+                branch.id,
+                branch.state,
+                move("branch", branch.state, "AWAITING_OPERATION_APPROVAL"),
+            ):
+                raise ApiError("CONFLICT")
     return {"receipt_ref": str(receipt.jti), "status": receipt.result}
 
 
@@ -275,9 +286,10 @@ def approve(ctx: ExecutionContext, subject_ref: UUID, operation_ref: UUID) -> di
                 grant_id=grant.id,
             ),
         )
-        tx.set_operation_state(
-            branch.id, move("branch", branch.state, "READY_FOR_EXECUTION")
-        )
+        if not tx.set_operation_state(
+            branch.id, branch.state, move("branch", branch.state, "READY_FOR_EXECUTION")
+        ):
+            raise ApiError("CONFLICT")
     return {"operation_ref": str(operation_ref), "status": "READY_FOR_EXECUTION"}
 
 
@@ -444,7 +456,10 @@ def reserve(
             operation_grant.execution_count,
         )
         tx.add_execution(execution)
-        tx.set_operation_state(branch.id, move("branch", branch.state, "EXECUTING"))
+        if not tx.set_operation_state(
+            branch.id, branch.state, move("branch", branch.state, "EXECUTING")
+        ):
+            raise ApiError("CONFLICT")
     return execution, record, intent
 
 
@@ -503,8 +518,9 @@ def apply_result(
         tx.update_grant(
             grant.id, target, ctx.now, grant.execution_count + (state == "SUCCEEDED")
         )
-        tx.set_operation_state(
+        if not tx.set_operation_state(
             branch.id,
+            branch.state,
             str(
                 transition(
                     "branch",
@@ -513,7 +529,8 @@ def apply_result(
                     execution_state=state,
                 )
             ),
-        )
+        ):
+            raise ApiError("CONFLICT")
 
         refs = References(
             subject_ref=grant.subject_ref,

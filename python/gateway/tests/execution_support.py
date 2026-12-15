@@ -27,7 +27,10 @@ class MemoryExecutionTransaction(MemoryConsentTransaction):
         return record
 
     def operation(self, ref, *, lock=False):
-        return self.store.operations.get(ref)
+        record = super().operation(ref, lock=lock)
+        if self.store.on_operation_read:
+            self.store.on_operation_read(record, lock)
+        return record
 
     def grants(self, operation_ref):
         return list(
@@ -108,6 +111,7 @@ class MemoryExecutionRepository(MemoryConsentRepository):
         self._transactions = local()
         self.on_transaction_attempt = None
         self.on_grant_read = None
+        self.on_operation_read = None
 
     @property
     def active_transactions(self):

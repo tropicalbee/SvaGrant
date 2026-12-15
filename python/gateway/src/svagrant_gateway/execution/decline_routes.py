@@ -50,11 +50,6 @@ def decline_operation(
             or any(grant.state in SPENT_GRANT for grant in grants)
         ):
             raise ApiError("CONFLICT")
-        for consent in tx.consents_for_operation(branch.id):
-            if consent.state == "PENDING":
-                tx.set_consent_state(
-                    consent.id, move("consent", consent.state, "CANCELLED")
-                )
         for grant in grants:
             if grant.state == "PROPOSED":
                 tx.set_grant_state(grant.id, move("grant", grant.state, "CANCELLED"))
@@ -73,7 +68,21 @@ def decline_operation(
                         grant_id=grant.id,
                     ),
                 )
-        tx.set_operation_state(branch.id, move("branch", branch.state, "CANCELLED"))
+        for consent in tx.consents_for_operation(branch.id):
+            consent = tx.consent(consent.id, lock=True)
+            if consent is None:
+                raise ApiError("CONFLICT")
+            if consent.state == "PENDING":
+                if not tx.set_consent_state(
+                    consent.id,
+                    consent.state,
+                    move("consent", consent.state, "CANCELLED"),
+                ):
+                    raise ApiError("CONFLICT")
+        if not tx.set_operation_state(
+            branch.id, branch.state, move("branch", branch.state, "CANCELLED")
+        ):
+            raise ApiError("CONFLICT")
         tx.audit(
             EventType.OPERATION_DECLINED,
             References(

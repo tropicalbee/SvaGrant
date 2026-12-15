@@ -4,6 +4,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, Request
+from sqlalchemy.exc import IntegrityError
 
 from svagrant_gateway.auth import (
     AgentPrincipal,
@@ -13,6 +14,7 @@ from svagrant_gateway.auth import (
 )
 from svagrant_gateway.delegation.context import context, idempotency_key
 from svagrant_gateway.delegation.idempotency import run_idempotent
+from svagrant_gateway.registry.errors import ApiError
 
 from .schemas import (
     AcceptRequest,
@@ -83,4 +85,12 @@ def install_invitation_routes(app: FastAPI) -> None:
     def accept(
         body: AcceptRequest, request: Request, citizen: Citizen
     ) -> AcceptResponse:
-        return accept_invitation(context(request), citizen, body.token)
+        try:
+            return accept_invitation(context(request), citizen, body.token)
+        except IntegrityError as error:
+            diagnostic = getattr(error.orig, "diag", None)
+            if getattr(diagnostic, "constraint_name", None) == (
+                "uq_workflow_operations_workflow_operation"
+            ):
+                raise ApiError("CONFLICT") from None
+            raise

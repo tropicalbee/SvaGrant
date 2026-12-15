@@ -89,6 +89,8 @@ class MemoryTransaction:
     def workflow(
         self, workflow_id: UUID, *, lock: bool = False
     ) -> WorkflowRecord | None:
+        if lock:
+            self.store.locked_rows.append(("workflow", workflow_id))
         return self.store.workflows.get(workflow_id)
 
     def operations(self, workflow_id: UUID) -> list[OperationRecord]:
@@ -102,6 +104,8 @@ class MemoryTransaction:
         return frozenset(item.subject_ref for item in self.operations(workflow_id))
 
     def grant(self, grant_id: UUID, *, lock: bool = False) -> GrantRecord | None:
+        if lock:
+            self.store.locked_rows.append(("grant", grant_id))
         return self.store.grants.get(grant_id)
 
     def open_grants(self, workflow_id: UUID, operation: str) -> list[GrantRecord]:
@@ -189,6 +193,7 @@ class MemoryDelegationRepository:
         self.invitations: dict[UUID, InvitationRecord] = {}
         self.audit_events = []
         self.audit_service_ids = {}
+        self.locked_rows: list[tuple[str, UUID]] = []
         self.lock = RLock()
         self.closed = False
 

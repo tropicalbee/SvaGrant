@@ -116,7 +116,7 @@ def test_CONS_01_sql_repository_persists_claims_locks_and_serialises_decisions()
                 locked = tx.consent(consent.id, lock=True)
                 if locked.state != "PENDING":
                     return False
-                tx.set_consent_state(consent.id, "APPROVED")
+                assert tx.set_consent_state(consent.id, locked.state, "APPROVED")
                 tx.add_event(
                     ConsentEventRecord(
                         uuid4(), consent.id, user_id, uuid4(), "APPROVED", now
@@ -129,7 +129,9 @@ def test_CONS_01_sql_repository_persists_claims_locks_and_serialises_decisions()
         assert results.count(True) == 1
         challenge_expiry = now + timedelta(minutes=5)
         with repository.transaction() as tx:
-            tx.set_operation_state(operation.id, "AWAITING_VERIFICATION")
+            assert tx.set_operation_state(
+                operation.id, operation.state, "AWAITING_VERIFICATION"
+            )
             tx.set_verification_state(
                 verification.id, "AWAITING_PRESENTATION", challenge_expiry
             )

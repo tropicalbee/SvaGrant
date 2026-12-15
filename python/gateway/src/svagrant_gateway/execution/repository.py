@@ -60,21 +60,6 @@ class ExecutionRepository(Protocol):
 
 
 class SqlExecutionTransaction(SqlConsentTransaction):
-    def operation(
-        self, operation_ref: UUID, *, lock: bool = False
-    ) -> OperationRecord | None:
-        query = select(WorkflowOperation).where(WorkflowOperation.id == operation_ref)
-        row = self.db.scalar(query.with_for_update() if lock else query)
-        workflow_id = row.workflow_id if row else None
-        return (
-            next(
-                (op for op in self.operations(workflow_id) if op.id == operation_ref),
-                None,
-            )
-            if workflow_id
-            else None
-        )
-
     def grants(self, operation_ref: UUID) -> list[GrantRecord]:
         return [
             self._grant_record(row)
@@ -115,7 +100,9 @@ class SqlExecutionTransaction(SqlConsentTransaction):
         self, ref: UUID, *, lock: bool = False
     ) -> VerificationRecord | None:
         query = select(VerificationRequest).where(VerificationRequest.id == ref)
-        row = self.db.scalar(query.with_for_update() if lock else query)
+        if lock:
+            query = query.with_for_update().execution_options(populate_existing=True)
+        row = self.db.scalar(query)
         return self.verification_for(row.consent_request_id) if row else None
 
     def _receipt(self, row: VerificationReceipt) -> ReceiptRecord:

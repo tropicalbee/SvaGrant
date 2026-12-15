@@ -115,6 +115,13 @@ def decide_grant(
     ctx: Context, citizen: CitizenPrincipal, grant_id: UUID, action: Decision
 ) -> GrantResponse:
     with denials(ctx.repository) as denial, ctx.repository.transaction() as tx:
+        grant = tx.grant(grant_id)
+        if grant is None:
+            raise ApiError("NOT_FOUND")
+        require_visible(grant.subject_ref == citizen.ref)
+        workflow = (
+            tx.workflow(grant.workflow_id, lock=True) if action == "approve" else None
+        )
         grant = tx.grant(grant_id, lock=True)
         if grant is None:
             raise ApiError("NOT_FOUND")
@@ -131,7 +138,6 @@ def decide_grant(
         status = effective_grant_state(grant, ctx.now)
         if action == "approve":
             target = move("grant", status, "ACTIVE")
-            workflow = tx.workflow(grant.workflow_id, lock=True)
             branch = next(
                 (
                     item
