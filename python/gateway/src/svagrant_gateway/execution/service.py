@@ -188,6 +188,7 @@ def accept_receipt(ctx: ExecutionContext, service: str, token: str) -> dict:
         tx.audit(
             EventType.ASSISTED_VERIFICATION_COMPLETED
             if receipt.verification_method == "assisted_manual"
+            and receipt.result == "VERIFIED"
             else EventType.VERIFICATION_SUCCEEDED
             if receipt.result == "VERIFIED"
             else EventType.VERIFICATION_FAILED,

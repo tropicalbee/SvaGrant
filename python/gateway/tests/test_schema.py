@@ -8,9 +8,32 @@ from uuid import UUID
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Boolean, CheckConstraint, DateTime, Integer, String, Uuid
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Integer,
+    String,
+    UniqueConstraint,
+    Uuid,
+)
 
 from svagrant_gateway.db.models import Base
+
+
+def test_AUTH_07_FIX_MINOR_operation_unique_in_model_and_migration():
+    table = Base.metadata.tables["workflow_operations"]
+    constraints = [
+        tuple(c.columns.keys())
+        for c in table.constraints
+        if isinstance(c, UniqueConstraint)
+    ]
+    assert ("workflow_id", "operation") in constraints
+    assert (
+        "ADD CONSTRAINT uq_workflow_operations_workflow_operation "
+        "UNIQUE (workflow_id, operation)"
+    ) in offline_sql()
+
 
 TABLES = {
     "idempotency_keys",

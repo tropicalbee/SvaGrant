@@ -41,21 +41,24 @@ def inspect(
             != state.registry.public(branch.service_id).policy_version
         ):
             raise ApiError("POLICY_CHANGED")
+        if branch.state in {
+            "COMPLETED",
+            "CANCELLED",
+            "FAILED",
+            "EXPIRED",
+        } or workflow.state in {
+            "CANCELLED",
+            "FAILED",
+            "EXPIRED",
+            "COMPLETED",
+            "PARTIALLY_COMPLETED",
+        }:
+            raise ApiError("CONFLICT")
         if not replay:
             if branch.state in {
                 "READY_FOR_EXECUTION",
                 "EXECUTING",
                 "UNKNOWN",
-                "COMPLETED",
-                "CANCELLED",
-                "FAILED",
-                "EXPIRED",
-            } or workflow.state in {
-                "CANCELLED",
-                "FAILED",
-                "EXPIRED",
-                "COMPLETED",
-                "PARTIALLY_COMPLETED",
             }:
                 raise ApiError("CONFLICT")
             if workflow.state != "ACTIVE" or not any(

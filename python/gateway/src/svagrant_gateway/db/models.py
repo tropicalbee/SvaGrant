@@ -206,7 +206,12 @@ class Participant(Identified, Created, Base):
 
 class WorkflowOperation(Identified, Created, Base):
     __tablename__ = "workflow_operations"
-    __table_args__ = (state_check(__tablename__, BRANCH_STATES),)
+    __table_args__ = (
+        state_check(__tablename__, BRANCH_STATES),
+        UniqueConstraint(
+            "workflow_id", "operation", name="uq_workflow_operations_workflow_operation"
+        ),
+    )
     workflow_id: Mapped[UUID] = mapped_column(ForeignKey("workflows.id"))
     participant_id: Mapped[UUID] = mapped_column(ForeignKey("participants.id"))
     subject_ref: Mapped[UUID] = mapped_column(ForeignKey("users.id"))

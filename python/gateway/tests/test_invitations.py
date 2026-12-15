@@ -22,6 +22,7 @@ from test_execution import ExecutionFlow
 from test_verifier_client import ROOT, TOKEN, FakeHttp, Reply
 
 from svagrant_gateway.auth.repository import Identity
+from svagrant_gateway.db.models import AuditEvent
 from svagrant_gateway.invitations import HttpLinkClient, LinkError
 from svagrant_gateway.main import create_app
 from svagrant_gateway.registry import Registry, load_registry
@@ -167,7 +168,17 @@ def snapshot(env: InviteFlow) -> str:
             "consents",
         )
     ]
-    parts.append(repr([vars(row) for row in repo.audit_events]))
+    parts.append(
+        repr(
+            [
+                {
+                    column.name: getattr(row, column.name)
+                    for column in AuditEvent.__table__.columns
+                }
+                for row in repo.audit_events
+            ]
+        )
+    )
     return "\n".join(parts)
 
 
@@ -601,6 +612,28 @@ def test_P3_INVITE_single_use_self_accept_and_existing_participant(env):
 
 
 # Accept: result
+
+
+@pytest.mark.parametrize("existing_service", ["demo-attendant", "demo-hospital"])
+def test_CONS_09_FIX_MINOR_duplicate_operation_is_refused(env, existing_service):
+    workflow = env.executed()
+    _, token = env.approved(workflow)
+    first = env.accept(token)
+    assert first.status_code == 200, first.text
+    ref = UUID(first.json()["operation_ref"])
+    env.repo.operations[ref] = replace(
+        env.repo.operations[ref], service_id=existing_service
+    )
+    # Seed a separately approved token to exercise the acceptance guard even
+    # though normal creation already refuses a second live invitation.
+    seed_approved(env, "duplicate-operation-token")
+    before = snapshot(env)
+    response = env.accept(
+        "duplicate-operation-token", client=env.third_client, headers=env.third_headers
+    )
+    assert response.status_code == 409, response.text
+    assert response.json()["error"]["code"] == "CONFLICT"
+    assert snapshot(env) == before
 
 
 def test_P3_INVITE_accept_creates_a_participant_and_a_planned_branch_only(env):

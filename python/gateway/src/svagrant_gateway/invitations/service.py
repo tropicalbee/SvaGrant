@@ -229,6 +229,11 @@ def accept_invitation(
             raise ApiError("SUBJECT_MISMATCH")
         if citizen.ref in tx.participant_refs(workflow.id):
             raise ApiError("CONFLICT")
+        if any(
+            item.operation == invitation.operation
+            for item in tx.operations(workflow.id)
+        ):
+            raise ApiError("CONFLICT")
         try:
             service = ctx.registry.public(invitation.service_id)
             policy = ctx.policies[

@@ -277,6 +277,30 @@ def test_AUTH_04_accept_adds_participant_and_token_is_one_time() -> None:
             assert tx.invitation_by_token(replacement).status(world.now) == "ACCEPTED"
 
 
+def test_AUTH_07_FIX_MINOR_duplicate_operation_constraint() -> None:
+    with _world() as world:
+        first = _branch(world, world.tara)
+        with world.repository.transaction() as tx:
+            tx.add_branch(first)
+        third = uuid4()
+        with Session(world.engine) as db, db.begin():
+            db.add(User(id=third, is_active=True))
+        duplicate = _branch(world, third)
+        with pytest.raises(IntegrityError) as error:
+            with world.repository.transaction() as tx:
+                tx.add_branch(duplicate)
+        assert error.value.orig.diag.constraint_name == (
+            "uq_workflow_operations_workflow_operation"
+        )
+        with world.repository.transaction() as tx:
+            branches = tx.operations(world.workflow.id)
+            assert len(branches) == 2
+            assert [b.id for b in branches if b.operation == ATTENDANT_OPERATION] == [
+                first.id
+            ]
+            assert third not in tx.participant_refs(world.workflow.id)
+
+
 def test_CONS_09_invitation_grants_nothing() -> None:
     with _world() as world:
         invitation = _invitation(world)

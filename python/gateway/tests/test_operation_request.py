@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 import pytest
 from test_execution import env as env
 
+from svagrant_gateway.db.models import AuditEvent
 from svagrant_gateway.registry import Registry
 
 
@@ -109,3 +110,58 @@ def test_AGENT_12_request_rejects_injected_authority(env):
     flow = env
     workflow = flow.active_workflow()
     assert request(flow, workflow, approved=True).status_code == 422
+
+
+@pytest.mark.parametrize(
+    "target, state, expected",
+    [
+        *(
+            ("workflow", s, 409)
+            for s in (
+                "CANCELLED",
+                "FAILED",
+                "EXPIRED",
+                "COMPLETED",
+                "PARTIALLY_COMPLETED",
+            )
+        ),
+        *(("branch", s, 409) for s in ("CANCELLED", "FAILED", "EXPIRED", "COMPLETED")),
+        *(
+            ("branch", s, 200)
+            for s in (
+                "AWAITING_OPERATION_APPROVAL",
+                "READY_FOR_EXECUTION",
+                "EXECUTING",
+                "UNKNOWN",
+            )
+        ),
+    ],
+)
+def test_AUTH_10_FIX_MINOR_replay_checks_current_state(env, target, state, expected):
+    flow = env
+    workflow, _, _ = flow.prepared(approved=False)
+    key = uuid4()
+    first = request(flow, workflow, key=key)
+    assert first.status_code == 200, first.text
+    repo = flow.data.repository
+    if target == "workflow":
+        ref = UUID(workflow["workflow_id"])
+        repo.workflows[ref] = replace(repo.workflows[ref], state=state)
+    else:
+        ref = UUID(first.json()["operation_ref"])
+        repo.operations[ref] = replace(repo.operations[ref], state=state)
+    before = deepcopy((repo.workflows, repo.operations, repo.grants))
+    columns = tuple(AuditEvent.__table__.columns.keys())
+    audit_before = [
+        tuple(getattr(row, name) for name in columns) for row in repo.audit_events
+    ]
+    response = request(flow, workflow, key=key)
+    assert response.status_code == expected, response.text
+    if expected == 409:
+        assert response.json()["error"]["code"] == "CONFLICT"
+    else:
+        assert response.json() == first.json()
+    assert (repo.workflows, repo.operations, repo.grants) == before
+    assert [
+        tuple(getattr(row, name) for name in columns) for row in repo.audit_events
+    ] == audit_before

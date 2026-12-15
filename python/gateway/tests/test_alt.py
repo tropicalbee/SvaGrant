@@ -254,7 +254,27 @@ def test_P3_ALT_a_rejected_assisted_receipt_does_not_advance_the_branch(env) -> 
     assert response.json()["status"] == "REJECTED"
     assert env.branch_state(workflow["workflow_id"]) == "AWAITING_VERIFICATION"
     assert "VERIFICATION_SUCCEEDED" not in events(env)
-    assert "VERIFICATION_FAILED" not in events(env)
+    assert events(env).count("VERIFICATION_FAILED") == 1
+    assert "ASSISTED_VERIFICATION_COMPLETED" not in events(env)
+
+
+@pytest.mark.parametrize(
+    "result, expected",
+    [
+        ("VERIFIED", "ASSISTED_VERIFICATION_COMPLETED"),
+        ("REJECTED", "VERIFICATION_FAILED"),
+    ],
+)
+def test_CONS_02_FIX_MINOR_assisted_audit_matches_outcome(env, result, expected):
+    workflow, consent = assisted(env)
+    before = len(env.data.repository.audit_events)
+    response = env.receipt(claims_for(env, workflow, consent, result=result))
+    assert response.status_code == 200, response.text
+    rows = env.data.repository.audit_events[before:]
+    assert [row.event_type for row in rows] == [expected]
+    assert str(rows[0].workflow_id) == workflow["workflow_id"]
+    assert str(rows[0].consent_request_id) == consent["request_id"]
+    assert rows[0].verification_request_id == verification_of(env, consent).id
 
 
 def test_P3_ALT_an_assisted_receipt_is_refused_when_the_policy_lacks_the_alternative(
