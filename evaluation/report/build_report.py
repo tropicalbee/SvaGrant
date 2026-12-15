@@ -12,6 +12,7 @@ Exit codes: 0 report written, 2 refused (nothing written).
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -20,6 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[2]
 RESULTS_DIR = ROOT / "evaluation" / "results"
@@ -30,6 +32,8 @@ DEFAULT_LEDGER = ROOT / "evaluation" / "RESULTS.md"
 TABLE_START = "<!-- cited-files:start -->"
 TABLE_END = "<!-- cited-files:end -->"
 ARM_NAMES = ("baseline", "svagrant")
+# Legacy files predate selection metadata; the full suite had 91 tests on 2026-12-14.
+LEGACY_FULL_HELDOUT_TESTS = 91
 
 SCENARIO_TOPICS = {
     "HELD-01": "Expired grant combined with a pending consent",
@@ -210,6 +214,14 @@ def build_ledger(paths: dict[str, Path], ledger_path: Path) -> str:
         if existing is not None:
             if existing.digest != digest:
                 raise ReportError(f"SHA-256 mismatch for listed run {path.name}")
+            continue
+        if kind == "heldout" and (
+            data.get("selection") == "partial"
+            or (
+                "selection" not in data
+                and need(data, "totals.tests", int) < LEGACY_FULL_HELDOUT_TESTS
+            )
+        ):
             continue
         timestamp, metrics = headline(kind, data)
         commit = commit or current_commit()
@@ -429,6 +441,8 @@ def build(heldout_path: Path, baseline_path: Path) -> str:
     base_text, base = load_results(baseline_path)
     scan_for_private_values(f"cited file {heldout_path.name}", held_text)
     scan_for_private_values(f"cited file {baseline_path.name}", base_text)
+    if held.get("selection") == "partial":
+        raise ReportError("cited heldout results use a partial selection")
     results = validate_heldout(held)
     validate_baseline(base)
 
@@ -732,29 +746,42 @@ def build(heldout_path: Path, baseline_path: Path) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """The targets can differ if the second os.replace fails after the first succeeds."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--sources", type=Path, default=DEFAULT_SOURCES)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
     parser.add_argument("--ledger", type=Path, default=DEFAULT_LEDGER)
     args = parser.parse_args(argv)
+    staged: list[tuple[Path, Path]] = []
     try:
         paths = load_sources(args.sources)
         text = build(paths["heldout"], paths["baseline"])
         ledger = build_ledger(paths, args.ledger)
+        if not args.sources.exists():
+            args.sources.parent.mkdir(parents=True, exist_ok=True)
+            args.sources.write_text(
+                json.dumps(
+                    {kind: relative(path) for kind, path in paths.items()}, indent=2
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+        for target, contents in ((args.out, text), (args.ledger, ledger)):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            stage = target.parent / f".{target.name}.{uuid4().hex}.tmp"
+            staged.append((stage, target))
+            stage.write_text(contents, encoding="utf-8", newline="\n")
     except (ReportError, OSError, ValueError) as error:
+        remaining = [stage for stage, _target in staged if stage.exists()]
+        if remaining:
+            archive = ROOT / ".scratch" / "failed-report-writes" / uuid4().hex
+            archive.mkdir(parents=True)
+            for stage in remaining:
+                os.replace(stage, archive / stage.name)
         print(f"report refused: {error}", file=sys.stderr)
         return 2
-    if not args.sources.exists():
-        args.sources.parent.mkdir(parents=True, exist_ok=True)
-        args.sources.write_text(
-            json.dumps({kind: relative(path) for kind, path in paths.items()}, indent=2)
-            + "\n",
-            encoding="utf-8",
-        )
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(text, encoding="utf-8", newline="\n")
-    args.ledger.parent.mkdir(parents=True, exist_ok=True)
-    args.ledger.write_text(ledger, encoding="utf-8", newline="\n")
+    for stage, target in staged:
+        os.replace(stage, target)
     print(f"wrote {relative(args.out)}")
     print(f"wrote {relative(args.ledger)}")
     return 0

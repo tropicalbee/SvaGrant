@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 
-import { afterEach, expect, test } from "vitest";
+import { afterEach, beforeAll, expect, test } from "vitest";
 import { exportJWK, generateKeyPair, type JWK } from "jose";
 
 import { buildIssuerApp } from "../src/app.js";
@@ -13,6 +13,9 @@ const scratch = resolve(
   dirname(fileURLToPath(import.meta.url)),
   "../../../.scratch",
 );
+beforeAll(async () => {
+  await mkdir(scratch, { recursive: true });
+});
 const apps: Awaited<ReturnType<typeof buildIssuerApp>>[] = [];
 
 async function freshKeyDirectory(): Promise<string> {

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inflateSync } from "node:zlib";
@@ -12,7 +12,7 @@ import {
   SignJWT,
   type JWK,
 } from "jose";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, beforeAll, expect, test } from "vitest";
 
 import { buildIssuerApp } from "../src/app.js";
 
@@ -20,6 +20,9 @@ const scratch = resolve(
   dirname(fileURLToPath(import.meta.url)),
   "../../../.scratch",
 );
+beforeAll(async () => {
+  await mkdir(scratch, { recursive: true });
+});
 const issuer = "https://issuer.synthetic.test";
 const now = new Date("2026-12-04T00:00:00Z");
 const secret = "U2-admin-secret-" + "x".repeat(32);

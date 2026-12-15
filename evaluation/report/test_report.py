@@ -5,6 +5,7 @@ its own code. It does not import any value computed by the generator.
 """
 
 import hashlib
+import importlib.util
 import json
 import re
 import shutil
@@ -633,3 +634,154 @@ def test_REPORT_evidence_build_needs_no_ignored_results(tmp_path: Path) -> None:
     assert set(ledger_rows((tmp_path / "RESULTS.md").read_text())) == {
         p.name for p in cited_paths().values()
     }
+
+
+def test_REPORT_staging_failure_preserves_both_targets_and_retains_stages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = tmp_path / "report" / "REPORT.md"
+    ledger = tmp_path / "ledger" / "RESULTS.md"
+    out.parent.mkdir()
+    ledger.parent.mkdir()
+    out.write_bytes(b"existing report\n")
+    ledger.write_bytes(b"# Existing ledger\n")
+    before = out.read_bytes(), ledger.read_bytes()
+    archive = ROOT / ".scratch" / "failed-report-writes"
+    existing = set(archive.glob("*"))
+    write_text = Path.write_text
+
+    def fail_ledger_write(path: Path, data: str, *args: Any, **kwargs: Any) -> int:
+        if path.parent == ledger.parent:
+            if path != ledger:
+                write_text(path, "partially written stage", encoding="utf-8")
+            raise OSError("ledger staging write failed")
+        return write_text(path, data, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", fail_ledger_write)
+    assert (
+        build_report.main(
+            ["--sources", str(SOURCES), "--out", str(out), "--ledger", str(ledger)]
+        )
+        == 2
+    )
+    assert (out.read_bytes(), ledger.read_bytes()) == before
+    assert list(out.parent.iterdir()) == [out]
+    assert list(ledger.parent.iterdir()) == [ledger]
+    created = set(archive.glob("*")) - existing
+    assert len(created) == 1
+    retained = list(next(iter(created)).iterdir())
+    assert len(retained) == 2
+    assert any(
+        path.read_text(encoding="utf-8") == "partially written stage"
+        for path in retained
+    )
+    assert any(
+        path.read_text(encoding="utf-8").startswith("# Evaluation report")
+        for path in retained
+    )
+
+
+def test_REPORT_ledger_selection_keeps_full_and_legacy_91_but_skips_partial_and_legacy_2(
+    cited: dict[str, Any], tmp_path: Path
+) -> None:
+    names = {
+        "full": "heldout-20261201T000001Z.json",
+        "partial": "heldout-20261201T000002Z.json",
+        "legacy_2": "heldout-20261201T000003Z.json",
+        "legacy_91": "heldout-20261201T000004Z.json",
+    }
+    for kind, name in names.items():
+        data = dict(cited["heldout"])
+        if kind in {"full", "partial"}:
+            data["selection"] = kind
+        if kind == "legacy_2":
+            data["results"] = data["results"][:2]
+            data["totals"] = {"tests": 2, "passed": 2, "failed": 0}
+        if kind == "legacy_91":
+            assert data["totals"]["tests"] == 91
+        (build_report.RESULTS_DIR / name).write_text(json.dumps(data), encoding="utf-8")
+    rows = ledger_rows(
+        build_report.build_ledger(cited["paths"], tmp_path / "RESULTS.md")
+    )
+    assert set(rows) == {path.name for path in cited["paths"].values()} | {
+        names["full"],
+        names["legacy_91"],
+    }
+    assert rows[names["full"]][5] == "tests 91; passed 91; failed 0"
+    assert rows[names["legacy_91"]][5] == "tests 91; passed 91; failed 0"
+
+
+def test_REPORT_partial_cited_source_is_refused_without_changing_outputs(
+    tmp_path: Path,
+) -> None:
+    sources, copies = copy_sources(tmp_path)
+    data = json.loads(copies["heldout"].read_text(encoding="utf-8"))
+    data["selection"] = "partial"
+    copies["heldout"].write_text(json.dumps(data), encoding="utf-8")
+    out, ledger = tmp_path / "REPORT.md", tmp_path / "RESULTS.md"
+    out.write_bytes(b"existing report\n")
+    ledger.write_bytes(b"# Existing ledger\n")
+    before = out.read_bytes(), ledger.read_bytes()
+    assert (
+        build_report.main(
+            ["--sources", str(sources), "--out", str(out), "--ledger", str(ledger)]
+        )
+        == 2
+    )
+    assert (out.read_bytes(), ledger.read_bytes()) == before
+
+
+@pytest.mark.parametrize(
+    "path_kind, selectors, expected",
+    [
+        ("folder", [], "full"),
+        ("folder", ["-k", "HELD_01"], "partial"),
+        ("folder", ["-k", ""], "partial"),
+        ("folder", ["-kHELD_01"], "partial"),
+        ("folder", ["-k", "HELD_02"], "partial"),
+        ("folder", ["-k", "HELD_01 or HELD_02"], "partial"),
+        ("folder", ["-m", "example"], "partial"),
+        ("folder", ["-m", ""], "partial"),
+        ("folder", ["-mexample"], "partial"),
+        ("folder", ["-m", "not example"], "partial"),
+        ("folder", ["-m", "example or other"], "partial"),
+        ("file", [], "partial"),
+        ("node", [], "partial"),
+        ("parent", [], "partial"),
+    ],
+)
+def test_REPORT_heldout_plugin_records_exact_pytest_selection(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    path_kind: str,
+    selectors: list[str],
+    expected: str,
+) -> None:
+    spec = importlib.util.spec_from_file_location(
+        "report_test_heldout_results", ROOT / "evaluation/heldout/results.py"
+    )
+    assert spec is not None and spec.loader is not None
+    plugin_module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(plugin_module)
+    results_dir = tmp_path / "selected-results"
+    monkeypatch.setattr(plugin_module, "RESULTS_DIR", results_dir)
+    heldout = ROOT / "evaluation/heldout"
+    path = {
+        "folder": str(heldout),
+        "file": str(heldout / "test_heldout_01_expired_grant.py"),
+        "node": str(heldout / "test_heldout_01_expired_grant.py") + "::test_HELD_01",
+        "parent": str(heldout.parent),
+    }[path_kind]
+    ini = tmp_path / "pytest.ini"
+    ini.write_text("[pytest]\naddopts=\n", encoding="utf-8")
+    config = pytest.Config.fromdictargs(
+        {}, ["-c", str(ini), "--noconftest", path, *selectors]
+    )
+    try:
+        session = pytest.Session.from_config(config)
+        plugin_module.HeldoutResults().pytest_sessionfinish(session)
+        files = list(results_dir.glob("heldout-*.json"))
+        assert len(files) == 1
+        assert json.loads(files[0].read_text(encoding="utf-8"))["selection"] == expected
+    finally:
+        config._ensure_unconfigure()

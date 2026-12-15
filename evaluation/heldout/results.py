@@ -23,6 +23,28 @@ def redact(text: str) -> str:
     return text
 
 
+def selection(config: pytest.Config) -> str:
+    arguments = (*config.invocation_params.args, *config.getini("addopts"))
+    if (
+        config.option.keyword
+        or config.option.markexpr
+        or any(
+            argument.startswith(("-k", "-m"))
+            or argument.split("=", 1)[0] in {"--keyword", "--markexpr"}
+            for argument in arguments
+        )
+    ):
+        return "partial"
+    heldout = Path(__file__).resolve().parent
+    if not config.args or any(
+        "::" in argument
+        or (config.invocation_params.dir / argument).resolve() != heldout
+        for argument in config.args
+    ):
+        return "partial"
+    return "full"
+
+
 class HeldoutResults:
     def __init__(self) -> None:
         self.records: list[dict] = []
@@ -49,6 +71,7 @@ class HeldoutResults:
         passed = sum(item["outcome"] == "passed" for item in self.records)
         document = {
             "started_at": self.started.isoformat(),
+            "selection": selection(session.config),
             "totals": {
                 "tests": len(self.records),
                 "passed": passed,

@@ -63,6 +63,7 @@ test.each([
     () => () => Promise.resolve(new Response("no", { status: 500 })),
   ],
   ["a network failure", () => () => Promise.reject(new Error("down"))],
+  ["a redirect", () => () => Promise.reject(new TypeError("redirect"))],
   [
     "VC-11_FIX_MINOR_a_redirect",
     (c: { statusToken: () => Promise<string> }) => async () => {

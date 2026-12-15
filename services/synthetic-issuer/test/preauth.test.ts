@@ -1,10 +1,10 @@
-import { mkdtemp } from "node:fs/promises";
+import { mkdir, mkdtemp } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 
 import { SignJWT, decodeJwt, exportJWK, generateKeyPair, type JWK } from "jose";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, beforeAll, expect, test } from "vitest";
 
 import { buildIssuerApp } from "../src/app.js";
 import { StatusStore } from "../src/status.js";
@@ -13,6 +13,9 @@ const scratch = resolve(
   dirname(fileURLToPath(import.meta.url)),
   "../../../.scratch",
 );
+beforeAll(async () => {
+  await mkdir(scratch, { recursive: true });
+});
 const issuer = "https://issuer.synthetic.test";
 const instant = new Date("2026-12-04T00:00:00Z");
 const secret = "ISS-AUTH-offer-secret-" + "x".repeat(32);

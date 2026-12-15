@@ -1,4 +1,4 @@
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -13,7 +13,7 @@ import {
   importJWK,
   type JWK,
 } from "jose";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, beforeAll, expect, test } from "vitest";
 
 import { buildIssuerApp } from "../src/app.js";
 
@@ -21,6 +21,9 @@ const scratch = resolve(
   dirname(fileURLToPath(import.meta.url)),
   "../../../.scratch",
 );
+beforeAll(async () => {
+  await mkdir(scratch, { recursive: true });
+});
 const issuer = "https://issuer.synthetic.test";
 const now = new Date("2026-12-04T00:00:00Z");
 const offerSecret = "ISS-AUTH-test-offer-" + "x".repeat(32);
