@@ -173,6 +173,76 @@ def test_AGENT_07_retry_after_and_minimum_interval_use_fake_clock() -> None:
         provider.close()
 
 
+@pytest.mark.parametrize("status", [404, 410])
+def test_PROV_01_AGENT_07_retired_model_falls_back_once(status: int) -> None:
+    hosts = []
+    clock = Clock()
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        hosts.append(request.url.host)
+        if request.url.host == "first.test":
+            return httpx.Response(status, json=completion(content="First provider"))
+        return httpx.Response(200, json=completion(content="Second provider"))
+
+    provider = OpenAICompatible(
+        load_providers(env()),
+        transport=httpx.MockTransport(handle),
+        clock=clock.now,
+        sleep=clock.sleep,
+    )
+    try:
+        assert provider.decide("system", [], []).message == "Second provider"
+        assert hosts == ["first.test", "second.test"]
+        assert clock.waits == []
+    finally:
+        provider.close()
+
+
+def test_PROV_02_AGENT_07_unauthorized_never_calls_next_provider() -> None:
+    hosts = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        hosts.append(request.url.host)
+        return (
+            httpx.Response(401)
+            if request.url.host == "first.test"
+            else httpx.Response(200, json=completion(content="Second provider"))
+        )
+
+    provider = OpenAICompatible(
+        load_providers(env()), transport=httpx.MockTransport(handle)
+    )
+    try:
+        with pytest.raises(ProviderError):
+            provider.decide("system", [], [])
+        assert hosts == ["first.test"]
+    finally:
+        provider.close()
+
+
+def test_PROV_03_AGENT_07_all_retired_models_raise_provider_error() -> None:
+    hosts = []
+    clock = Clock()
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        hosts.append(request.url.host)
+        return httpx.Response(410)
+
+    provider = OpenAICompatible(
+        load_providers(env()),
+        transport=httpx.MockTransport(handle),
+        clock=clock.now,
+        sleep=clock.sleep,
+    )
+    try:
+        with pytest.raises(ProviderError):
+            provider.decide("system", [], [])
+        assert hosts == ["first.test", "second.test"]
+        assert clock.waits == []
+    finally:
+        provider.close()
+
+
 @pytest.mark.parametrize(
     "status,headers",
     [
