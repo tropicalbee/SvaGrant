@@ -6,6 +6,8 @@ from pathlib import Path
 
 from fastapi import FastAPI, Query, Request
 from sqlalchemy import create_engine
+from starlette.datastructures import Headers
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from svagrant_gateway.audit.routes import install_audit_routes
 from svagrant_gateway.auth import (
@@ -50,9 +52,40 @@ from svagrant_gateway.invitations import (
 from svagrant_gateway.policy import PolicyEngine, load_policies
 from svagrant_gateway.policy.models import Alternative, Policy, Requirements
 from svagrant_gateway.registry import PublicService, Registry, load_registry
-from svagrant_gateway.registry.errors import ApiError, install_error_handler
+from svagrant_gateway.registry.errors import (
+    ApiError,
+    error_handler,
+    install_error_handler,
+)
 from svagrant_gateway.registry.pagination import Page, Paginator
 from svagrant_gateway.workflows import install_workflow_routes
+
+GATEWAY_MAX_BODY_BYTES = 65536
+
+
+class HeaderBodyLimit:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            try:
+                length = int(Headers(scope=scope).get("content-length", ""))
+            except ValueError:
+                length = None
+            if length is not None and length > GATEWAY_MAX_BODY_BYTES:
+                response = await error_handler(
+                    Request(scope), ApiError("PAYLOAD_TOO_LARGE")
+                )
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+class GatewayApp(FastAPI):
+    def build_middleware_stack(self) -> ASGIApp:
+        # Run outside the native limiter, which replaces advertised-size errors.
+        return HeaderBodyLimit(super().build_middleware_stack())
 
 
 def create_app(
@@ -166,7 +199,7 @@ def create_app(
             consents.close()
             executions.close()
 
-    app = FastAPI(lifespan=lifespan)
+    app = GatewayApp(lifespan=lifespan, max_body_size=GATEWAY_MAX_BODY_BYTES)
     install_error_handler(app)
     install_auth_routes(app)
     install_workflow_routes(app)

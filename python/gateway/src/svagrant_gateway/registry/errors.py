@@ -11,6 +11,7 @@ ERRORS = {
     "FORBIDDEN": (403, "Access denied"),
     "NOT_FOUND": (404, "Not found"),
     "METHOD_NOT_ALLOWED": (405, "Method not allowed"),
+    "PAYLOAD_TOO_LARGE": (413, "Request too large"),
     "CONFLICT": (409, "Request conflict"),
     "INTERNAL_ERROR": (500, "Internal error"),
     "CONSENT_REQUIRED": (403, "Consent required"),
@@ -53,6 +54,7 @@ async def error_handler(_request: Request, error: Exception) -> JSONResponse:
             404: "NOT_FOUND",
             405: "METHOD_NOT_ALLOWED",
             409: "CONFLICT",
+            413: "PAYLOAD_TOO_LARGE",
             422: "VALIDATION_ERROR",
         }.get(error.status_code, "INTERNAL_ERROR")
         if error.status_code == 405 and error.headers:
