@@ -11,6 +11,7 @@ from svagrant_gateway.auth import (
     agent_principal,
     citizen_principal,
 )
+from svagrant_gateway.auth.principals import fresh_citizen_principal
 
 from .context import context, idempotency_key
 from .idempotency import run_idempotent
@@ -57,6 +58,9 @@ def install_delegation_routes(app: FastAPI) -> None:
             f"/api/v1/citizen/delegations/{{grant_id}}/{action}",
             response_model=GrantResponse,
             name=f"{action}_delegation",
+            dependencies=[Depends(fresh_citizen_principal)]
+            if action == "approve"
+            else [],
         )
         def decide(grant_id: UUID, request: Request, citizen: Citizen) -> GrantResponse:
             return decide_grant(context(request), citizen, grant_id, action)

@@ -576,9 +576,78 @@ test("AUTH-05 (service side): a valid authorization books once", async () => {
     status: "SUCCEEDED",
     service_result_ref: body.service_result_ref,
   });
+  expect(status.json()).not.toHaveProperty("receipt_ref");
+  expect(status.json()).not.toHaveProperty("service_subject_ref");
 });
 
-test("AUTH-05 (service side): the same idempotency key twice gives one booking and the same result", async () => {
+test.each(["receiptRef", "serviceSubjectRef"] as const)(
+  "HOSP-IDEM-02 AUTH-05 route refuses a replay with a different %s",
+  async (field) => {
+    const h = await harness();
+    const receipt = await h.seedReceipt();
+    const first = await h.authorization(receipt);
+    expect((await h.execute(first.jwt)).statusCode).toBe(200);
+    const before = structuredClone([...h.memory.operations]);
+    if (field === "receiptRef") {
+      const replacement = { ...receipt, receiptRef: randomUUID() };
+      await h.memory.repository.recordReceipt(replacement);
+      const replay = await h.authorization(replacement, {
+        claims: { idempotency_key: first.idempotencyKey },
+      });
+      const refused = await h.execute(replay.jwt);
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json<{ error: { code: string } }>().error.code).toBe(
+        "CONFLICT",
+      );
+    } else {
+      // Seed an inconsistent persisted subject without replacing verification.
+      // The route must compare both stored binding fields independently.
+      const stored = h.memory.operations.get(first.idempotencyKey)!;
+      Object.assign(stored, { serviceSubjectRef: randomUUID() });
+      const mismatched = structuredClone([...h.memory.operations]);
+      const refused = await h.execute(first.jwt);
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json<{ error: { code: string } }>().error.code).toBe(
+        "CONFLICT",
+      );
+      expect([...h.memory.operations]).toEqual(mismatched);
+      expect(h.memory.repository.bookings()).toBe(1);
+      return;
+    }
+    expect([...h.memory.operations]).toEqual(before);
+    expect(h.memory.repository.bookings()).toBe(1);
+  },
+);
+
+test.each(["receiptRef", "serviceSubjectRef"] as const)(
+  "HOSP-IDEM-03 AUTH-12 booking backstop refuses a replay with a different %s",
+  async (field) => {
+    const h = await harness();
+    const receipt = await h.seedReceipt();
+    const intent = (await h.memory.repository.latestIntent(
+      receipt.workflowId,
+    ))!;
+    const input = {
+      idempotencyKey: randomUUID(),
+      receiptRef: receipt.receiptRef,
+      serviceSubjectRef: receipt.serviceSubjectRef,
+      workflowId: receipt.workflowId,
+      slot: intent.slot,
+      intentRef: intent.intentRef,
+      intentVersion: intent.version,
+    };
+    const first = await h.memory.repository.book(input);
+    expect(await h.memory.repository.book(input)).toEqual(first);
+    const before = structuredClone([...h.memory.operations]);
+    await expect(
+      h.memory.repository.book({ ...input, [field]: randomUUID() }),
+    ).rejects.toThrow("Hospital replay conflicts with stored booking");
+    expect([...h.memory.operations]).toEqual(before);
+    expect(h.memory.repository.bookings()).toBe(1);
+  },
+);
+
+test("HOSP-IDEM-01 AUTH-05 (service side): the same idempotency key twice gives one booking and the same result", async () => {
   const h = await harness();
   const receipt = await h.seedReceipt();
   const { jwt } = await h.authorization(receipt);

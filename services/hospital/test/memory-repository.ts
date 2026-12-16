@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { InvalidIntentError } from "../src/repository.js";
+import { InvalidIntentError, ReplayConflictError } from "../src/repository.js";
 
 import type {
   ChallengeBinding,
   IssuedReceipt,
   OperationRecord,
+  BookingRecord,
   InputBinding,
   IntentFields,
   PrivateIntent,
@@ -23,7 +24,7 @@ export function memoryRepository() {
   const consumedBindings = new Set<string>();
   const receipts = new Map<string, IssuedReceipt>();
   const patients = new Map<string, Patient>();
-  const operations = new Map<string, OperationRecord>();
+  const operations = new Map<string, BookingRecord>();
   const operationWorkflows = new Map<string, string>();
   const slotOwners = new Map<string, string>();
   const inputs = new Map<string, InputBinding>();
@@ -130,7 +131,17 @@ export function memoryRepository() {
       if (existing) {
         if (operationWorkflows.get(input.idempotencyKey) !== input.workflowId)
           throw new InvalidIntentError();
-        return structuredClone(existing);
+        if (
+          existing.receiptRef !== input.receiptRef ||
+          existing.serviceSubjectRef !== input.serviceSubjectRef
+        )
+          throw new ReplayConflictError();
+        return {
+          idempotencyKey: existing.idempotencyKey,
+          status: existing.status,
+          code: existing.code,
+          serviceResultRef: existing.serviceResultRef,
+        };
       }
       const intent = latest(input.workflowId);
       if (
@@ -159,7 +170,11 @@ export function memoryRepository() {
         bookedWorkflows.add(input.workflowId);
         intent.lockedAt ??= new Date();
       }
-      operations.set(input.idempotencyKey, record);
+      operations.set(input.idempotencyKey, {
+        ...record,
+        receiptRef: input.receiptRef,
+        serviceSubjectRef: input.serviceSubjectRef,
+      });
       operationWorkflows.set(input.idempotencyKey, input.workflowId);
       return structuredClone(record);
     },

@@ -89,6 +89,18 @@ def stored_counts(flow: Flow) -> tuple[int, int]:
     return len(flow.data.repository.workflows), len(flow.data.repository.grants)
 
 
+def test_RACE_12_AUTH_12_delegation_approval_locks_workflow_before_grant(env: Flow):
+    workflow, grant = env.proposed()
+    env.data.repository.locked_rows.clear()
+    response = env.decide(grant["grant_id"], "approve")
+    assert response.status_code == 200
+    assert response.json()["status"] == "ACTIVE"
+    assert env.data.repository.locked_rows == [
+        ("workflow", UUID(workflow["workflow_id"])),
+        ("grant", UUID(grant["grant_id"])),
+    ]
+
+
 def test_AUTH_01_active_grant_for_matching_agent_service_operation_subject_is_allowed(
     env: Flow,
 ) -> None:
@@ -169,6 +181,7 @@ def test_AUTH_03_expired_grant_is_blocked_expired_on_read_and_unapprovable(
     assert env.authorize(active).code == "GRANT_REQUIRED"
     read = env.client.get(f"/api/v1/citizen/delegations/{proposed['grant_id']}")
     assert read.json()["status"] == "EXPIRED"
+    env.owner_headers = env.data.login(env.client, env.data.owner)
     response = env.decide(proposed["grant_id"], "approve")
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "CONFLICT"

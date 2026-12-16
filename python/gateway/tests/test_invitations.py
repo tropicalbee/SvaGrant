@@ -10,14 +10,16 @@ import logging
 from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
 from auth_support import keypair
-from delegation_support import Citizen
+from delegation_support import Citizen, MemoryTransaction
 from execution_support import ExecutionFixture, TimedMemoryIdempotency
 from fastapi.testclient import TestClient
 from privacy_support import assert_no_markers
+from sqlalchemy.exc import IntegrityError
 from test_execution import ExecutionFlow
 from test_verifier_client import ROOT, TOKEN, FakeHttp, Reply
 
@@ -368,6 +370,7 @@ def test_P3_INVITE_approval_is_refused_while_the_workflow_is_not_open(env):
         env.invitation(), expires_at=env.data.now + timedelta(seconds=3600)
     )
     env.data.advance(timedelta(seconds=901))
+    env.owner_headers = env.data.login(env.client, env.data.owner)
     expired = env.decide_invite(cancelled_id)
     assert (expired.status_code, expired.json()["error"]["code"]) == (409, "CONFLICT")
     assert env.data.links.calls == []
@@ -839,6 +842,7 @@ def test_P3_INVITE_AUTH_09_an_active_workflow_still_refuses_every_other_delegati
     env.repo.operations[branch_id] = branch
     env.data.advance(timedelta(seconds=901))
     assert delegation(env, workflow).status_code == 409
+    env.other_headers = env.data.login(env.other_client, env.data.other)
     expired = env.other_client.post(
         f"/api/v1/citizen/delegations/{grant_id}/approve", headers=env.other_headers
     )
@@ -996,3 +1000,36 @@ def test_AUTH_04_memory_save_invitation_unknown_id_fails(env):
     with env.repo.transaction() as tx:
         tx.save_invitation(replace(known, expires_at=known.expires_at))
     assert env.repo.invitations == before
+
+
+@pytest.mark.parametrize(
+    "constraint",
+    ["uq_workflow_operations_workflow_operation", "other_constraint"],
+)
+def test_RACE_07_AUTH_12_invitation_insert_conflict_keeps_token_unconsumed(
+    env, monkeypatch, constraint
+):
+    workflow = env.executed()
+    _, token = env.approved(workflow)
+    before = snapshot(env)
+
+    class InsertFailure(Exception):
+        def __init__(self):
+            self.diag = SimpleNamespace(constraint_name=constraint)
+
+    def conflicting_insert(_tx, _branch):
+        raise IntegrityError("INSERT", {}, InsertFailure())
+
+    with monkeypatch.context() as patch:
+        patch.setattr(MemoryTransaction, "add_branch", conflicting_insert)
+        if constraint == "uq_workflow_operations_workflow_operation":
+            response = env.accept(token)
+            assert response.status_code == 409
+            assert response.json()["error"]["code"] == "CONFLICT"
+        else:
+            with pytest.raises(IntegrityError):
+                env.accept(token)
+    assert snapshot(env) == before
+    assert env.invitation().accepted_at is None
+    assert env.accept(token).status_code == 200
+    assert env.invitation().accepted_at == env.data.now

@@ -50,8 +50,8 @@ class ExecutionTransaction(ConsentTransaction, Protocol):
     def add_execution(self, record: ExecutionRecord) -> None: ...
     def save_execution(self, record: ExecutionRecord) -> None: ...
     def update_grant(
-        self, ref: UUID, state: str, now: datetime, count: int
-    ) -> None: ...
+        self, ref: UUID, expected_state: str, state: str, now: datetime, count: int
+    ) -> bool: ...
 
 
 class ExecutionRepository(Protocol):
@@ -60,21 +60,6 @@ class ExecutionRepository(Protocol):
 
 
 class SqlExecutionTransaction(SqlConsentTransaction):
-    def operation(
-        self, operation_ref: UUID, *, lock: bool = False
-    ) -> OperationRecord | None:
-        query = select(WorkflowOperation).where(WorkflowOperation.id == operation_ref)
-        row = self.db.scalar(query.with_for_update() if lock else query)
-        workflow_id = row.workflow_id if row else None
-        return (
-            next(
-                (op for op in self.operations(workflow_id) if op.id == operation_ref),
-                None,
-            )
-            if workflow_id
-            else None
-        )
-
     def grants(self, operation_ref: UUID) -> list[GrantRecord]:
         return [
             self._grant_record(row)
@@ -115,7 +100,9 @@ class SqlExecutionTransaction(SqlConsentTransaction):
         self, ref: UUID, *, lock: bool = False
     ) -> VerificationRecord | None:
         query = select(VerificationRequest).where(VerificationRequest.id == ref)
-        row = self.db.scalar(query.with_for_update() if lock else query)
+        if lock:
+            query = query.with_for_update().execution_options(populate_existing=True)
+        row = self.db.scalar(query)
         return self.verification_for(row.consent_request_id) if row else None
 
     def _receipt(self, row: VerificationReceipt) -> ReceiptRecord:
@@ -245,16 +232,24 @@ class SqlExecutionTransaction(SqlConsentTransaction):
             )
         )
 
-    def update_grant(self, ref: UUID, state: str, now: datetime, count: int) -> None:
-        self.db.execute(
-            update(DelegationGrant)
-            .where(DelegationGrant.id == ref)
-            .values(
-                state=state,
-                execution_count=count,
-                reserved_at=now if state == "RESERVED" else None,
-                consumed_at=now if state == "CONSUMED" else None,
+    def update_grant(
+        self, ref: UUID, expected_state: str, state: str, now: datetime, count: int
+    ) -> bool:
+        return (
+            self.db.scalar(
+                update(DelegationGrant)
+                .where(
+                    DelegationGrant.id == ref, DelegationGrant.state == expected_state
+                )
+                .values(
+                    state=state,
+                    execution_count=count,
+                    reserved_at=now if state == "RESERVED" else None,
+                    consumed_at=now if state == "CONSUMED" else None,
+                )
+                .returning(DelegationGrant.id)
             )
+            is not None
         )
 
 

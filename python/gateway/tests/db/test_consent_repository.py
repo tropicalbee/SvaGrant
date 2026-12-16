@@ -4,11 +4,13 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from threading import Event
+from time import monotonic
 from uuid import uuid4
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
 from svagrant_gateway.consent.records import (
@@ -40,7 +42,12 @@ def test_CONS_01_sql_repository_persists_claims_locks_and_serialises_decisions()
         url,
         hide_parameters=True,
         pool_size=5,
-        connect_args={"options": f"-c search_path={schema}"},
+        connect_args={
+            "options": (
+                f"-c search_path={schema} "
+                "-c lock_timeout=10000 -c statement_timeout=10000"
+            )
+        },
     )
     repository = SqlConsentRepository(
         engine, load_registry(ROOT / "registry/services").public_list()
@@ -111,12 +118,31 @@ def test_CONS_01_sql_repository_persists_claims_locks_and_serialises_decisions()
             assert tx.pending_for_subject(user_id, expires) == []
             assert tx.verification_for(consent.id) == verification
 
-        def decide(_: int) -> bool:
+        holding, release, progress = Event(), Event(), Event()
+        started = [Event() for _ in range(3)]
+        read_done = [Event() for _ in range(3)]
+        backend_pids = [None] * 4
+
+        def read_with_overlap(tx, worker):
+            backend_pids[worker] = tx.db.scalar(text("SELECT pg_backend_pid()"))
+            if worker:
+                assert holding.wait(timeout=10)
+                started[worker - 1].set()
+            locked = tx.consent(consent.id, lock=True)
+            if worker:
+                read_done[worker - 1].set()
+                progress.set()
+            else:
+                holding.set()
+            assert release.wait(timeout=10), "controller must release the read"
+            return locked
+
+        def decide(worker: int) -> bool:
             with repository.transaction() as tx:
-                locked = tx.consent(consent.id, lock=True)
+                locked = read_with_overlap(tx, worker)
                 if locked.state != "PENDING":
                     return False
-                tx.set_consent_state(consent.id, "APPROVED")
+                assert tx.set_consent_state(consent.id, locked.state, "APPROVED")
                 tx.add_event(
                     ConsentEventRecord(
                         uuid4(), consent.id, user_id, uuid4(), "APPROVED", now
@@ -125,11 +151,41 @@ def test_CONS_01_sql_repository_persists_claims_locks_and_serialises_decisions()
                 return True
 
         with ThreadPoolExecutor(max_workers=4) as executor:
-            results = list(executor.map(decide, range(4)))
+            first = executor.submit(decide, 0)
+            try:
+                assert holding.wait(timeout=10)
+                others = [executor.submit(decide, worker) for worker in range(1, 4)]
+                for ready in started:
+                    assert ready.wait(timeout=10)
+                deadline = monotonic() + 10
+                # A pre-query barrier alone can release before a SELECT runs.
+                # Observe actual blocked reads, or hold completed mutant reads.
+                with engine.connect() as observer:
+                    while True:
+                        reached_read = [
+                            done.is_set()
+                            or bool(
+                                observer.scalar(
+                                    text("SELECT pg_blocking_pids(:pid)"),
+                                    {"pid": backend_pids[worker]},
+                                )
+                            )
+                            for worker, done in enumerate(read_done, start=1)
+                        ]
+                        if all(reached_read):
+                            break
+                        assert monotonic() < deadline, "all reads must overlap"
+                        progress.wait(timeout=0.01)
+                        progress.clear()
+            finally:
+                release.set()
+            results = [future.result(timeout=10) for future in [first, *others]]
         assert results.count(True) == 1
         challenge_expiry = now + timedelta(minutes=5)
         with repository.transaction() as tx:
-            tx.set_operation_state(operation.id, "AWAITING_VERIFICATION")
+            assert tx.set_operation_state(
+                operation.id, operation.state, "AWAITING_VERIFICATION"
+            )
             tx.set_verification_state(
                 verification.id, "AWAITING_PRESENTATION", challenge_expiry
             )

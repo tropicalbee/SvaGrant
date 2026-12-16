@@ -30,6 +30,7 @@ async function harness(transport?: typeof fetch) {
   let logs = "";
   const options = {
     repository: memory.repository,
+    sourceKey: "TEST_PRIVATE_ISSUER_SOURCE_KEY_6B90",
     now: () => now,
     issuer: {
       url: issuerUrl,

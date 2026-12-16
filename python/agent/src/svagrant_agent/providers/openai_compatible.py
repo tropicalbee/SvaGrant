@@ -111,7 +111,7 @@ class OpenAICompatible:
                         self.sleep(wait)
                         continue
                     break
-                if response.status_code >= 500:
+                if response.status_code in {404, 410} or response.status_code >= 500:
                     break
                 if response.status_code != 200:
                     raise ProviderError()

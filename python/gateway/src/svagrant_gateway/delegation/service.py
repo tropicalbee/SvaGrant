@@ -115,6 +115,13 @@ def decide_grant(
     ctx: Context, citizen: CitizenPrincipal, grant_id: UUID, action: Decision
 ) -> GrantResponse:
     with denials(ctx.repository) as denial, ctx.repository.transaction() as tx:
+        grant = tx.grant(grant_id)
+        if grant is None:
+            raise ApiError("NOT_FOUND")
+        require_visible(grant.subject_ref == citizen.ref)
+        workflow = (
+            tx.workflow(grant.workflow_id, lock=True) if action == "approve" else None
+        )
         grant = tx.grant(grant_id, lock=True)
         if grant is None:
             raise ApiError("NOT_FOUND")
@@ -131,7 +138,6 @@ def decide_grant(
         status = effective_grant_state(grant, ctx.now)
         if action == "approve":
             target = move("grant", status, "ACTIVE")
-            workflow = tx.workflow(grant.workflow_id, lock=True)
             branch = next(
                 (
                     item
@@ -157,7 +163,8 @@ def decide_grant(
                 tx.set_workflow_state(
                     workflow.id, move("workflow", workflow.state, "ACTIVE")
                 )
-            tx.set_grant_state(grant.id, target)
+            if not tx.set_grant_state(grant.id, grant.state, target):
+                raise ApiError("CONFLICT")
             tx.audit(
                 EventType.DELEGATION_APPROVED,
                 refs,
@@ -165,13 +172,15 @@ def decide_grant(
             return grant_response(replace(grant, state=target), target)
         if action == "reject":
             target = move("grant", status, "CANCELLED")
-            tx.set_grant_state(grant.id, target)
+            if not tx.set_grant_state(grant.id, grant.state, target):
+                raise ApiError("CONFLICT")
             tx.audit(
                 EventType.DELEGATION_REJECTED,
                 refs,
             )
             return grant_response(replace(grant, state=target), target)
         target = move("grant", status, "REVOKED")
-        tx.set_grant_state(grant.id, target, ctx.now)
+        if not tx.set_grant_state(grant.id, grant.state, target, ctx.now):
+            raise ApiError("CONFLICT")
         tx.audit(EventType.GRANT_REVOKED, refs)
         return grant_response(replace(grant, state=target, revoked_at=ctx.now), target)

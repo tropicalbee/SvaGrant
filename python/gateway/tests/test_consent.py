@@ -717,8 +717,10 @@ def test_CONS_01_memory_transaction_rolls_back_writes_when_verifier_fails(
     env.data.verifier.fail = True
     with pytest.raises(VerifierError):
         with repository.transaction() as tx:
-            tx.set_consent_state(consent.id, "APPROVED")
-            tx.set_operation_state(consent.operation_ref, "AWAITING_VERIFICATION")
+            assert tx.set_consent_state(consent.id, "PENDING", "APPROVED")
+            assert tx.set_operation_state(
+                consent.operation_ref, "AWAITING_CONSENT", "AWAITING_VERIFICATION"
+            )
             tx.set_verification_state(verification.id, "AWAITING_PRESENTATION")
             tx.add_event(
                 ConsentEventRecord(

@@ -20,7 +20,7 @@ from svagrant_gateway.consent.records import (
     VerificationRecord,
 )
 from svagrant_gateway.delegation.idempotency import IdempotencyStore
-from svagrant_gateway.delegation.records import GrantRecord
+from svagrant_gateway.delegation.records import GrantRecord, OperationRecord
 from svagrant_gateway.main import create_app
 from svagrant_gateway.registry.models import ServiceRecord
 
@@ -33,12 +33,25 @@ class MemoryConsentTransaction(MemoryTransaction):
             self.store.locked_grants.append(grant_id)
         return super().grant(grant_id, lock=lock)
 
-    def set_operation_state(self, operation_id: UUID, state: str) -> None:
-        self.store.operations[operation_id] = replace(
-            self.store.operations[operation_id], state=state
-        )
+    def operation(
+        self, operation_ref: UUID, *, lock: bool = False
+    ) -> OperationRecord | None:
+        if lock:
+            self.store.locked_rows.append(("branch", operation_ref))
+        return self.store.operations.get(operation_ref)
+
+    def set_operation_state(
+        self, operation_id: UUID, expected_state: str, state: str
+    ) -> bool:
+        current = self.store.operations.get(operation_id)
+        if current is None or current.state != expected_state:
+            return False
+        self.store.operations[operation_id] = replace(current, state=state)
+        return True
 
     def consent(self, consent_id: UUID, *, lock: bool = False) -> ConsentRecord | None:
+        if lock:
+            self.store.locked_rows.append(("consent", consent_id))
         return self.store.consents.get(consent_id)
 
     def consents_for_operation(self, operation_ref: UUID) -> list[ConsentRecord]:
@@ -65,10 +78,14 @@ class MemoryConsentTransaction(MemoryTransaction):
         self.store.consents[consent.id] = consent
         self.store.verifications[verification.id] = verification
 
-    def set_consent_state(self, consent_id: UUID, state: str) -> None:
-        self.store.consents[consent_id] = replace(
-            self.store.consents[consent_id], state=state
-        )
+    def set_consent_state(
+        self, consent_id: UUID, expected_state: str, state: str
+    ) -> bool:
+        current = self.store.consents.get(consent_id)
+        if current is None or current.state != expected_state:
+            return False
+        self.store.consents[consent_id] = replace(current, state=state)
+        return True
 
     def verification_for(self, consent_id: UUID) -> VerificationRecord | None:
         return next(

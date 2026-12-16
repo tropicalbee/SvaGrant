@@ -16,6 +16,13 @@ export interface IssuerConfig {
   fetch?: typeof fetch;
 }
 
+export function loadSourceKey(env: NodeJS.ProcessEnv): string {
+  const key = env.SVAGRANT_WALLET_SOURCE_KEY;
+  if (typeof key !== "string" || key.length < 32)
+    throw new Error("Invalid wallet-auth source configuration");
+  return key;
+}
+
 export function loadIssuerConfig(env: NodeJS.ProcessEnv): IssuerConfig {
   const invalidIssuer = "Invalid wallet-auth issuer configuration";
   try {

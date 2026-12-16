@@ -203,9 +203,12 @@ def request_consent(
             ),
         )
         if planned.state == "ACTIVE":
-            tx.set_operation_state(
-                planned.id, move("branch", planned.state, "AWAITING_CONSENT")
-            )
+            if not tx.set_operation_state(
+                planned.id,
+                planned.state,
+                move("branch", planned.state, "AWAITING_CONSENT"),
+            ):
+                raise ApiError("CONFLICT")
         return consent.id
 
 
@@ -244,6 +247,21 @@ def read_citizen_consent(
     )
 
 
+def locked_consent(
+    tx: ConsentTransaction, request_id: UUID, now: datetime
+) -> ConsentRecord | None:
+    consent = tx.consent(request_id)
+    if consent is None:
+        return None
+    # Lock workflow first, then branch, grant, and consent.
+    if tx.workflow(consent.workflow_id, lock=True) is None:
+        raise ApiError("NOT_FOUND")
+    if tx.operation(consent.operation_ref, lock=True) is None:
+        raise ApiError("CONFLICT")
+    active_grant(tx, consent.workflow_id, consent.operation, now, lock=True)
+    return tx.consent(request_id, lock=True)
+
+
 def choose_method(
     ctx: ConsentContext, citizen: CitizenPrincipal, request_id: UUID, body: MethodBody
 ) -> None:
@@ -253,7 +271,7 @@ def choose_method(
     a later wallet decision finds no pending request.
     """
     with denials(ctx.repository) as denial, ctx.repository.transaction() as tx:
-        consent = tx.consent(request_id, lock=True)
+        consent = locked_consent(tx, request_id, ctx.now)
         if consent is None or consent.subject_ref != citizen.ref:
             raise ApiError("NOT_FOUND")
         workflow = tx.workflow(consent.workflow_id)
@@ -325,16 +343,22 @@ def choose_method(
             raise ApiError("INTERNAL_ERROR")
         # The citizen's own choice authorizes this one request; no claim is
         # disclosed by SvaGrant, so no wallet event exists.
-        tx.set_consent_state(consent.id, move("consent", "PENDING", "APPROVED"))
+        if not tx.set_consent_state(
+            consent.id, consent.state, move("consent", "PENDING", "APPROVED")
+        ):
+            raise ApiError("CONFLICT")
         tx.set_verification_method(verification.id, method)
         tx.set_verification_state(
             verification.id,
             move("verification", verification.state, "AWAITING_PRESENTATION"),
             challenge.expires_at,
         )
-        tx.set_operation_state(
-            branch.id, move("branch", branch.state, "AWAITING_VERIFICATION")
-        )
+        if not tx.set_operation_state(
+            branch.id,
+            branch.state,
+            move("branch", branch.state, "AWAITING_VERIFICATION"),
+        ):
+            raise ApiError("CONFLICT")
         tx.audit(
             EventType.VERIFICATION_METHOD_CHOSEN,
             replace(refs, verification_request_id=verification.id),
@@ -367,14 +391,17 @@ def decide_consent(
     late: ApiError | None = None
     result: DecisionResult | None = None
     with denials(ctx.repository) as denial, ctx.repository.transaction() as tx:
-        consent = tx.consent(request_id, lock=True)
+        consent = locked_consent(tx, request_id, ctx.now)
         if consent is None:
             raise ApiError("NOT_FOUND")
         if consent.state != "PENDING":
             raise ApiError("CONFLICT")
         verification = tx.verification_for(consent.id)
         if consent.expires_at <= ctx.now:
-            tx.set_consent_state(consent.id, move("consent", "PENDING", "EXPIRED"))
+            if not tx.set_consent_state(
+                consent.id, consent.state, move("consent", "PENDING", "EXPIRED")
+            ):
+                raise ApiError("CONFLICT")
             if verification is not None:
                 tx.set_verification_state(
                     verification.id, move("verification", verification.state, "EXPIRED")
@@ -408,9 +435,10 @@ def decide_consent(
             except KeyError:
                 raise ApiError("POLICY_DENIED") from None
             if current != consent.policy_version:
-                tx.set_consent_state(
-                    consent.id, move("consent", "PENDING", "SUPERSEDED")
-                )
+                if not tx.set_consent_state(
+                    consent.id, consent.state, move("consent", "PENDING", "SUPERSEDED")
+                ):
+                    raise ApiError("CONFLICT")
                 if verification is not None:
                     tx.set_verification_state(
                         verification.id,
@@ -481,7 +509,8 @@ def _commit_decision(
         except (VerifierError, KeyError):
             raise ApiError("INTERNAL_ERROR") from None
     target = move("consent", "PENDING", body.decision)
-    tx.set_consent_state(consent.id, target)
+    if not tx.set_consent_state(consent.id, consent.state, target):
+        raise ApiError("CONFLICT")
     tx.add_event(
         ConsentEventRecord(
             uuid4(),
@@ -509,9 +538,10 @@ def _commit_decision(
     )
     if challenge is None:
         return DecisionResult(request_id=consent.id, status=target)
-    tx.set_operation_state(
-        branch.id, move("branch", branch.state, "AWAITING_VERIFICATION")
-    )
+    if not tx.set_operation_state(
+        branch.id, branch.state, move("branch", branch.state, "AWAITING_VERIFICATION")
+    ):
+        raise ApiError("CONFLICT")
     tx.set_verification_state(
         verification.id,
         move("verification", verification.state, "AWAITING_PRESENTATION"),

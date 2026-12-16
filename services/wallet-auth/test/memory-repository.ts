@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { activeSession, approvalError } from "../src/policy.js";
+import { ACCOUNT_FAILURE_LIMIT } from "../src/repository.js";
 import type {
   Account,
   ApprovalEvent,
@@ -9,12 +10,40 @@ import type {
   Session,
 } from "../src/repository.js";
 
+interface SourceFailure {
+  accountId: string;
+  sourceHash: string;
+  failures: number;
+  nextAllowedAt: Date | null;
+}
+
 // Persistence substitute only: approval/session policy calls the real production guards.
 export function memoryRepository() {
   const accounts = new Map<string, Account>();
   const sessions = new Map<string, Session>();
   const requests = new Map<string, ApprovalRequest>();
   const events: ApprovalEvent[] = [];
+  const sourceFailures = new Map<string, SourceFailure>();
+  function recordSourceFailure(
+    accountId: string,
+    sourceHash: string,
+    now: Date,
+  ) {
+    const key = `${accountId}:${sourceHash}`;
+    const failures = (sourceFailures.get(key)?.failures ?? 0) + 1;
+    sourceFailures.set(key, {
+      accountId,
+      sourceHash,
+      failures,
+      nextAllowedAt:
+        failures >= 3
+          ? new Date(
+              now.getTime() +
+                Math.min(2 ** Math.min(failures - 3, 10), 900) * 1000,
+            )
+          : null,
+    });
+  }
   const repository: Repository = {
     migrate: () => Promise.resolve(),
     createAccount(profileId, passwordHash) {
@@ -40,7 +69,14 @@ export function memoryRepository() {
     findAccountById(id) {
       return Promise.resolve(structuredClone(accounts.get(id)));
     },
-    recordFailure(accountId, now) {
+    sourceAllowed(accountId, sourceHash, now) {
+      const next = sourceFailures.get(
+        `${accountId}:${sourceHash}`,
+      )?.nextAllowedAt;
+      return Promise.resolve(!next || next <= now);
+    },
+    recordFailure(accountId, sourceHash, now) {
+      recordSourceFailure(accountId, sourceHash, now);
       const account = accounts.get(accountId)!;
       if (!account.lockedUntil || account.lockedUntil <= now) {
         if (account.lockedUntil) {
@@ -48,9 +84,17 @@ export function memoryRepository() {
           account.lockedUntil = null;
         }
         account.failedAttempts += 1;
-        if (account.failedAttempts >= 5)
+        if (account.failedAttempts >= ACCOUNT_FAILURE_LIMIT)
           account.lockedUntil = new Date(now.getTime() + 900000);
       }
+      return Promise.resolve();
+    },
+    recordPairFailure(accountId, sourceHash, now) {
+      recordSourceFailure(accountId, sourceHash, now);
+      return Promise.resolve();
+    },
+    clearSource(accountId, sourceHash) {
+      sourceFailures.delete(`${accountId}:${sourceHash}`);
       return Promise.resolve();
     },
     createSession(accountId, tokenHash, now) {
@@ -113,5 +157,5 @@ export function memoryRepository() {
       return Promise.resolve({ ok: true, approvalEventId: id });
     },
   };
-  return { repository, accounts, sessions, requests, events };
+  return { repository, accounts, sessions, requests, events, sourceFailures };
 }

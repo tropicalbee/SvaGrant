@@ -200,6 +200,14 @@ export async function signIn(
     )
   ).body;
   const walletHeaders = { authorization: `Bearer ${string(session, "token")}` };
+  await call(
+    run,
+    `${profile} gateway reauthentication`,
+    walletAuth,
+    "/v1/sessions/reauth",
+    204,
+    { body: { password }, headers: walletHeaders },
+  );
   const assertion = (
     await call(
       run,

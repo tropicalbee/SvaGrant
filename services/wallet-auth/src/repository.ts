@@ -4,6 +4,8 @@ import type { Pool, QueryResultRow } from "pg";
 
 import { approvalError, type ApprovalResult } from "./policy.js";
 
+export const ACCOUNT_FAILURE_LIMIT = 20;
+
 export interface Account {
   id: string;
   profileId: string;
@@ -39,7 +41,22 @@ export interface Repository {
   ): Promise<Account | undefined>;
   findAccount(profileId: string): Promise<Account | undefined>;
   findAccountById(id: string): Promise<Account | undefined>;
-  recordFailure(accountId: string, now: Date): Promise<void>;
+  sourceAllowed(
+    accountId: string,
+    sourceHash: string,
+    now: Date,
+  ): Promise<boolean>;
+  recordFailure(
+    accountId: string,
+    sourceHash: string,
+    now: Date,
+  ): Promise<void>;
+  recordPairFailure(
+    accountId: string,
+    sourceHash: string,
+    now: Date,
+  ): Promise<void>;
+  clearSource(accountId: string, sourceHash: string): Promise<void>;
   createSession(
     accountId: string,
     tokenHash: string,
@@ -63,6 +80,15 @@ export interface Repository {
 const accountColumns = `id, profile_id AS "profileId", password_hash AS "passwordHash", failed_attempts AS "failedAttempts", locked_until AS "lockedUntil"`;
 const sessionColumns = `token_hash AS "tokenHash", account_id AS "accountId", expires_at AS "expiresAt", reauthenticated_at AS "reauthenticatedAt", revoked_at AS "revokedAt"`;
 const requestColumns = `id, subject_account_id AS "subjectAccountId", request_ref AS "requestRef", expires_at AS "expiresAt", decided_at AS "decidedAt"`;
+const sourceFailureUpsert = `INSERT INTO wallet_login_failures
+  (account_id, source_hash, failures, next_allowed_at) VALUES ($1, $2, 1, NULL)
+  ON CONFLICT (account_id, source_hash) DO UPDATE SET
+    failures = wallet_login_failures.failures + 1,
+    next_allowed_at = CASE WHEN wallet_login_failures.failures + 1 >= 3 THEN
+      $3::timestamptz + LEAST(
+        power(2, LEAST(wallet_login_failures.failures - 2, 10)), 900
+      ) * interval '1 second' ELSE NULL END
+  RETURNING account_id`;
 
 export function createPgRepository(pool: Pool): Repository {
   async function query<T extends QueryResultRow>(
@@ -81,6 +107,11 @@ export function createPgRepository(pool: Pool): Repository {
         id uuid PRIMARY KEY, profile_id text UNIQUE NOT NULL,
         password_hash text NOT NULL, failed_attempts integer NOT NULL DEFAULT 0,
         locked_until timestamptz
+      );
+      CREATE TABLE IF NOT EXISTS wallet_login_failures (
+        account_id uuid NOT NULL REFERENCES wallet_accounts(id),
+        source_hash text NOT NULL, failures integer NOT NULL,
+        next_allowed_at timestamptz, PRIMARY KEY (account_id, source_hash)
       );
       CREATE TABLE IF NOT EXISTS wallet_sessions (
         token_hash text PRIMARY KEY, account_id uuid NOT NULL REFERENCES wallet_accounts(id),
@@ -119,14 +150,36 @@ export function createPgRepository(pool: Pool): Repository {
         )
       ).rows[0];
     },
-    async recordFailure(accountId, now) {
+    async sourceAllowed(accountId, sourceHash, now) {
+      return (
+        await query<{ allowed: boolean }>(
+          `SELECT NOT EXISTS (
+            SELECT 1 FROM wallet_login_failures
+            WHERE account_id = $1 AND source_hash = $2 AND next_allowed_at > $3
+          ) AS allowed`,
+          [accountId, sourceHash, now],
+        )
+      ).rows[0]!.allowed;
+    },
+    async recordFailure(accountId, sourceHash, now) {
       await query(
-        `UPDATE wallet_accounts SET
-        failed_attempts = CASE WHEN locked_until <= $2 THEN 1 ELSE failed_attempts + 1 END,
-        locked_until = CASE WHEN locked_until <= $2 THEN NULL
-          WHEN failed_attempts + 1 >= 5 THEN $2::timestamptz + interval '15 minutes' ELSE NULL END
-        WHERE id = $1 AND (locked_until IS NULL OR locked_until <= $2)`,
-        [accountId, now],
+        `WITH pair_failure AS (${sourceFailureUpsert})
+        UPDATE wallet_accounts SET
+        failed_attempts = CASE WHEN locked_until <= $3 THEN 1 ELSE failed_attempts + 1 END,
+        locked_until = CASE WHEN locked_until <= $3 THEN NULL
+          WHEN failed_attempts + 1 >= $4 THEN $3::timestamptz + interval '15 minutes' ELSE NULL END
+        WHERE id IN (SELECT account_id FROM pair_failure)
+          AND (locked_until IS NULL OR locked_until <= $3)`,
+        [accountId, sourceHash, now, ACCOUNT_FAILURE_LIMIT],
+      );
+    },
+    async recordPairFailure(accountId, sourceHash, now) {
+      await query(sourceFailureUpsert, [accountId, sourceHash, now]);
+    },
+    async clearSource(accountId, sourceHash) {
+      await query(
+        "DELETE FROM wallet_login_failures WHERE account_id = $1 AND source_hash = $2",
+        [accountId, sourceHash],
       );
     },
     async createSession(accountId, tokenHash, now) {

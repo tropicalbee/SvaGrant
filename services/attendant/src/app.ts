@@ -1,3 +1,8 @@
+import {
+  verifyAuthorization,
+  signAttendantReceipt as signReceipt,
+  deriveSubjectRef,
+} from "@svagrant/service-kit";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Writable } from "node:stream";
 
@@ -5,11 +10,10 @@ import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { decodeJwt } from "jose";
 
 import { verifyPresentation } from "../../../packages/verifier-core/src/index.js";
-import { verifyAuthorization } from "./authorization.js";
+
 import { operation, type AttendantConfig } from "./config.js";
-import { signReceipt } from "./receipts.js";
+
 import type { Repository } from "./repository.js";
-import { deriveSubjectRef } from "./subject.js";
 
 export type { AttendantConfig } from "./config.js";
 

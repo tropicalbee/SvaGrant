@@ -1,4 +1,9 @@
 import {
+  verifyAuthorization,
+  signReceipt,
+  deriveSubjectRef,
+} from "@svagrant/service-kit";
+import {
   createHash,
   randomBytes,
   randomUUID,
@@ -10,12 +15,12 @@ import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { decodeJwt } from "jose";
 
 import { verifyPresentation } from "../../../packages/verifier-core/src/index.js";
-import { verifyAuthorization } from "./authorization.js";
+
 import type { HospitalConfig } from "./config.js";
-import { signReceipt } from "./receipts.js";
+
 import type { InputBinding, PrivateIntent, Repository } from "./repository.js";
-import { InvalidIntentError } from "./repository.js";
-import { deriveSubjectRef } from "./subject.js";
+import { InvalidIntentError, ReplayConflictError } from "./repository.js";
+
 import {
   createRequestIssuer,
   MemoryRequestStore,
@@ -850,10 +855,16 @@ export function buildHospitalApp(options: HospitalAppOptions) {
         authorization.idempotencyKey,
         authorization.workflowId,
       );
-      if (cached)
+      if (cached) {
+        if (
+          cached.receiptRef !== receipt.receiptRef ||
+          cached.serviceSubjectRef !== receipt.serviceSubjectRef
+        )
+          return fail(reply, 409, "CONFLICT");
         return cached.status === "SUCCEEDED"
           ? { status: "SUCCEEDED", service_result_ref: cached.serviceResultRef }
           : { status: "FAILED", code: cached.code };
+      }
       const latest = await repository.latestIntent(authorization.workflowId);
       if (
         !latest ||
@@ -875,6 +886,8 @@ export function buildHospitalApp(options: HospitalAppOptions) {
           ? { status: "SUCCEEDED", service_result_ref: record.serviceResultRef }
           : { status: "FAILED", code: record.code };
       } catch (error) {
+        if (error instanceof ReplayConflictError)
+          return fail(reply, 409, "CONFLICT");
         if (error instanceof InvalidIntentError)
           return fail(reply, 403, "INVALID_AUTHORIZATION");
         throw error;

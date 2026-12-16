@@ -59,8 +59,12 @@ class Transaction(AuditTransaction, Protocol):
     def save_invitation(self, invitation: InvitationRecord) -> None: ...
     def set_workflow_state(self, workflow_id: UUID, state: str) -> None: ...
     def set_grant_state(
-        self, grant_id: UUID, state: str, revoked_at: datetime | None = None
-    ) -> None: ...
+        self,
+        grant_id: UUID,
+        expected_state: str,
+        state: str,
+        revoked_at: datetime | None = None,
+    ) -> bool: ...
 
 
 class DelegationRepository(Protocol):
@@ -447,15 +451,26 @@ class SqlTransaction:
         )
 
     def set_grant_state(
-        self, grant_id: UUID, state: str, revoked_at: datetime | None = None
-    ) -> None:
+        self,
+        grant_id: UUID,
+        expected_state: str,
+        state: str,
+        revoked_at: datetime | None = None,
+    ) -> bool:
         values: dict[str, object] = {"state": state}
         if revoked_at is not None:
             values["revoked_at"] = revoked_at
-        self.db.execute(
-            update(DelegationGrant)
-            .where(DelegationGrant.id == grant_id)
-            .values(**values)
+        return (
+            self.db.scalar(
+                update(DelegationGrant)
+                .where(
+                    DelegationGrant.id == grant_id,
+                    DelegationGrant.state == expected_state,
+                )
+                .values(**values)
+                .returning(DelegationGrant.id)
+            )
+            is not None
         )
 
 

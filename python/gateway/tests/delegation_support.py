@@ -89,6 +89,8 @@ class MemoryTransaction:
     def workflow(
         self, workflow_id: UUID, *, lock: bool = False
     ) -> WorkflowRecord | None:
+        if lock:
+            self.store.locked_rows.append(("workflow", workflow_id))
         return self.store.workflows.get(workflow_id)
 
     def operations(self, workflow_id: UUID) -> list[OperationRecord]:
@@ -102,6 +104,8 @@ class MemoryTransaction:
         return frozenset(item.subject_ref for item in self.operations(workflow_id))
 
     def grant(self, grant_id: UUID, *, lock: bool = False) -> GrantRecord | None:
+        if lock:
+            self.store.locked_rows.append(("grant", grant_id))
         return self.store.grants.get(grant_id)
 
     def open_grants(self, workflow_id: UUID, operation: str) -> list[GrantRecord]:
@@ -171,13 +175,21 @@ class MemoryTransaction:
         )
 
     def set_grant_state(
-        self, grant_id: UUID, state: str, revoked_at: datetime | None = None
-    ) -> None:
+        self,
+        grant_id: UUID,
+        expected_state: str,
+        state: str,
+        revoked_at: datetime | None = None,
+    ) -> bool:
+        current = self.store.grants.get(grant_id)
+        if current is None or current.state != expected_state:
+            return False
         self.store.grants[grant_id] = replace(
             self.store.grants[grant_id],
             state=state,
             revoked_at=revoked_at or self.store.grants[grant_id].revoked_at,
         )
+        return True
 
 
 class MemoryDelegationRepository:
@@ -189,6 +201,7 @@ class MemoryDelegationRepository:
         self.invitations: dict[UUID, InvitationRecord] = {}
         self.audit_events = []
         self.audit_service_ids = {}
+        self.locked_rows: list[tuple[str, UUID]] = []
         self.lock = RLock()
         self.closed = False
 
@@ -282,7 +295,11 @@ class DelegationFixture:
     def login(self, client, citizen: Citizen) -> dict:
         response = client.post(
             "/api/v1/citizen-sessions",
-            json={"assertion": self.auth.assertion(sub=str(citizen.wallet_account))},
+            json={
+                "assertion": self.auth.assertion(
+                    sub=str(citizen.wallet_account), auth_time=int(self.now.timestamp())
+                )
+            },
         )
         assert response.status_code == 201
         return {"X-CSRF-Token": response.json()["csrf_token"]}

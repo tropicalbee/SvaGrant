@@ -36,7 +36,12 @@ class ConsentTransaction(AuditTransaction, Protocol):
     def participant_refs(self, workflow_id: UUID) -> frozenset[UUID]: ...
     def open_grants(self, workflow_id: UUID, operation: str) -> list[GrantRecord]: ...
     def grant(self, grant_id: UUID, *, lock: bool = False) -> GrantRecord | None: ...
-    def set_operation_state(self, operation_id: UUID, state: str) -> None: ...
+    def operation(
+        self, operation_ref: UUID, *, lock: bool = False
+    ) -> OperationRecord | None: ...
+    def set_operation_state(
+        self, operation_id: UUID, expected_state: str, state: str
+    ) -> bool: ...
     def consent(
         self, consent_id: UUID, *, lock: bool = False
     ) -> ConsentRecord | None: ...
@@ -47,7 +52,9 @@ class ConsentTransaction(AuditTransaction, Protocol):
     def add_consent(
         self, consent: ConsentRecord, verification: VerificationRecord
     ) -> None: ...
-    def set_consent_state(self, consent_id: UUID, state: str) -> None: ...
+    def set_consent_state(
+        self, consent_id: UUID, expected_state: str, state: str
+    ) -> bool: ...
     def verification_for(self, consent_id: UUID) -> VerificationRecord | None: ...
     def set_verification_method(self, verification_id: UUID, method: str) -> None: ...
     def set_verification_state(
@@ -63,11 +70,41 @@ class ConsentRepository(Protocol):
 
 
 class SqlConsentTransaction(SqlTransaction):
-    def set_operation_state(self, operation_id: UUID, state: str) -> None:
-        self.db.execute(
-            update(WorkflowOperation)
-            .where(WorkflowOperation.id == operation_id)
-            .values(state=state)
+    # Lock order: workflow, then branch, then grant, then consent.
+    def operation(
+        self, operation_ref: UUID, *, lock: bool = False
+    ) -> OperationRecord | None:
+        query = select(WorkflowOperation).where(WorkflowOperation.id == operation_ref)
+        if lock:
+            query = query.with_for_update().execution_options(populate_existing=True)
+        row = self.db.scalar(query)
+        return (
+            next(
+                (
+                    op
+                    for op in self.operations(row.workflow_id)
+                    if op.id == operation_ref
+                ),
+                None,
+            )
+            if row
+            else None
+        )
+
+    def set_operation_state(
+        self, operation_id: UUID, expected_state: str, state: str
+    ) -> bool:
+        return (
+            self.db.scalar(
+                update(WorkflowOperation)
+                .where(
+                    WorkflowOperation.id == operation_id,
+                    WorkflowOperation.state == expected_state,
+                )
+                .values(state=state)
+                .returning(WorkflowOperation.id)
+            )
+            is not None
         )
 
     def _record(self, row: ConsentRequest) -> ConsentRecord:
@@ -106,7 +143,9 @@ class SqlConsentTransaction(SqlTransaction):
 
     def consent(self, consent_id: UUID, *, lock: bool = False) -> ConsentRecord | None:
         query = select(ConsentRequest).where(ConsentRequest.id == consent_id)
-        row = self.db.scalar(query.with_for_update() if lock else query)
+        if lock:
+            query = query.with_for_update().execution_options(populate_existing=True)
+        row = self.db.scalar(query)
         return self._record(row) if row else None
 
     def consents_for_operation(self, operation_ref: UUID) -> list[ConsentRecord]:
@@ -175,11 +214,20 @@ class SqlConsentTransaction(SqlTransaction):
         )
         self.db.flush()
 
-    def set_consent_state(self, consent_id: UUID, state: str) -> None:
-        self.db.execute(
-            update(ConsentRequest)
-            .where(ConsentRequest.id == consent_id)
-            .values(state=state)
+    def set_consent_state(
+        self, consent_id: UUID, expected_state: str, state: str
+    ) -> bool:
+        return (
+            self.db.scalar(
+                update(ConsentRequest)
+                .where(
+                    ConsentRequest.id == consent_id,
+                    ConsentRequest.state == expected_state,
+                )
+                .values(state=state)
+                .returning(ConsentRequest.id)
+            )
+            is not None
         )
 
     def verification_for(self, consent_id: UUID) -> VerificationRecord | None:

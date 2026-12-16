@@ -128,6 +128,7 @@ FORBIDDEN = re.compile(
 ALLOWED_NAMES = {"token_sha256", "idempotency_key"}
 # Columns added to an existing table by a later migration (ADR-030).
 ALTERED = {
+    "citizen_sessions": {"reauthenticated_at"},
     "audit_events": {"chain_seq", "prev_sha256", "row_sha256"},
     "invitations": {"service_ref", "operation", "appointment_ref"},
     "verification_requests": {"verification_method"},
