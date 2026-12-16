@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { Writable } from "node:stream";
 
 import Fastify, {
@@ -9,7 +9,11 @@ import Fastify, {
 
 import { SignJWT } from "jose";
 
-import type { GatewayConfig, IssuerConfig } from "./config.js";
+import {
+  loadSourceKey,
+  type GatewayConfig,
+  type IssuerConfig,
+} from "./config.js";
 import { createIssuerClient } from "./issuer.js";
 import {
   createGatewayClient,
@@ -24,6 +28,8 @@ export type { GatewayConfig } from "./config.js";
 
 export const tokenHash = (token: string): string =>
   createHash("sha256").update(token).digest("hex");
+const hashSource = (key: string, source: string): string =>
+  createHmac("sha256", key).update(source).digest("hex");
 const emptyObject = {
   type: "object",
   additionalProperties: false,
@@ -84,12 +90,16 @@ function optionalEmptyBody(
 
 export function buildWalletAuthApp(options: {
   repository: Repository;
+  sourceKey: string;
   now?: () => Date;
   logStream?: Writable;
   gateway?: GatewayConfig;
   issuer?: IssuerConfig;
 }) {
   const { repository } = options;
+  const sourceKey = loadSourceKey({
+    SVAGRANT_WALLET_SOURCE_KEY: options.sourceKey,
+  });
   const passwordChecks = new Map<string, true>();
   const app = Fastify({
     bodyLimit: 1024,
@@ -171,7 +181,7 @@ export function buildWalletAuthApp(options: {
     async (request, reply) => {
       const now = clock();
       const account = await repository.findAccount(request.body.profileId);
-      const sourceHash = tokenHash(request.ip);
+      const sourceHash = hashSource(sourceKey, request.ip);
       const pair = account ? `${account.id}:${sourceHash}` : undefined;
       if (pair && passwordChecks.has(pair)) {
         await repository.recordPairFailure(account!.id, sourceHash, now);
@@ -236,7 +246,7 @@ export function buildWalletAuthApp(options: {
       if (!activeSession(session, now))
         return reply.code(401).send({ error: "SESSION_INVALID" });
       const account = await repository.findAccountById(session.accountId);
-      const sourceHash = tokenHash(request.ip);
+      const sourceHash = hashSource(sourceKey, request.ip);
       const pair = account ? `${account.id}:${sourceHash}` : undefined;
       if (pair && passwordChecks.has(pair)) {
         await repository.recordPairFailure(account!.id, sourceHash, now);
@@ -470,7 +480,16 @@ export function buildWalletAuthApp(options: {
         const context = await sessionAccount(request);
         if (!context) return invalidSession(reply);
         const iat = Math.floor(context.now.getTime() / 1000);
-        const assertion = await new SignJWT({})
+        const assertion = await new SignJWT(
+          context.session.reauthenticatedAt &&
+            freshReauth(context.session, context.now)
+            ? {
+                auth_time: Math.floor(
+                  context.session.reauthenticatedAt.getTime() / 1000,
+                ),
+              }
+            : {},
+        )
           .setProtectedHeader({ alg: "ES256", kid: config.kid })
           .setIssuer("wallet-auth")
           .setAudience("svagrant-gateway")

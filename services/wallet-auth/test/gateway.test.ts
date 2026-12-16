@@ -104,6 +104,7 @@ afterEach(async () => {
 function build(overrides: Partial<GatewayConfig> = {}) {
   return buildWalletAuthApp({
     repository: memory.repository,
+    sourceKey: "TEST_PRIVATE_GATEWAY_SOURCE_KEY_8D31",
     now: () => now,
     logStream: new Writable({
       write(chunk: Buffer, _encoding, callback) {
@@ -149,6 +150,52 @@ const assertion = (token?: string) =>
     url: "/v1/gateway-assertions",
     headers: token ? auth(token) : {},
   });
+
+test("REAUTH-01 CONS-05 assertion carries the reauthentication second", async () => {
+  const token = await login();
+  await reauth(token);
+  const expected = Math.floor(now.getTime() / 1000);
+  now = new Date(now.getTime() + 1000);
+  const response = await assertion(token);
+  expect(response.statusCode).toBe(200);
+  const { payload } = await jwtVerify(
+    response.json<{ assertion: string }>().assertion,
+    publicKey,
+    {
+      algorithms: ["ES256"],
+      issuer: "wallet-auth",
+      audience: "svagrant-gateway",
+      currentDate: now,
+    },
+  );
+  expect(payload.auth_time).toBe(expected);
+});
+
+test.each([300000, 301000])(
+  "REAUTH-02 CONS-05 assertion reflects reauth freshness at %i ms",
+  async (age) => {
+    const token = await login();
+    await reauth(token);
+    const expected = Math.floor(now.getTime() / 1000);
+    now = new Date(now.getTime() + age);
+    const response = await assertion(token);
+    expect(response.statusCode).toBe(200);
+    const { payload } = await jwtVerify(
+      response.json<{ assertion: string }>().assertion,
+      publicKey,
+      {
+        algorithms: ["ES256"],
+        issuer: "wallet-auth",
+        audience: "svagrant-gateway",
+        currentDate: now,
+      },
+    );
+    expect(payload.sub).toBe(await accountOf("meera"));
+    expect(payload.exp! - payload.iat!).toBe(60);
+    if (age === 300000) expect(payload.auth_time).toBe(expected);
+    else expect(payload).not.toHaveProperty("auth_time");
+  },
+);
 
 test("CONS-04: the assertion verifies with the public key and has exactly the contract claims", async () => {
   const token = await login();

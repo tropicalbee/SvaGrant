@@ -49,6 +49,7 @@ export async function setup(
   await mkdir(keys, { recursive: true, mode: 0o700 });
   const env: Record<string, string> = {};
   env.SVAGRANT_ISSUER_OFFER_SECRET = randomBytes(32).toString("base64url");
+  env.SVAGRANT_WALLET_SOURCE_KEY = randomBytes(32).toString("base64url");
   const token = (name: string, prefix: string, hash: string) => {
     const value = prefix + randomBytes(32).toString("base64url");
     env[name] = value;

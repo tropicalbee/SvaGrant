@@ -1,10 +1,11 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import { Writable } from "node:stream";
 
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
 import { buildWalletAuthApp, tokenHash } from "../src/app.js";
 import { createApprovalRequest } from "../src/approvals.js";
+import { loadSourceKey } from "../src/config.js";
 import { hashPassword } from "../src/passwords.js";
 import * as passwordFunctions from "../src/passwords.js";
 import { seedAccount } from "../src/seed.js";
@@ -14,8 +15,9 @@ const passwords = {
   meera: "TEST_PRIVATE_MEERA_PASSWORD_52A0",
   tara: "TEST_PRIVATE_TARA_PASSWORD_83B1",
 };
+const sourceKey = "TEST_PRIVATE_WALLET_SOURCE_KEY_9F2C";
 const sourceDigest = (source: string) =>
-  createHash("sha256").update(source).digest("hex");
+  createHmac("sha256", sourceKey).update(source).digest("hex");
 let hashes: Record<"meera" | "tara", string>;
 let memory: ReturnType<typeof memoryRepository>;
 let app: ReturnType<typeof buildWalletAuthApp>;
@@ -36,6 +38,7 @@ beforeEach(async () => {
   logs = [];
   app = buildWalletAuthApp({
     repository: memory.repository,
+    sourceKey,
     now: () => now,
     logStream: new Writable({
       write(chunk: Buffer, _encoding, callback) {
@@ -653,6 +656,96 @@ test.each(["login", "reauth"] as const)(
     } finally {
       check.mockRestore();
     }
+  },
+);
+
+test("WAL-HMAC-01 PRIV-01 source rows store HMAC rather than a plain IP digest", async () => {
+  const ip = "203.0.113.7";
+  expect((await sourceLogin(ip)).statusCode).toBe(401);
+  expect(memory.sourceFailures.size).toBe(1);
+  const row = [...memory.sourceFailures.values()][0]!;
+  expect(row.sourceHash).toBe(
+    createHmac("sha256", sourceKey).update(ip).digest("hex"),
+  );
+  expect(row.sourceHash).not.toBe(
+    createHash("sha256").update(ip).digest("hex"),
+  );
+  const stored = JSON.stringify([...memory.sourceFailures]);
+  expect(stored).not.toContain(ip);
+  expect(stored).not.toContain(sourceKey);
+  expect(logs.join("")).not.toContain(ip);
+  expect(logs.join("")).not.toContain(sourceKey);
+});
+
+test("WAL-HMAC-05 PRIV-01 reauth stores the keyed source hash", async () => {
+  const token = await login();
+  const ip = "203.0.113.7";
+  const logStart = logs.length;
+  const response = await app.inject({
+    method: "POST",
+    url: "/v1/sessions/reauth",
+    remoteAddress: ip,
+    headers: auth(token),
+    payload: { password: "TEST_PRIVATE_WRONG_REAUTH_PASSWORD" },
+  });
+  expect(response.statusCode).toBe(401);
+  expect(memory.sourceFailures.size).toBe(1);
+  const row = [...memory.sourceFailures.values()][0]!;
+  expect(row.sourceHash).toBe(
+    createHmac("sha256", sourceKey).update(ip).digest("hex"),
+  );
+  expect(row.sourceHash).not.toBe(
+    createHash("sha256").update(ip).digest("hex"),
+  );
+  const requestLogs = logs.slice(logStart).join("");
+  expect(requestLogs.length).toBeGreaterThan(0);
+  expect(requestLogs).not.toContain(ip);
+  expect(requestLogs).not.toContain(sourceKey);
+});
+
+test("WAL-HMAC-02 PRIV-01 distinct app keys isolate hashes for the same source", async () => {
+  const ip = "203.0.113.7";
+  const otherKey = sourceKey + "_SECOND";
+  const other = buildWalletAuthApp({
+    repository: memory.repository,
+    sourceKey: otherKey,
+    now: () => now,
+    logStream: new Writable({
+      write(_chunk, _encoding, done) {
+        done();
+      },
+    }),
+  });
+  try {
+    expect((await sourceLogin(ip)).statusCode).toBe(401);
+    const response = await other.inject({
+      method: "POST",
+      url: "/v1/sessions",
+      remoteAddress: ip,
+      payload: { profileId: "meera", password: "wrong" },
+    });
+    expect(response.statusCode).toBe(401);
+    const hashes = [...memory.sourceFailures.values()].map(
+      (row) => row.sourceHash,
+    );
+    expect(hashes).toEqual([
+      createHmac("sha256", sourceKey).update(ip).digest("hex"),
+      createHmac("sha256", otherKey).update(ip).digest("hex"),
+    ]);
+    expect(new Set(hashes).size).toBe(2);
+  } finally {
+    await other.close();
+  }
+});
+
+test.each([undefined, "", "x".repeat(31)])(
+  "WAL-HMAC-03 PRIV-01 missing or short source key fails config (%s)",
+  (value) => {
+    expect(() => loadSourceKey({ SVAGRANT_WALLET_SOURCE_KEY: value })).toThrow(
+      "Invalid wallet-auth source configuration",
+    );
+    const valid = "x".repeat(32);
+    expect(loadSourceKey({ SVAGRANT_WALLET_SOURCE_KEY: valid })).toBe(valid);
   },
 );
 

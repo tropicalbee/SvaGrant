@@ -17,6 +17,7 @@ const source = {
   SVAGRANT_ISSUER_PROFILES_FILE: "issuer-profile",
   SVAGRANT_ISSUER_URL: "issuer-url",
   SVAGRANT_ISSUER_OFFER_SECRET: "TEST_PRIVATE_issuer_offer_secret",
+  SVAGRANT_WALLET_SOURCE_KEY: "TEST_PRIVATE_wallet_source_key_83F1",
   SVAGRANT_HOSPITAL_URL: "hospital-url",
   SVAGRANT_HOSPITAL_SERVICE_TOKEN: "hospital-token",
   SVAGRANT_WALLET_SERVICE_TOKEN: "TEST_PRIVATE_wallet_token",
@@ -40,6 +41,24 @@ test("ISS-AUTH-31_PRIV-01_offer_secret_reaches_only_issuer_and_wallet_auth", () 
       );
       expect(env.SVAGRANT_ISSUER_URL).toBe(source.SVAGRANT_ISSUER_URL);
     } else expect(env).not.toHaveProperty("SVAGRANT_ISSUER_OFFER_SECRET");
+  }
+});
+
+test("WAL-HMAC-04 PRIV-01 source key reaches only wallet-auth", () => {
+  for (const service of [
+    "issuer",
+    "wallet-auth",
+    "gateway",
+    "hospital",
+    "attendant",
+    "gateway-seed",
+  ] as const) {
+    const env = childEnvironment(service, source);
+    if (service === "wallet-auth")
+      expect(env.SVAGRANT_WALLET_SOURCE_KEY).toBe(
+        source.SVAGRANT_WALLET_SOURCE_KEY,
+      );
+    else expect(env).not.toHaveProperty("SVAGRANT_WALLET_SOURCE_KEY");
   }
 });
 

@@ -16,6 +16,10 @@ test("ISS-AUTH-32_PRIV-01 setup emits complete private configuration without pri
     expect(env[match[1]!], match[1]).toBeTruthy();
   }
   expect(env.SVAGRANT_ISSUER_OFFER_SECRET).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  expect(env.SVAGRANT_WALLET_SOURCE_KEY).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  expect(env.SVAGRANT_WALLET_SOURCE_KEY).not.toBe(
+    env.SVAGRANT_ISSUER_OFFER_SECRET,
+  );
   for (const [name, prefix] of [
     ["SVAGRANT_AGENT_TOKEN", "sga_"],
     ["SVAGRANT_WALLET_SERVICE_TOKEN", "sgw_"],
