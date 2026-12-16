@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { expect, test } from "vitest";
 import { scanAgentRuns } from "../agent-leak.mts";
+import { profileClaims } from "../family.mts";
 import { scanRows, scanTranscript } from "../leak.mts";
 import {
   DEPARTMENT_MARKER,
@@ -37,6 +38,23 @@ const record = (): PrivateRecord => ({
 const agentBody = (value: unknown) => [
   { body: JSON.stringify({ result: value }), headers: {} },
 ];
+
+test("PRIV-01_credential_type_is_not_a_private_value", async () => {
+  const profiles = JSON.parse(
+    await readFile(
+      new URL("../../../fixtures/identities.json", import.meta.url),
+      "utf8",
+    ),
+  ) as Record<string, { credential_type: string; date_of_birth: string }>;
+  for (const who of ["meera", "tara"]) {
+    const profile = profiles[who]!;
+    expect(profile.credential_type).toBe("demo.identity.v1");
+    expect(profile.date_of_birth).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    const claims = profileClaims(profiles, who);
+    expect(claims).not.toContain(profile.credential_type);
+    expect(claims).toContain(profile.date_of_birth);
+  }
+});
 
 test("PRIV-10_attendant_record_has_no_medical_detail", () => {
   const forbidden = attendantForbidden(record());
