@@ -32,6 +32,15 @@ export interface OperationRecord {
   code: string | null;
   serviceResultRef: string | null;
 }
+export interface BookingRecord extends OperationRecord {
+  receiptRef: string;
+  serviceSubjectRef: string;
+}
+export class ReplayConflictError extends Error {
+  constructor() {
+    super("Hospital replay conflicts with stored booking");
+  }
+}
 export interface BookingInput {
   idempotencyKey: string;
   receiptRef: string;
@@ -81,7 +90,7 @@ export interface Repository {
   findOperation(
     idempotencyKey: string,
     workflowId?: string,
-  ): Promise<OperationRecord | undefined>;
+  ): Promise<BookingRecord | undefined>;
   saveInput(binding: InputBinding): Promise<void>;
   findInput(hash: string): Promise<InputBinding | undefined>;
   availableSlots(slots: string[]): Promise<string[]>;
@@ -97,6 +106,7 @@ export interface Repository {
 const bindingColumns = `challenge_ref AS "challengeRef", nonce_sha256 AS "nonceSha256", consent_request_id AS "consentRequestId", verification_request_id AS "verificationRequestId", workflow_id AS "workflowId", operation, policy_version AS "policyVersion", required_claims AS "requiredClaims", verification_method AS "verificationMethod", state_sha256 AS "stateSha256"`;
 const receiptColumns = `receipt_ref AS "receiptRef", service_subject_ref AS "serviceSubjectRef", workflow_id AS "workflowId", operation, result`;
 const operationColumns = `idempotency_key AS "idempotencyKey", status, code, service_result_ref AS "serviceResultRef"`;
+const bookingColumns = `${operationColumns}, receipt_ref AS "receiptRef", service_subject_ref AS "serviceSubjectRef"`;
 const intentColumns = `intent_ref AS "intentRef", version, workflow_id AS "workflowId", department, slot, reason, synced_at AS "syncedAt", locked_at AS "lockedAt"`;
 
 export function createPgRepository(pool: Pool): Repository {
@@ -384,6 +394,7 @@ export function createPgRepository(pool: Pool): Repository {
     async book(input) {
       const client = await pool.connect();
       let invalidIntent = false;
+      let replayConflict = false;
       try {
         await client.query("BEGIN");
         await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
@@ -394,14 +405,26 @@ export function createPgRepository(pool: Pool): Repository {
           "SELECT pg_advisory_xact_lock(hashtext('hospital_bookings'))",
         );
         const existing = (
-          await client.query<OperationRecord>(
-            `SELECT ${operationColumns} FROM hospital_bookings WHERE idempotency_key = $1 AND workflow_id = $2`,
+          await client.query<BookingRecord>(
+            `SELECT ${bookingColumns} FROM hospital_bookings WHERE idempotency_key = $1 AND workflow_id = $2`,
             [input.idempotencyKey, input.workflowId],
           )
         ).rows[0];
         if (existing) {
+          if (
+            existing.receiptRef !== input.receiptRef ||
+            existing.serviceSubjectRef !== input.serviceSubjectRef
+          ) {
+            replayConflict = true;
+            throw new ReplayConflictError();
+          }
           await client.query("COMMIT");
-          return existing;
+          return {
+            idempotencyKey: existing.idempotencyKey,
+            status: existing.status,
+            code: existing.code,
+            serviceResultRef: existing.serviceResultRef,
+          };
         }
         const intent = (
           await client.query<PrivateIntent>(
@@ -464,6 +487,7 @@ export function createPgRepository(pool: Pool): Repository {
         return record;
       } catch {
         await client.query("ROLLBACK").catch(() => undefined);
+        if (replayConflict) throw new ReplayConflictError();
         if (invalidIntent) throw new InvalidIntentError();
         throw new Error("Hospital storage operation failed");
       } finally {
@@ -472,8 +496,8 @@ export function createPgRepository(pool: Pool): Repository {
     },
     async findOperation(idempotencyKey, workflowId) {
       return (
-        await query<OperationRecord>(
-          `SELECT ${operationColumns} FROM hospital_bookings WHERE idempotency_key = $1 AND ($2::uuid IS NULL OR workflow_id = $2)`,
+        await query<BookingRecord>(
+          `SELECT ${bookingColumns} FROM hospital_bookings WHERE idempotency_key = $1 AND ($2::uuid IS NULL OR workflow_id = $2)`,
           [idempotencyKey, workflowId ?? null],
         )
       ).rows[0];

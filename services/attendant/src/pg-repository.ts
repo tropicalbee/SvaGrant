@@ -5,15 +5,15 @@ import type {
   IssuedReceipt,
   OperationRecord,
   Repository,
-} from "../../services/attendant/src/repository.js";
+} from "./repository.js";
 
-// Development-host storage for the attendant. It holds exactly what the Repository
+// PostgreSQL storage for the attendant. It holds exactly what the Repository
 // contract names: references, never a claim value and never booking detail (PRIV-10).
 const bindingColumns = `challenge_ref AS "challengeRef", nonce_sha256 AS "nonceSha256", consent_request_id AS "consentRequestId", verification_request_id AS "verificationRequestId", workflow_id AS "workflowId", operation, policy_version AS "policyVersion", required_claims AS "requiredClaims"`;
 const receiptColumns = `receipt_ref AS "receiptRef", service_subject_ref AS "serviceSubjectRef", workflow_id AS "workflowId", operation, result`;
 const operationColumns = `idempotency_key AS "idempotencyKey", status, code, service_result_ref AS "serviceResultRef"`;
 
-export function createAttendantRepository(pool: Pool): Repository {
+export function createPgRepository(pool: Pool): Repository {
   async function query<T extends QueryResultRow>(
     sql: string,
     values: unknown[] = [],

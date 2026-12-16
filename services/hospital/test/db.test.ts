@@ -5,6 +5,7 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 
 import {
   createPgRepository,
+  ReplayConflictError,
   type IssuedReceipt,
   type Repository,
 } from "../src/repository.js";
@@ -181,12 +182,38 @@ test("AUTH-05: the same idempotency key books one slot and returns the stored re
   const second = await repository.book(await input(issued, slots[0]!, key));
   expect(first.status).toBe("SUCCEEDED");
   expect(second).toEqual(first);
-  expect(await repository.findOperation(key)).toEqual(first);
+  expect(await repository.findOperation(key)).toEqual({
+    ...first,
+    receiptRef: issued.receiptRef,
+    serviceSubjectRef: issued.serviceSubjectRef,
+  });
   const rows = await pool.query(
     "SELECT 1 FROM hospital_bookings WHERE idempotency_key = $1",
     [key],
   );
   expect(rows.rowCount).toBe(1);
+});
+
+test("HOSP-IDEM-04 AUTH-05 PostgreSQL refuses a changed receipt without a write", async () => {
+  const issued = await receipt();
+  const prepared = await input(issued, freshSlots(1)[0]!);
+  const first = await repository.book(prepared);
+  const before = await pool.query(
+    "SELECT * FROM hospital_bookings WHERE idempotency_key = $1",
+    [prepared.idempotencyKey],
+  );
+  const replacement = { ...issued, receiptRef: randomUUID() };
+  await repository.recordReceipt(replacement);
+  await expect(
+    repository.book({ ...prepared, receiptRef: replacement.receiptRef }),
+  ).rejects.toBeInstanceOf(ReplayConflictError);
+  const after = await pool.query(
+    "SELECT * FROM hospital_bookings WHERE idempotency_key = $1",
+    [prepared.idempotencyKey],
+  );
+  expect(after.rows).toEqual(before.rows);
+  expect(after.rowCount).toBe(1);
+  expect(await repository.book(prepared)).toEqual(first);
 });
 
 test("AUTH-12: concurrent calls with one key give one booking", async () => {
@@ -244,7 +271,11 @@ test("a full day gives SLOT_UNAVAILABLE and the failure is stored for its key", 
     code: "SLOT_UNAVAILABLE",
     serviceResultRef: null,
   });
-  expect(await repository.findOperation(key)).toEqual(failed);
+  expect(await repository.findOperation(key)).toEqual({
+    ...failed,
+    receiptRef: issued.receiptRef,
+    serviceSubjectRef: issued.serviceSubjectRef,
+  });
   expect(await repository.findOperation(randomUUID())).toBeUndefined();
 });
 
@@ -349,10 +380,9 @@ test("AGENT-08: a failed SQL booking stays replayable and permits a new version"
     replacement = freshSlots(1)[0]!;
   const first = await receipt(),
     second = await receipt();
-  expect((await repository.book(await input(first, slot))).status).toBe(
-    "SUCCEEDED",
-  );
+  const firstInput = await input(first, slot);
   const failedInput = await input(second, slot);
+  expect((await repository.book(firstInput)).status).toBe("SUCCEEDED");
   const failed = await repository.book(failedInput);
   expect(failed.status).toBe("FAILED");
   expect(

@@ -10,7 +10,7 @@ import {
   serviceId,
   type AttendantConfig,
 } from "../../services/attendant/src/config.js";
-import { createAttendantRepository } from "./attendant-repository.mts";
+import { createPgRepository } from "../../services/attendant/src/index.js";
 
 // Development host for the attendant: reads its own settings only, the way the
 // hospital's host does. The service source itself stays free of process wiring.
@@ -89,7 +89,7 @@ const config = await loadConfig();
 const pool = new pg.Pool({
   connectionString: setting("DATABASE_URL_ATTENDANT"),
 });
-const repository = createAttendantRepository(pool);
+const repository = createPgRepository(pool);
 const challenges = createChallengeStore(pool, {
   verifierId: config.verifierId,
   ttlSeconds: 300,

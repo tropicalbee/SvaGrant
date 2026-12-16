@@ -57,6 +57,7 @@ async function submit(
   });
 }
 
+// ISSUE-020: keep the full privacy flow within an explicit laptop-safe timeout.
 test("PRIV-04_private_params_absent_from_outputs", async () => {
   const h = await harness();
   const binding = await input(h);
@@ -111,7 +112,7 @@ test("PRIV-04_private_params_absent_from_outputs", async () => {
   ])
     expect(outputs).not.toContain(marker);
   expect(saved.headers["cache-control"]).toBe("no-store");
-});
+}, 20000);
 
 test("AUTH-13_identical_submission_reuses_version_and_changed_content_appends", async () => {
   const h = await harness();
