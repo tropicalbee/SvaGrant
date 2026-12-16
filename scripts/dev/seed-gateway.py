@@ -3,8 +3,12 @@
 import json
 import os
 import sys
+from pathlib import Path
 from uuid import UUID, uuid4
 
+from alembic import command
+from alembic.config import Config
+from alembic.util.exc import CommandError
 from sqlalchemy import create_engine, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -12,8 +16,13 @@ from svagrant_gateway.db.models import Agent, User
 
 
 def main() -> None:
+    database_url = os.environ["DATABASE_URL_GATEWAY"]
     data = json.load(sys.stdin)
-    engine = create_engine(os.environ["DATABASE_URL_GATEWAY"], hide_parameters=True)
+    command.upgrade(
+        Config(str(Path(__file__).resolve().parents[2] / "python/gateway/alembic.ini")),
+        "head",
+    )
+    engine = create_engine(database_url, hide_parameters=True)
     try:
         with Session(engine) as session, session.begin():
             account = UUID(data["account_ref"])
@@ -39,6 +48,6 @@ def main() -> None:
 if __name__ == "__main__":
     try:
         main()
-    except (SQLAlchemyError, OSError, ValueError, KeyError):
+    except (SQLAlchemyError, OSError, ValueError, KeyError, CommandError):
         print("Gateway seed failed", file=sys.stderr)
         sys.exit(1)
