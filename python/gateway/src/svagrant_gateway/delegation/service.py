@@ -163,7 +163,8 @@ def decide_grant(
                 tx.set_workflow_state(
                     workflow.id, move("workflow", workflow.state, "ACTIVE")
                 )
-            tx.set_grant_state(grant.id, target)
+            if not tx.set_grant_state(grant.id, grant.state, target):
+                raise ApiError("CONFLICT")
             tx.audit(
                 EventType.DELEGATION_APPROVED,
                 refs,
@@ -171,13 +172,15 @@ def decide_grant(
             return grant_response(replace(grant, state=target), target)
         if action == "reject":
             target = move("grant", status, "CANCELLED")
-            tx.set_grant_state(grant.id, target)
+            if not tx.set_grant_state(grant.id, grant.state, target):
+                raise ApiError("CONFLICT")
             tx.audit(
                 EventType.DELEGATION_REJECTED,
                 refs,
             )
             return grant_response(replace(grant, state=target), target)
         target = move("grant", status, "REVOKED")
-        tx.set_grant_state(grant.id, target, ctx.now)
+        if not tx.set_grant_state(grant.id, grant.state, target, ctx.now):
+            raise ApiError("CONFLICT")
         tx.audit(EventType.GRANT_REVOKED, refs)
         return grant_response(replace(grant, state=target, revoked_at=ctx.now), target)

@@ -175,13 +175,21 @@ class MemoryTransaction:
         )
 
     def set_grant_state(
-        self, grant_id: UUID, state: str, revoked_at: datetime | None = None
-    ) -> None:
+        self,
+        grant_id: UUID,
+        expected_state: str,
+        state: str,
+        revoked_at: datetime | None = None,
+    ) -> bool:
+        current = self.store.grants.get(grant_id)
+        if current is None or current.state != expected_state:
+            return False
         self.store.grants[grant_id] = replace(
             self.store.grants[grant_id],
             state=state,
             revoked_at=revoked_at or self.store.grants[grant_id].revoked_at,
         )
+        return True
 
 
 class MemoryDelegationRepository:
@@ -287,7 +295,11 @@ class DelegationFixture:
     def login(self, client, citizen: Citizen) -> dict:
         response = client.post(
             "/api/v1/citizen-sessions",
-            json={"assertion": self.auth.assertion(sub=str(citizen.wallet_account))},
+            json={
+                "assertion": self.auth.assertion(
+                    sub=str(citizen.wallet_account), auth_time=int(self.now.timestamp())
+                )
+            },
         )
         assert response.status_code == 201
         return {"X-CSRF-Token": response.json()["csrf_token"]}

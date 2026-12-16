@@ -14,7 +14,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.orm import Session
 
 from svagrant_gateway.db.models import Agent, Invitation, User
@@ -339,7 +339,9 @@ def test_CONS_09_invitation_grants_nothing() -> None:
 def test_AUTH_04_invitation_constraints_reject_bad_rows() -> None:
     with _world() as world:
         for bad in ("A" * 64, "a" * 63, "g" * 64, "a" * 65):
-            with pytest.raises(IntegrityError):
+            # VARCHAR(64) can reject overlong values before integrity constraints run.
+            expected = (IntegrityError, DataError) if len(bad) == 65 else IntegrityError
+            with pytest.raises(expected):
                 _insert_raw(world, token_sha256=bad)
         digest = _digest("duplicate")
         _insert_raw(world, token_sha256=digest)
@@ -357,7 +359,8 @@ def test_AUTH_04_invitation_constraints_reject_bad_rows() -> None:
             _insert_raw(world, participant_id=uuid4())
         with pytest.raises(IntegrityError):
             _insert_raw(world, subject_ref=uuid4())
-        with pytest.raises(IntegrityError):
+        # VARCHAR(64) can reject overlong values before integrity constraints run.
+        with pytest.raises((IntegrityError, DataError)):
             _insert_raw(world, operation="x" * 65)
         with pytest.raises(IntegrityError):
             _insert_raw(world, service_ref=None)

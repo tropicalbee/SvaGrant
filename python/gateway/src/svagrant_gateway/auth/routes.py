@@ -50,9 +50,18 @@ def install_auth_routes(app: FastAPI) -> None:
                 algorithms=["ES256"],
                 audience="svagrant-gateway",
                 issuer="wallet-auth",
-                options={"require": ["aud", "iss", "exp", "iat", "sub", "jti"]},
+                options={
+                    "require": ["aud", "iss", "exp", "iat", "sub", "jti"],
+                    "verify_iat": False,
+                    "verify_exp": False,
+                },
             )
             issued, expires = claims["iat"], claims["exp"]
+            auth_time = claims.get("auth_time")
+            if "auth_time" in claims and (
+                type(auth_time) is not int or not issued - 300 <= auth_time <= issued
+            ):
+                raise ValueError
             if (
                 type(issued) is not int
                 or type(expires) is not int
@@ -81,6 +90,7 @@ def install_auth_routes(app: FastAPI) -> None:
             now + timedelta(minutes=30),
             None,
             True,
+            datetime.fromtimestamp(auth_time, UTC) if auth_time is not None else None,
         )
         if not repository.issue_session(
             session, digest(claims["jti"]), assertion_expiry

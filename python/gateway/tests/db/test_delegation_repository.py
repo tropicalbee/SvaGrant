@@ -4,11 +4,13 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from threading import Event
+from time import monotonic
 from uuid import uuid4
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 
 from svagrant_gateway.db.models import Agent, User
@@ -37,7 +39,12 @@ def test_AUTH_04_sql_repository_persists_locks_and_serialises_decisions() -> Non
         url,
         hide_parameters=True,
         pool_size=5,
-        connect_args={"options": f"-c search_path={schema}"},
+        connect_args={
+            "options": (
+                f"-c search_path={schema} "
+                "-c lock_timeout=10000 -c statement_timeout=10000"
+            )
+        },
     )
     registry = load_registry(ROOT / "registry/services")
     repository = SqlDelegationRepository(engine, registry.public_list())
@@ -98,21 +105,68 @@ def test_AUTH_04_sql_repository_persists_locks_and_serialises_decisions() -> Non
             ] == [grant.id]
             assert tx.grant(uuid4()) is None
 
-        def approve(_: int) -> bool:
+        holding, release, progress = Event(), Event(), Event()
+        started = [Event() for _ in range(3)]
+        read_done = [Event() for _ in range(3)]
+        backend_pids = [None] * 4
+
+        def read_with_overlap(tx, worker):
+            backend_pids[worker] = tx.db.scalar(text("SELECT pg_backend_pid()"))
+            if worker:
+                assert holding.wait(timeout=10)
+                started[worker - 1].set()
+            locked = tx.grant(grant.id, lock=True)
+            if worker:
+                read_done[worker - 1].set()
+                progress.set()
+            else:
+                holding.set()
+            assert release.wait(timeout=10), "controller must release the read"
+            return locked
+
+        def approve(worker: int) -> bool:
             with repository.transaction() as tx:
-                locked = tx.grant(grant.id, lock=True)
+                locked = read_with_overlap(tx, worker)
                 if locked.state != "PROPOSED":
                     return False
-                tx.set_grant_state(grant.id, "ACTIVE")
+                assert tx.set_grant_state(grant.id, locked.state, "ACTIVE")
                 return True
 
         with ThreadPoolExecutor(max_workers=4) as executor:
-            results = list(executor.map(approve, range(4)))
+            first = executor.submit(approve, 0)
+            try:
+                assert holding.wait(timeout=10)
+                others = [executor.submit(approve, worker) for worker in range(1, 4)]
+                for ready in started:
+                    assert ready.wait(timeout=10)
+                deadline = monotonic() + 10
+                # A pre-query barrier alone can release before a SELECT runs.
+                # Observe actual blocked reads, or hold completed mutant reads.
+                with engine.connect() as observer:
+                    while True:
+                        reached_read = [
+                            done.is_set()
+                            or bool(
+                                observer.scalar(
+                                    text("SELECT pg_blocking_pids(:pid)"),
+                                    {"pid": backend_pids[worker]},
+                                )
+                            )
+                            for worker, done in enumerate(read_done, start=1)
+                        ]
+                        if all(reached_read):
+                            break
+                        assert monotonic() < deadline, "all reads must overlap"
+                        progress.wait(timeout=0.01)
+                        progress.clear()
+            finally:
+                release.set()
+            results = [future.result(timeout=10) for future in [first, *others]]
         assert results.count(True) == 1
         revoked_at = datetime.now(UTC)
         with repository.transaction() as tx:
             tx.set_workflow_state(workflow.id, "AWAITING_DELEGATION")
-            tx.set_grant_state(grant.id, "REVOKED", revoked_at)
+            assert tx.set_grant_state(grant.id, "ACTIVE", "REVOKED", revoked_at)
         with repository.transaction() as tx:
             stored = tx.grant(grant.id)
             assert stored.state == "REVOKED"

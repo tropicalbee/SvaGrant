@@ -95,10 +95,14 @@ class MemoryExecutionTransaction(MemoryConsentTransaction):
     def save_execution(self, record):
         self.store.execution_rows[record.id] = record
 
-    def update_grant(self, ref, state, now, count):
+    def update_grant(self, ref, expected_state, state, now, count):
+        current = self.store.grants.get(ref)
+        if current is None or current.state != expected_state:
+            return False
         self.store.grants[ref] = replace(
             self.store.grants[ref], state=state, execution_count=count
         )
+        return True
 
 
 class MemoryExecutionRepository(MemoryConsentRepository):

@@ -14,7 +14,11 @@ from svagrant_gateway.auth import (
     agent_principal,
     citizen_principal,
 )
-from svagrant_gateway.auth.principals import ServicePrincipal, service_principal
+from svagrant_gateway.auth.principals import (
+    ServicePrincipal,
+    fresh_citizen_principal,
+    service_principal,
+)
 from svagrant_gateway.delegation.context import idempotency_key
 from svagrant_gateway.delegation.idempotency import run_idempotent
 from svagrant_gateway.registry.errors import ApiError
@@ -73,7 +77,10 @@ def install_execution_routes(app: FastAPI) -> None:
         except IntegrityError:
             raise ApiError("CONFLICT") from None
 
-    @app.post("/api/v1/citizen/operations/{operation_ref}/approve")
+    @app.post(
+        "/api/v1/citizen/operations/{operation_ref}/approve",
+        dependencies=[Depends(fresh_citizen_principal)],
+    )
     def approval(operation_ref: UUID, request: Request, citizen: Citizen) -> dict:
         return approve(context(request), citizen.ref, operation_ref)
 

@@ -50,8 +50,8 @@ class ExecutionTransaction(ConsentTransaction, Protocol):
     def add_execution(self, record: ExecutionRecord) -> None: ...
     def save_execution(self, record: ExecutionRecord) -> None: ...
     def update_grant(
-        self, ref: UUID, state: str, now: datetime, count: int
-    ) -> None: ...
+        self, ref: UUID, expected_state: str, state: str, now: datetime, count: int
+    ) -> bool: ...
 
 
 class ExecutionRepository(Protocol):
@@ -232,16 +232,24 @@ class SqlExecutionTransaction(SqlConsentTransaction):
             )
         )
 
-    def update_grant(self, ref: UUID, state: str, now: datetime, count: int) -> None:
-        self.db.execute(
-            update(DelegationGrant)
-            .where(DelegationGrant.id == ref)
-            .values(
-                state=state,
-                execution_count=count,
-                reserved_at=now if state == "RESERVED" else None,
-                consumed_at=now if state == "CONSUMED" else None,
+    def update_grant(
+        self, ref: UUID, expected_state: str, state: str, now: datetime, count: int
+    ) -> bool:
+        return (
+            self.db.scalar(
+                update(DelegationGrant)
+                .where(
+                    DelegationGrant.id == ref, DelegationGrant.state == expected_state
+                )
+                .values(
+                    state=state,
+                    execution_count=count,
+                    reserved_at=now if state == "RESERVED" else None,
+                    consumed_at=now if state == "CONSUMED" else None,
+                )
+                .returning(DelegationGrant.id)
             )
+            is not None
         )
 
 

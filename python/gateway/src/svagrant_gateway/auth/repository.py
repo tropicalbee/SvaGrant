@@ -28,6 +28,7 @@ class SessionRecord:
     expires_at: datetime
     revoked_at: datetime | None
     user_active: bool
+    reauthenticated_at: datetime | None = None
 
 
 class AuthRepository(Protocol):
@@ -83,6 +84,7 @@ class SqlAuthRepository:
                     issued_at=session.issued_at,
                     expires_at=session.expires_at,
                     revoked_at=None,
+                    reauthenticated_at=session.reauthenticated_at,
                 )
             )
         return True
@@ -106,6 +108,7 @@ class SqlAuthRepository:
                 value.expires_at,
                 value.revoked_at,
                 active,
+                value.reauthenticated_at,
             )
 
     def revoke_session(self, token_sha256: str, now: datetime) -> None:

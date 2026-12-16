@@ -58,7 +58,8 @@ def sync_intent(
         if branch is None:
             raise ApiError("NOT_FOUND")
         branch = tx.operation(branch.id, lock=True)
-        assert branch is not None
+        if branch is None:
+            raise ApiError("NOT_FOUND")
         current = tx.intent(branch.id)
         if current == intent:
             return {"status": "SYNCED"}
@@ -84,9 +85,13 @@ def sync_intent(
                     grant.grant_type == "OPERATION_AUTHORIZATION"
                     and grant.state == "ACTIVE"
                 ):
-                    tx.set_grant_state(
-                        grant.id, move("grant", grant.state, "REVOKED"), ctx.now
-                    )
+                    if not tx.set_grant_state(
+                        grant.id,
+                        grant.state,
+                        move("grant", grant.state, "REVOKED"),
+                        ctx.now,
+                    ):
+                        raise ApiError("CONFLICT")
                     revoked = grant.id
             if not tx.set_operation_state(
                 branch.id,
@@ -243,7 +248,8 @@ def approve(ctx: ExecutionContext, subject_ref: UUID, operation_ref: UUID) -> di
         if workflow is None:
             raise ApiError("NOT_FOUND")
         branch = tx.operation(operation_ref)
-        assert branch is not None
+        if branch is None:
+            raise ApiError("NOT_FOUND")
         if branch.state != "AWAITING_OPERATION_APPROVAL":
             raise ApiError("CONFLICT")
         version = ctx.registry.public(branch.service_id).policy_version
@@ -449,12 +455,14 @@ def reserve(
             move("execution", "NOT_STARTED", "AUTHORIZED"),
             ctx.now,
         )
-        tx.update_grant(
+        if not tx.update_grant(
             operation_grant.id,
+            operation_grant.state,
             move("grant", operation_grant.state, "RESERVED"),
             ctx.now,
             operation_grant.execution_count,
-        )
+        ):
+            raise ApiError("CONFLICT")
         tx.add_execution(execution)
         if not tx.set_operation_state(
             branch.id, branch.state, move("branch", branch.state, "EXECUTING")
@@ -509,15 +517,21 @@ def apply_result(
             return
         grant = tx.grant(execution.grant_id, lock=True)
         branch = tx.operation(execution.operation_ref)
-        assert grant is not None and branch is not None
+        if grant is None or branch is None:
+            raise ApiError("NOT_FOUND")
         target = (
             move("grant", grant.state, "CONSUMED")
             if state == "SUCCEEDED"
             else str(release_reservation(grant.state, state))
         )
-        tx.update_grant(
-            grant.id, target, ctx.now, grant.execution_count + (state == "SUCCEEDED")
-        )
+        if not tx.update_grant(
+            grant.id,
+            grant.state,
+            target,
+            ctx.now,
+            grant.execution_count + (state == "SUCCEEDED"),
+        ):
+            raise ApiError("CONFLICT")
         if not tx.set_operation_state(
             branch.id,
             branch.state,
@@ -585,7 +599,8 @@ def reconcile(ctx: ExecutionContext, agent_ref: UUID, execution_id: UUID) -> dic
                 )
             )
         branch = tx.operation(execution.operation_ref)
-        assert branch is not None
+        if branch is None:
+            raise ApiError("NOT_FOUND")
         service = ctx.registry.private(branch.service_id)
     try:
         result = ctx.client.status(service, execution.idempotency_key)

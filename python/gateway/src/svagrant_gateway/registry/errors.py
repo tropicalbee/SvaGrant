@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
 ERRORS = {
+    "REAUTH_REQUIRED": (403, "Reauthentication required"),
     "VALIDATION_ERROR": (422, "Invalid request"),
     "UNAUTHENTICATED": (401, "Authentication required"),
     "FORBIDDEN": (403, "Access denied"),

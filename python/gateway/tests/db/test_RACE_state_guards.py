@@ -293,14 +293,15 @@ def test_RACE_11_AUTH_12_concurrent_invitation_accepts_leave_loser_unconsumed(
         flow.client.app.state.delegation_repository = repository
         waiting = Event()
         attempts = set()
+        blocker_connection = None
 
         def observe(_connection, _cursor, statement, _parameters, _context, _many):
             if (
-                current_thread().name.startswith("accept_waiter")
+                _connection is not blocker_connection
                 and "FROM workflows" in statement
                 and "FOR UPDATE" in statement
             ):
-                attempts.add(current_thread().name)
+                attempts.add(_connection)
                 if len(attempts) == 2:
                     waiting.set()
 
@@ -308,6 +309,7 @@ def test_RACE_11_AUTH_12_concurrent_invitation_accepts_leave_loser_unconsumed(
         pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="accept_waiter")
         try:
             with repository.transaction() as blocker:
+                blocker_connection = blocker.db.connection()
                 assert blocker.workflow(workflow_id, lock=True) is not None
                 futures = [
                     pool.submit(flow.accept, first_token),

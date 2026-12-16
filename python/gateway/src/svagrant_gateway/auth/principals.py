@@ -87,6 +87,19 @@ def citizen_principal(request: Request) -> CitizenPrincipal:
     return CitizenPrincipal(session.user_id)
 
 
+def fresh_citizen_principal(request: Request) -> CitizenPrincipal:
+    principal = citizen_principal(request)
+    session = current_session(request)
+    now = request.app.state.auth_clock()
+    if (
+        session.reauthenticated_at is None
+        or session.reauthenticated_at > now
+        or (now - session.reauthenticated_at).total_seconds() > 300
+    ):
+        raise ApiError("REAUTH_REQUIRED")
+    return principal
+
+
 def agent_principal(request: Request) -> AgentPrincipal:
     token_hash = bearer(request, "sga_")
     for agent in request.app.state.auth_config.agents:

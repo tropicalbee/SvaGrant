@@ -12,6 +12,7 @@ from svagrant_gateway.auth import (
     agent_principal,
     citizen_principal,
 )
+from svagrant_gateway.auth.principals import fresh_citizen_principal
 from svagrant_gateway.delegation.context import context, idempotency_key
 from svagrant_gateway.delegation.idempotency import run_idempotent
 from svagrant_gateway.registry.errors import ApiError
@@ -73,6 +74,8 @@ def install_invitation_routes(app: FastAPI) -> None:
         request: Request,
         citizen: Citizen,
     ) -> DecisionResponse:
+        if body.decision == "APPROVED":
+            fresh_citizen_principal(request)
         return decide_invitation(
             context(request),
             request.app.state.link_client,

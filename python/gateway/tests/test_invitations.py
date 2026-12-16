@@ -370,6 +370,7 @@ def test_P3_INVITE_approval_is_refused_while_the_workflow_is_not_open(env):
         env.invitation(), expires_at=env.data.now + timedelta(seconds=3600)
     )
     env.data.advance(timedelta(seconds=901))
+    env.owner_headers = env.data.login(env.client, env.data.owner)
     expired = env.decide_invite(cancelled_id)
     assert (expired.status_code, expired.json()["error"]["code"]) == (409, "CONFLICT")
     assert env.data.links.calls == []
@@ -841,6 +842,7 @@ def test_P3_INVITE_AUTH_09_an_active_workflow_still_refuses_every_other_delegati
     env.repo.operations[branch_id] = branch
     env.data.advance(timedelta(seconds=901))
     assert delegation(env, workflow).status_code == 409
+    env.other_headers = env.data.login(env.other_client, env.data.other)
     expired = env.other_client.post(
         f"/api/v1/citizen/delegations/{grant_id}/approve", headers=env.other_headers
     )

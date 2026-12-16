@@ -181,6 +181,7 @@ def test_AUTH_03_expired_grant_is_blocked_expired_on_read_and_unapprovable(
     assert env.authorize(active).code == "GRANT_REQUIRED"
     read = env.client.get(f"/api/v1/citizen/delegations/{proposed['grant_id']}")
     assert read.json()["status"] == "EXPIRED"
+    env.owner_headers = env.data.login(env.client, env.data.owner)
     response = env.decide(proposed["grant_id"], "approve")
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "CONFLICT"

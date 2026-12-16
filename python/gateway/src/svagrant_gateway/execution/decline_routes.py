@@ -42,7 +42,8 @@ def decline_operation(
         if workflow is None:
             raise ApiError("NOT_FOUND")
         branch = tx.operation(operation_ref, lock=True)
-        assert branch is not None
+        if branch is None:
+            raise ApiError("NOT_FOUND")
         grants = tx.grants(branch.id)
         if (
             branch.state in BRANCH_TERMINAL | IN_FLIGHT_BRANCH
@@ -52,11 +53,18 @@ def decline_operation(
             raise ApiError("CONFLICT")
         for grant in grants:
             if grant.state == "PROPOSED":
-                tx.set_grant_state(grant.id, move("grant", grant.state, "CANCELLED"))
+                if not tx.set_grant_state(
+                    grant.id, grant.state, move("grant", grant.state, "CANCELLED")
+                ):
+                    raise ApiError("CONFLICT")
             elif grant.state == "ACTIVE":
-                tx.set_grant_state(
-                    grant.id, move("grant", grant.state, "REVOKED"), ctx.now
-                )
+                if not tx.set_grant_state(
+                    grant.id,
+                    grant.state,
+                    move("grant", grant.state, "REVOKED"),
+                    ctx.now,
+                ):
+                    raise ApiError("CONFLICT")
                 tx.audit(
                     EventType.GRANT_REVOKED,
                     References(
