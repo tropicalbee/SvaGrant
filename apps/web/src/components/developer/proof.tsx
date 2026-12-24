@@ -122,7 +122,7 @@ function AuditChain() {
           </p>
           <button
             type="button"
-            className={`${textButton} mt-1 min-h-11`}
+            className={`${textButton} mt-1`}
             disabled={!stored.length}
             onClick={() => setChanged(!changed)}
           >
@@ -189,7 +189,7 @@ export function Proof({
                     key={index}
                     id={policyLineId(index + 1)}
                     tabIndex={-1}
-                    className={`grid scroll-mt-20 grid-cols-[2.5rem_minmax(0,1fr)] pr-3 ${
+                    className={`grid scroll-mt-20 outline-none grid-cols-[2.5rem_minmax(0,1fr)] pr-3 ${
                       used(index + 1) ? "bg-muted font-semibold" : ""
                     }`}
                   >

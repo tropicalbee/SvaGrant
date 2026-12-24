@@ -4,7 +4,7 @@ export const codeBlock =
   "rounded-lg border bg-background p-3 font-mono text-xs leading-5 whitespace-pre-wrap [overflow-wrap:anywhere]";
 
 export const textButton =
-  "inline-flex min-h-8 items-center rounded-sm text-sm underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring";
+  "inline-flex min-h-11 items-center rounded-sm text-sm underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring";
 
 export function Inspector({
   call,

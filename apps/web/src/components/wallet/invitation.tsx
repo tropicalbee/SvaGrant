@@ -34,7 +34,7 @@ export function Invitation({
           </Button>
         </div>
       ) : (
-        <div id="invitation-status" tabIndex={-1} className="mt-2">
+        <div id="invitation-status" tabIndex={-1} className="mt-2 outline-none">
           {invitation === "accepted" ? (
             <>
               <p>

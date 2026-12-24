@@ -2,29 +2,17 @@
 // scripted one when it does not. The mode is chosen once.
 
 import { useEffect, useRef, useState } from "react";
-import { WalletStore } from "@svagrant/wallet-core";
 
 import { present, useStory, type Intent } from "@/story";
 
-import {
-  createLiveSession,
-  initialSnapshot,
-  type Dependencies,
-  type LiveSession,
-  type Probe,
-} from "./client";
+import type { createBrowserSession } from "./browser";
+import type { LiveSession } from "./client";
 import { detectMode, type Mode } from "./mode";
+import { initialSnapshot, type Probe } from "./snapshot";
 
 const exampleSlots = ["T09:00:00Z", "T10:00:00Z", "T11:30:00Z"].map(
   (time) => `2030-01-01${time}`,
 );
-
-const browser = (): Dependencies => ({
-  fetch: (input, init) => fetch(input, init),
-  origin: window.location.origin,
-  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-  openStore: (databaseName) => new WalletStore({ databaseName }),
-});
 
 export function useDemo(seen: boolean) {
   const story = useStory();
@@ -34,11 +22,23 @@ export function useDemo(seen: boolean) {
   const [generation, setGeneration] = useState(0);
   const check = useRef<Promise<Mode> | null>(null);
   const session = useRef<LiveSession | null>(null);
+  const create = useRef<typeof createBrowserSession | null>(null);
 
   useEffect(() => {
     if (!seen) return;
     let mounted = true;
-    check.current ??= detectMode(browser().fetch, window.location.origin);
+    // "live" is reported only once the client has arrived; if it does not, the
+    // page plays the scripted example.
+    check.current ??= detectMode(
+      (input, init) => fetch(input, init),
+      window.location.origin,
+    )
+      .then(async (found) => {
+        if (found === "live")
+          create.current = (await import("./browser")).createBrowserSession;
+        return found;
+      })
+      .catch((): Mode => "scripted");
     void check.current.then((found) => {
       if (mounted) setMode(found);
     });
@@ -54,7 +54,7 @@ export function useDemo(seen: boolean) {
   // Replay, a route change and closing the tab all end the session.
   useEffect(() => {
     if (mode !== "live") return;
-    const live = createLiveSession(browser());
+    const live = create.current!();
     session.current = live;
     setSnapshot(live.snapshot());
     const off = live.subscribe(setSnapshot);

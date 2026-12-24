@@ -25,7 +25,7 @@ export function Permissions({
         <li className="py-3">
           <p className="font-medium">{active.text}</p>
           {grant === "revoked" ? (
-            <p id="grant-status" tabIndex={-1}>
+            <p id="grant-status" tabIndex={-1} className="outline-none">
               Taken back <code className={code}>GRANT_REVOKED</code>
             </p>
           ) : (

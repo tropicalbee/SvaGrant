@@ -22,7 +22,7 @@ export function Hero() {
             </Button>
             <a
               href="#developers"
-              className="text-base underline hover:text-muted-foreground"
+              className="inline-flex min-h-11 items-center text-base underline hover:text-muted-foreground"
             >
               For developers
             </a>

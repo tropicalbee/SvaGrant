@@ -77,7 +77,7 @@ export function DeveloperView() {
       </p>
 
       <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2">
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="font-mono text-[13px]" title={WORKFLOW_ID}>
             {WORKFLOW_ID.slice(0, 8)}…{WORKFLOW_ID.slice(-4)}
           </span>
@@ -99,7 +99,7 @@ export function DeveloperView() {
         <div
           role="group"
           aria-label="Show calls"
-          className="ml-auto flex gap-2"
+          className="flex gap-2 sm:ml-auto"
         >
           {filters.map((item) => (
             <button

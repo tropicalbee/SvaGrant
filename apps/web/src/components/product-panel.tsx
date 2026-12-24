@@ -41,7 +41,7 @@ export function ProductPanel() {
           ref={panel}
           className="mt-6 overflow-hidden rounded-xl border bg-card lg:mt-8"
         >
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3 text-sm">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-2 text-sm lg:py-3">
             <span>
               <span className="text-muted-foreground max-sm:hidden">
                 Workflows /{" "}
@@ -65,7 +65,7 @@ export function ProductPanel() {
             {!demo.outcomeUnknown && (
               <Button
                 variant="ghost"
-                className="ml-auto text-muted-foreground"
+                className="ml-auto h-11 text-muted-foreground lg:h-9"
                 onClick={demo.replay}
               >
                 <RotateCcw aria-hidden="true" /> Replay

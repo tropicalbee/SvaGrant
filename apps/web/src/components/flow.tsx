@@ -1,10 +1,10 @@
 import { useId } from "react";
-import { ShieldCheck } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 
 import clerkFace from "@/assets/clerk-face.webp";
 import meeraFace from "@/assets/meera-face.webp";
 import { AgentMark } from "@/components/agent-mark";
+import { LogoMark } from "@/components/logo-mark";
 import { cn } from "@/lib/utils";
 import type { Link, Place } from "@/story";
 
@@ -92,7 +92,7 @@ function Picture({ place, cx, cy }: { place: Place; cx: number; cy: number }) {
       ) : place === "agent" ? (
         <AgentMark x={cx - 12} y={cy - 12} size={24} />
       ) : (
-        <ShieldCheck x={cx - 10} y={cy - 10} size={20} strokeWidth={1.5} />
+        <LogoMark x={cx - 12} y={cy - 12} size={24} />
       )}
     </>
   );
