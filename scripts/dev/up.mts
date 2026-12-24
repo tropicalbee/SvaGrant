@@ -62,6 +62,22 @@ export function serviceDefinitions(root: string, env: NodeJS.ProcessEnv) {
   }));
 }
 
+// Started last: it only talks to services that are already healthy.
+export function bridgeDefinition(root: string, env: NodeJS.ProcessEnv) {
+  return {
+    name: "agent-bridge" as const,
+    url: env.SVAGRANT_DEMO_AGENT_URL!,
+    executable: process.execPath,
+    args: [".scratch/dev/build/scripts/dev/agent-bridge.mjs"],
+    options: {
+      cwd: root,
+      env: childEnvironment("agent-bridge", env),
+      stdio: "ignore" as const,
+      windowsHide: true,
+    },
+  };
+}
+
 async function main(): Promise<void> {
   const children: ChildProcess[] = [];
   let stopping = false;
@@ -95,7 +111,10 @@ async function main(): Promise<void> {
       ...process.env,
       ...(await readEnv(resolve(root, ".scratch/dev/dev.env"))),
     };
-    const definitions = serviceDefinitions(root, env);
+    const definitions = [
+      ...serviceDefinitions(root, env),
+      bridgeDefinition(root, env),
+    ];
     for (const definition of definitions) {
       if (stopping) break;
       const child = spawn(
@@ -164,7 +183,7 @@ async function main(): Promise<void> {
   } catch (error) {
     console.error(
       error instanceof Error &&
-        /^(issuer|gateway|wallet-auth|hospital|attendant) did not become healthy$/.test(
+        /^(issuer|gateway|wallet-auth|hospital|attendant|agent-bridge) did not become healthy$/.test(
           error.message,
         )
         ? error.message

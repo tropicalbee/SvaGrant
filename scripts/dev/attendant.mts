@@ -11,6 +11,7 @@ import {
   type AttendantConfig,
 } from "../../services/attendant/src/config.js";
 import { createPgRepository } from "../../services/attendant/src/index.js";
+import { parseStatusLists, statusListFetch } from "./status-list.mts";
 
 // Development host for the attendant: reads its own settings only, the way the
 // hospital's host does. The service source itself stays free of process wiring.
@@ -81,11 +82,14 @@ async function loadConfig(): Promise<AttendantConfig> {
     gatewayPublicJwk,
     subjectKey,
     trustedIssuers: issuers as TrustRegistry,
-    statusListUrls: {},
+    statusListUrls: parseStatusLists(
+      process.env.SVAGRANT_ATTENDANT_STATUS_LISTS,
+    ),
   };
 }
 
 const config = await loadConfig();
+const fetchImpl = statusListFetch(process.env.SVAGRANT_ISSUER_URL);
 const pool = new pg.Pool({
   connectionString: setting("DATABASE_URL_ATTENDANT"),
 });
@@ -94,7 +98,12 @@ const challenges = createChallengeStore(pool, {
   verifierId: config.verifierId,
   ttlSeconds: 300,
 });
-const app = buildAttendantApp({ config, repository, challenges });
+const app = buildAttendantApp({
+  config,
+  repository,
+  challenges,
+  fetchImpl,
+});
 app.get("/healthz", () => ({ status: "ok" }));
 app.addHook("onClose", () => pool.end());
 for (const signal of ["SIGINT", "SIGTERM"] as const)

@@ -1,7 +1,9 @@
 """Local runner; opaque subject input is required before any external call."""
 
 import argparse
+import json
 import os
+import sys
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -33,15 +35,22 @@ def environment(root: Path) -> dict[str, str]:
     return {**result, **inherited}
 
 
+def emit(event: dict[str, object]) -> None:
+    print(json.dumps(event), flush=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     root = Path(__file__).resolve().parents[4]
     gateway = None
     provider = None
     transcript = None
+    # Read before parsing so that a parse failure is still reported as JSON.
+    events = "--events" in (sys.argv[1:] if argv is None else argv)
     try:
         parser = argparse.ArgumentParser(exit_on_error=False)
         parser.add_argument("--subject-ref")
         parser.add_argument("--workflow")
+        parser.add_argument("--events", action="store_true")
         args, unknown = parser.parse_known_args(argv)
         if unknown:
             raise ConfigurationError()
@@ -65,12 +74,22 @@ def main(argv: list[str] | None = None) -> int:
             raise ConfigurationError()
         transcript = Transcript(root / ".scratch/agent-runs" / f"{uuid4()}.jsonl")
         state = Agent(
-            provider, gateway, transcript=transcript, human_timeout=timeout
+            provider,
+            gateway,
+            transcript=transcript,
+            human_timeout=timeout,
+            events=emit if events else None,
         ).run(workflow)
-        print(state)
+        if events:
+            emit({"type": "end", "result": state})
+        else:
+            print(state)
         return 0 if state in {"SUCCEEDED", "WAITING_FOR_HUMAN"} else 1
     except (ValueError, OSError, argparse.ArgumentError):
-        print("Agent configuration or runtime failed")
+        if events:
+            emit({"type": "end", "result": "FAILED_RUNTIME"})
+        else:
+            print("Agent configuration or runtime failed")
         return 1
     finally:
         if gateway is not None:

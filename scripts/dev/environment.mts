@@ -4,6 +4,7 @@ const settings = {
     "SVAGRANT_ISSUER_PROFILES_FILE",
     "SVAGRANT_ISSUER_URL",
     "SVAGRANT_ISSUER_OFFER_SECRET",
+    "SVAGRANT_ISSUER_STATUS_FILE",
   ],
   gateway: [
     "DATABASE_URL_GATEWAY",
@@ -43,6 +44,8 @@ const settings = {
     "SVAGRANT_HOSPITAL_URL",
     "SVAGRANT_HOSPITAL_PUBLIC_BASE_URL",
     "SVAGRANT_HOSPITAL_REQUEST_TTL_SECONDS",
+    "SVAGRANT_HOSPITAL_STATUS_LISTS",
+    "SVAGRANT_ISSUER_URL",
   ],
   attendant: [
     "DATABASE_URL_ATTENDANT",
@@ -56,9 +59,24 @@ const settings = {
     "SVAGRANT_ATTENDANT_VERIFIER_ID",
     "SVAGRANT_ATTENDANT_PORT",
     "SVAGRANT_ATTENDANT_URL",
+    "SVAGRANT_ATTENDANT_STATUS_LISTS",
+    "SVAGRANT_ISSUER_URL",
     "SVAGRANT_GATEWAY_PUBLIC_JWK_FILE",
   ],
   "gateway-seed": ["DATABASE_URL_GATEWAY"],
+  "agent-bridge": [
+    "SVAGRANT_DEMO_AGENT_URL",
+    "SVAGRANT_GATEWAY_URL",
+    "SVAGRANT_AGENT_TOKEN",
+    "SVAGRANT_AGENT_PROVIDER",
+  ],
+  agent: [
+    "SVAGRANT_GATEWAY_URL",
+    "SVAGRANT_AGENT_TOKEN",
+    "SVAGRANT_AGENT_SUBJECT_REF",
+    "SVAGRANT_AGENT_PROVIDER",
+    "SVAGRANT_AGENT_HUMAN_TIMEOUT_SECONDS",
+  ],
 } as const;
 
 export function childEnvironment(
@@ -67,11 +85,17 @@ export function childEnvironment(
 ): NodeJS.ProcessEnv {
   const allowed: ReadonlySet<string> = new Set(settings[service]);
   const runtime = new Set(["PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP"]);
+  // Model keys go only to the agent's side, and only when a model is selected.
+  const model =
+    (service === "agent" || service === "agent-bridge") &&
+    source.SVAGRANT_AGENT_PROVIDER === "openai_compatible";
   return Object.fromEntries(
     Object.entries(source).filter(
       ([name, value]) =>
         value !== undefined &&
-        (allowed.has(name) || runtime.has(name.toUpperCase())),
+        (allowed.has(name) ||
+          runtime.has(name.toUpperCase()) ||
+          (model && name.startsWith("LLM_"))),
     ),
   );
 }

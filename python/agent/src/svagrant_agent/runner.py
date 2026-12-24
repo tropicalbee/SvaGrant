@@ -10,6 +10,8 @@ from uuid import UUID
 from .provider import Decision, Provider, ProviderError
 from .tools import (
     ARGUMENTS,
+    CODES,
+    STATES,
     Gateway,
     ToolResult,
     error_result,
@@ -38,6 +40,29 @@ TERMINAL = frozenset(
     {"SUCCEEDED", "COMPLETED", "PARTIALLY_COMPLETED", "CANCELLED", "FAILED", "EXPIRED"}
 )
 UNRESOLVED = frozenset({"UNKNOWN", "EXECUTING"})
+REFERENCES = ("workflow_id", "grant_id", "request_id", "execution_id")
+
+
+def step_event(tool: str, result: ToolResult, state: str) -> dict[str, Any] | None:
+    """Allow-list for --events: anything not recognised is dropped."""
+    if tool not in ARGUMENTS:
+        return None
+    value = result.model_value()
+    event: dict[str, Any] = {"type": "step", "tool": tool}
+    if type(value.get("http_status")) is int:
+        event["status"] = value["http_status"]
+    if state in STATES or state == "WAITING_FOR_HUMAN":
+        event["state"] = state
+    for key in REFERENCES:
+        try:
+            event[key] = str(UUID(value[key]))
+        except (KeyError, ValueError, TypeError, AttributeError):
+            pass
+    error = value.get("error")
+    code = error.get("code") if isinstance(error, dict) else None
+    if isinstance(code, str) and code in CODES:
+        event["error"] = code
+    return event
 
 
 class Transcript:
@@ -65,10 +90,11 @@ class Agent:
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
         output: Callable[[str], None] = print,
+        events: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.provider, self.gateway, self.transcript = provider, gateway, transcript
         self.human_timeout, self.clock, self.sleep = human_timeout, clock, sleep
-        self.output = output
+        self.output, self.events = output, events
         self.messages: list[dict[str, Any]] = [{"role": "user", "content": TASK}]
         self.workflow_id: str | None = None
         self.request_ids: set[str] = set()
@@ -76,6 +102,12 @@ class Agent:
         self.state = "NOT_STARTED"
         self.unreconciled = False
         self.provider_errors = 0
+
+    def _report(self, tool: str, result: ToolResult) -> None:
+        if self.events is None:
+            self.output(f"{tool} {result.status} {self.state}")
+        elif event := step_event(tool, result, self.state):
+            self.events(event)
 
     def _observe(self, name: str, result: ToolResult, *, emit: bool = True) -> None:
         if "workflow_id" in result.data:
@@ -103,7 +135,7 @@ class Agent:
         }:
             self.unreconciled = False
         if emit:
-            self.output(f"{name} {result.status} {self.state}")
+            self._report(name, result)
 
     def _human(self) -> ToolResult:
         if not self.workflow_id:
@@ -149,8 +181,9 @@ class Agent:
     def _invalid(self, turn: int, name: str | None) -> None:
         self.provider_errors += 1
         safe_name = name if name in ARGUMENTS else "invalid_tool"
-        self.output(f"{safe_name} 0 {self.state}")
-        self._history(turn, safe_name, {}, error_result("VALIDATION_ERROR"))
+        result = error_result("VALIDATION_ERROR")
+        self._report(safe_name, result)
+        self._history(turn, safe_name, {}, result)
 
     def _bounded_result(self) -> str:
         return "EXECUTION_UNKNOWN" if self.unreconciled else "FAILED_PROVIDER"
@@ -168,7 +201,7 @@ class Agent:
         for turn in range(1, 31):
             if self.state in WAITING and not self.unreconciled:
                 result = self._human()
-                self.output(f"wait_for_human {result.status} {self.state}")
+                self._report("wait_for_human", result)
                 self.messages.append(
                     {"role": "user", "content": json.dumps(result.model_value())}
                 )
@@ -192,7 +225,7 @@ class Agent:
             except ProviderError:
                 self.provider_errors += 1
                 self.transcript.write({"output": {"error": "FAILED_PROVIDER"}})
-                self.output(f"provider_error 0 {self.state}")
+                self._report("provider_error", ToolResult(0, {}))
                 continue
             if not isinstance(decision, Decision) or decision.name not in ARGUMENTS:
                 self.transcript.write({"output": {"message": "[redacted]"}})
