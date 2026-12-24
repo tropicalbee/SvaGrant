@@ -1,8 +1,97 @@
 # SvaGrant
 
-SvaGrant is a reusable identity orchestration and consent gateway intended to let AI agents coordinate identity-dependent tasks without unrestricted access to personal credentials. Its planned components are a citizen web interface, a backend gateway, an MCP server, and a demonstration environment with a synthetic issuer, wallet, and simulated service providers. The gateway currently exposes a health endpoint; the issuer publishes its development public key. The other service packages are skeletons.
+An AI agent can book your hospital visit, but at some point the hospital asks who you are. SvaGrant is a gateway that lets the agent finish the job while your identity details go straight from your wallet to the hospital. The agent never receives them.
 
-SvaGrant is an independent research and engineering prototype. It is not affiliated with, endorsed by, or operated by UIDAI, NIC, any government hospital or the Government of India.
+![The SvaGrant home page: "Agents act. You keep your identity."](assets/screenshots/home.jpg)
+
+SvaGrant is an independent research and engineering prototype. It is not affiliated with, endorsed by, or operated by UIDAI, NIC, any government hospital or the Government of India. Every identity, credential and hospital in it is made up.
+
+## The problem
+
+Ask an ordinary assistant to book a heart check-up and your name, birth date, ID and the reason for the visit can end up in the chat, the AI company's logs, the agent's memory and the hospital's form. The same login also lets the agent do anything you can do.
+
+![What each place ends up holding, with and without SvaGrant](assets/screenshots/problem.jpg)
+
+## How a booking works
+
+1. The agent asks for permission. Meera allows one booking, for 15 minutes.
+2. She gives the department and the reason to the hospital in a private form. The agent only learns that the form exists.
+3. The hospital's policy asks for two details. She allows them, and her wallet sends only those two to the hospital.
+4. The hospital checks the credential and sends SvaGrant a signed receipt without her details in it.
+5. She confirms the booking. The agent books it, once.
+
+Sharing details never counts as permission to book, and the agent can't approve anything itself.
+
+![The booking demo: agent activity, who talks to whom, and Meera's approval](assets/screenshots/booking.jpg)
+
+## The screens
+
+Meera's wallet shows where each of her details has been. She can lock sharing, take a permission back and read her history.
+
+![Meera's wallet](assets/screenshots/wallet.jpg)
+
+The developer view shows every call as a sequence diagram. Refused calls stop at SvaGrant with their real error code.
+
+![The developer view with a refused request for the identity number](assets/screenshots/developer.jpg)
+
+The wallet and developer screens use sample data. The booking demo runs against the local backend when it is up, and plays a scripted example when it is not. A badge on the panel says which.
+
+## How it fits together
+
+```mermaid
+flowchart LR
+    Agent[AI agent] --> Gateway[SvaGrant gateway]
+    External[Other agents] --> MCP[MCP server] --> Gateway
+    Gateway -->|asks| Wallet[Meera's wallet]
+    Wallet -->|approves| Gateway
+    Issuer[Synthetic issuer] -->|credential| Wallet
+    Wallet -->|two details| Hospital[Demo hospital]
+    Hospital -->|signed receipt| Gateway
+    Gateway -->|books once| Hospital
+```
+
+| Part                                                           | Built with                              |
+| -------------------------------------------------------------- | --------------------------------------- |
+| Gateway: policies, permissions, consent, receipts, audit chain | Python, FastAPI, SQLAlchemy, PostgreSQL |
+| Issuer, wallet sign-in, hospital and attendant services        | TypeScript, Fastify, PostgreSQL         |
+| Wallet                                                         | TypeScript, IndexedDB, Web Crypto       |
+| Agent and MCP server (13 tools)                                | Python                                  |
+| Web page                                                       | React, Vite, Tailwind CSS               |
+
+Credentials are SD-JWT VCs signed with ES256 and bound to a key in the wallet. Each check uses a one-time challenge. Permissions are limited to one service, one operation and one use, and they expire.
+
+## Measured against an ordinary agent
+
+Both agents ran the same booking 20 times with a scripted model on one laptop.
+
+|                                           | Ordinary agent | SvaGrant |
+| ----------------------------------------- | -------------- | -------- |
+| Identity details visible to the model     | 8              | 0        |
+| Private task details visible to the model | 2              | 0        |
+| Unauthorized bookings that succeeded      | 80 of 80       | 0 of 80  |
+| Permission reused at another service      | 20 of 20       | 0 of 20  |
+| Bookings completed                        | 20 of 20       | 20 of 20 |
+| Mean time per run                         | 0.0008 s       | 0.29 s   |
+
+"Ordinary agent" is one common design, not every agent: it holds a broad token and sees the whole identity record. The method and all numbers are in [evaluation/REPORT.md](evaluation/REPORT.md).
+
+## Where it stands
+
+- The gateway, services, wallet logic, agent and MCP server are built and covered by automated tests, including the security rules.
+- A language model booked an appointment through the full local stack on 6 December 2026. The backend has changed a lot since, and the current version has not yet been run end to end.
+- The connection between the web page and the live backend is new. It is tested against a stand-in backend only.
+- Tara's attendant pass and registration by hospital staff work in the backend and have no full screens yet.
+- This is a prototype. It has had no outside security review and must not hold real identities.
+
+## See the page
+
+```powershell
+cd apps/web
+npm.cmd ci --ignore-scripts
+npm.cmd run dev
+```
+
+Open the address it prints. This needs only Node, and plays the scripted example.
 
 ## Prerequisites
 
@@ -84,17 +173,20 @@ docker compose -f infra/docker-compose.yml --env-file .env stop
 ## Repository layout
 
 ```text
-apps/             web and wallet browser apps (not implemented)
-services/         synthetic-issuer, wallet-auth, hospital, attendant
-packages/         shared TypeScript libraries
-python/gateway/   Python gateway manifest, src, and tests
-python/mcp-server/ MCP server placeholder
-policies/         reviewed service policies
-fixtures/         synthetic identity fixtures
-tests/            system-wide e2e and privacy tests
-infra/            infrastructure configuration
-evaluation/       scenarios and results
-docs/             specifications and design decisions
+apps/web/          web page: demo, wallet and developer screens
+services/          synthetic-issuer, wallet-auth, hospital, attendant
+packages/          shared TypeScript: wallet, verifier, challenges, service kit
+python/gateway/    the gateway
+python/agent/      the agent and its tools
+python/mcp/        the MCP server
+examples/          an example MCP client
+policies/          reviewed service policies
+registry/          registered services and agents
+fixtures/          synthetic identities
+evaluation/        held-out scenarios, baseline comparison and report
+scripts/           local setup, launcher and scripted stories
+infra/             local PostgreSQL
+assets/            screenshots
 ```
 
-Each Node workspace keeps `src/` and `test/` beside its manifest. Each Python project uses a src layout and its own manifest and lock. Some listed directories are reserved for later tasks. Legacy root Python files and source-located smoke tests may remain until the user removes the obsolete paths listed in the P0-REPO report.
+Each Node workspace keeps `src/` and `test/` beside its manifest. Each Python project has its own manifest and lock.
