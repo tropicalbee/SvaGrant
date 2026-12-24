@@ -4,10 +4,20 @@ import { mkdir, readFile, writeFile, access } from "node:fs/promises";
 import { dirname, resolve, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { exportJWK, generateKeyPair, type JWK } from "jose";
+import { issuerIdentity, publicStatusUrl } from "./status-list.mts";
 
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 export const digest = (value: string): string =>
   createHash("sha256").update(value).digest("hex");
+
+const demoPasswordRule =
+  "SVAGRANT_DEMO_PASSWORD must be 8 to 64 characters from A-Z a-z 0-9 . _ -";
+
+export function setupFailure(error: unknown): string {
+  return error instanceof Error && error.message === demoPasswordRule
+    ? demoPasswordRule
+    : "Dev setup failed (existing dev.env requires --force)";
+}
 
 export async function readEnv(
   path = resolve(root, ".scratch/dev/dev.env"),
@@ -24,7 +34,14 @@ export async function setup(
   directory = resolve(root, ".scratch/dev"),
   print: (line: string) => void = console.log,
   force = false,
+  clock: () => Date = () => new Date(),
 ): Promise<Record<string, string>> {
+  const demoPassword = process.env.SVAGRANT_DEMO_PASSWORD;
+  if (
+    demoPassword !== undefined &&
+    !/^[A-Za-z0-9._-]{8,64}$/.test(demoPassword)
+  )
+    throw new Error(demoPasswordRule);
   directory = resolve(directory);
   const local = relative(resolve(root, ".scratch"), directory);
   if (
@@ -92,7 +109,8 @@ export async function setup(
     "postgresql:",
     "postgresql+psycopg:",
   );
-  env.SVAGRANT_MEERA_PASSWORD = randomBytes(24).toString("base64url");
+  env.SVAGRANT_MEERA_PASSWORD =
+    demoPassword ?? randomBytes(24).toString("base64url");
   env.SVAGRANT_TARA_PASSWORD = randomBytes(24).toString("base64url");
   async function key(
     name: string,
@@ -159,8 +177,13 @@ export async function setup(
   env.SVAGRANT_WALLET_AUTH_SIGNING_JWK_FILE = wallet.path;
   env.SVAGRANT_WALLET_AUTH_PUBLIC_JWK = JSON.stringify(wallet.publicKey);
   env.SVAGRANT_HOSPITAL_RECEIPT_JWK_FILE = hospital.path;
+  env.SVAGRANT_ISSUER_STATUS_FILE = resolve(keys, "issuer-status.json");
+  env.SVAGRANT_HOSPITAL_STATUS_LISTS = JSON.stringify({
+    [issuerIdentity]: publicStatusUrl,
+  });
+  env.SVAGRANT_ATTENDANT_STATUS_LISTS = env.SVAGRANT_HOSPITAL_STATUS_LISTS;
   env.SVAGRANT_HOSPITAL_ISSUER_JWKS_FILE = await publicFile("issuer", {
-    "https://issuer.synthetic.test": [issuer.publicKey],
+    [issuerIdentity]: [issuer.publicKey],
   });
   env.SVAGRANT_ATTENDANT_ISSUER_JWKS_FILE =
     env.SVAGRANT_HOSPITAL_ISSUER_JWKS_FILE;
@@ -178,7 +201,18 @@ export async function setup(
     "policies/demo-hospital/book_appointment/1.0.0.yaml",
   );
   env.SVAGRANT_HOSPITAL_VERIFIER_ID = "demo-hospital";
-  // Eight slots so repeated story runs on one database still find a free one.
+  // Eight slots so repeated story runs on one database still find a free one,
+  // on the third day (UTC) after setup runs.
+  const today = clock();
+  const day = new Date(
+    Date.UTC(
+      today.getUTCFullYear(),
+      today.getUTCMonth(),
+      today.getUTCDate() + 3,
+    ),
+  )
+    .toISOString()
+    .slice(0, 10);
   env.SVAGRANT_HOSPITAL_SLOTS = [
     "09:00",
     "09:30",
@@ -189,7 +223,7 @@ export async function setup(
     "12:00",
     "12:30",
   ]
-    .map((time) => `2026-12-10T${time}:00Z`)
+    .map((time) => `${day}T${time}:00Z`)
     .join(",");
   env.SVAGRANT_HOSPITAL_PORT = "3003";
   env.SVAGRANT_ATTENDANT_RECEIPT_JWK_FILE = attendant.path;
@@ -215,6 +249,7 @@ export async function setup(
   env.SVAGRANT_HOSPITAL_PUBLIC_BASE_URL = env.SVAGRANT_HOSPITAL_URL;
   env.SVAGRANT_HOSPITAL_REQUEST_TTL_SECONDS = "300";
   env.SVAGRANT_ATTENDANT_URL = "http://attendant.svagrant.localhost:3004";
+  env.SVAGRANT_DEMO_AGENT_URL = "http://agent.svagrant.localhost:3005";
   env.SVAGRANT_WALLET_GATEWAY_URL = env.SVAGRANT_GATEWAY_URL;
   env.SVAGRANT_HOSPITAL_GATEWAY_RECEIPT_URL = `${env.SVAGRANT_GATEWAY_URL}/api/v1/verifications/receipt`;
   env.SVAGRANT_ATTENDANT_GATEWAY_RECEIPT_URL =
@@ -251,8 +286,10 @@ if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
-  setup(undefined, console.log, process.argv.includes("--force")).catch(() => {
-    console.error("Dev setup failed (existing dev.env requires --force)");
-    process.exitCode = 1;
-  });
+  setup(undefined, console.log, process.argv.includes("--force")).catch(
+    (error) => {
+      console.error(setupFailure(error));
+      process.exitCode = 1;
+    },
+  );
 }
