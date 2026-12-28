@@ -3,4 +3,4 @@ export {
   assuranceLevels,
   type ReceiptFields,
   type VerificationMethod,
-} from "@svagrant/service-kit";
+} from "../../../packages/service-kit/src/index.js";

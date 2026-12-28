@@ -1,8 +1,8 @@
 import {
   verifyAuthorization,
-  signAttendantReceipt as signReceipt,
+  signReceipt,
   deriveSubjectRef,
-} from "@svagrant/service-kit";
+} from "../../../packages/service-kit/src/index.js";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Writable } from "node:stream";
 

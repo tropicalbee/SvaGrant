@@ -2,7 +2,7 @@ import {
   verifyAuthorization,
   signReceipt,
   deriveSubjectRef,
-} from "@svagrant/service-kit";
+} from "../../../packages/service-kit/src/index.js";
 import {
   createHash,
   randomBytes,

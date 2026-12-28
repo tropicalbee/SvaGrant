@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { SignJWT, importJWK, type JWK } from "jose";
 
-export interface AttendantReceiptFields {
+export interface ReceiptFields {
   serviceId: string;
   workflowId: string;
   consentRequestId: string;
@@ -12,9 +12,6 @@ export interface AttendantReceiptFields {
   serviceSubjectRef: string;
   policyVersion: string;
   result: "VERIFIED" | "REJECTED";
-}
-
-export interface ReceiptFields extends AttendantReceiptFields {
   verificationMethod?: VerificationMethod;
 }
 
@@ -26,13 +23,13 @@ export const assuranceLevels: Record<VerificationMethod, string> = {
   assisted_manual: "assisted_unverified",
 };
 
-async function sign(
+// Every receipt carries the method's fixed assurance level.
+export async function signReceipt(
   privateJwk: JWK,
-  fields: AttendantReceiptFields,
+  fields: ReceiptFields,
   now: Date,
-  method: VerificationMethod,
-  assurance?: string,
 ): Promise<{ receiptRef: string; token: string }> {
+  const method = fields.verificationMethod ?? "sd_jwt_demo";
   const receiptRef = randomUUID();
   const issuedAt = Math.floor(now.getTime() / 1000);
   const token = await new SignJWT({
@@ -44,7 +41,7 @@ async function sign(
     service_subject_ref: fields.serviceSubjectRef,
     policy_version: fields.policyVersion,
     verification_method: method,
-    ...(assurance === undefined ? {} : { assurance_level: assurance }),
+    assurance_level: assuranceLevels[method],
     result: fields.result,
   })
     .setProtectedHeader({
@@ -59,19 +56,4 @@ async function sign(
     .setExpirationTime(issuedAt + 300)
     .sign(await importJWK(privateJwk, "ES256"));
   return { receiptRef, token };
-}
-
-// Hospital receipts always carry the method's fixed assurance level.
-export function signReceipt(privateJwk: JWK, fields: ReceiptFields, now: Date) {
-  const method = fields.verificationMethod ?? "sd_jwt_demo";
-  return sign(privateJwk, fields, now, method, assuranceLevels[method]);
-}
-
-// Preserve the attendant's existing fixed credential receipt profile.
-export function signAttendantReceipt(
-  privateJwk: JWK,
-  fields: AttendantReceiptFields,
-  now: Date,
-) {
-  return sign(privateJwk, fields, now, "sd_jwt_demo");
 }
