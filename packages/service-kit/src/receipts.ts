@@ -53,7 +53,7 @@ export async function signReceipt(
     .setAudience("svagrant-gateway")
     .setJti(receiptRef)
     .setIssuedAt(issuedAt)
-    .setExpirationTime(issuedAt + 300)
+    .setExpirationTime(issuedAt + 900)
     .sign(await importJWK(privateJwk, "ES256"));
   return { receiptRef, token };
 }

@@ -52,7 +52,11 @@ export interface Credential {
   credential: string;
   holder: Pair;
   issuerKey: JWK;
-  statusToken: (entry?: number, issuedAt?: number) => Promise<string>;
+  statusToken: (
+    entry?: number,
+    issuedAt?: number,
+    expiresAt?: number,
+  ) => Promise<string>;
 }
 
 export async function mintCredential(
@@ -93,7 +97,11 @@ export async function mintCredential(
     { _sd: Object.keys(claims) } as never,
     { header: { kid: issuerKey.kid } },
   );
-  const statusToken = async (entry = 0, issuedAt = nowSeconds) =>
+  const statusToken = async (
+    entry = 0,
+    issuedAt = nowSeconds,
+    expiresAt = nowSeconds + 300,
+  ) =>
     new SignJWT({
       status_list: {
         bits: 2,
@@ -108,7 +116,7 @@ export async function mintCredential(
       })
       .setSubject(statusUrl)
       .setIssuedAt(issuedAt)
-      .setExpirationTime(nowSeconds + 300)
+      .setExpirationTime(expiresAt)
       .sign(
         await importJWK({ ...signing.privateKey, kid: issuerKey.kid }, "ES256"),
       );

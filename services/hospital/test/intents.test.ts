@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { decodeJwt } from "jose";
 import { afterEach, expect, test } from "vitest";
 
+import { InvalidIntentError } from "../src/repository.js";
 import { makeHarness, now, sha256, slots } from "./support.js";
 
 type Harness = Awaited<ReturnType<typeof makeHarness>>;
@@ -175,13 +176,19 @@ test("AUTH-13_failed_sync_then_changed_content_syncs_versions_in_order", async (
   expect(h.memory.intents.size).toBe(2);
 });
 
-test("AUTH-13_stale_authorization_refused", async () => {
+test("ISSUE-056 AUTH-13_stale_authorization_fails_and_books_nothing", async () => {
   const h = await harness();
   const receipt = await h.seedReceipt();
   const stale = await h.authorization(receipt);
   const binding = await input(h, receipt.workflowId);
   expect((await submit(h, binding.headers, fields)).statusCode).toBe(200);
-  expect((await h.execute(stale.jwt)).statusCode).toBe(403);
+  const refused = await h.execute(stale.jwt);
+  expect(refused.statusCode).toBe(200);
+  expect(refused.json()).toEqual({
+    status: "FAILED",
+    code: "PRIVATE_REFERENCE_INVALID",
+  });
+  expect(h.memory.operations.size).toBe(0);
   expect(h.memory.repository.bookings()).toBe(0);
   const fresh = await h.authorization(receipt);
   expect((await h.execute(fresh.jwt)).json<{ status: string }>().status).toBe(
@@ -194,15 +201,64 @@ test.each([
   { intent_ref: randomUUID(), intent_version: 1 },
   { intent_version: 999 },
 ])(
-  "AUTH-13_authorization_without_matching_intent_refused %j",
+  "ISSUE-056 AUTH-13_authorization_without_matching_intent_fails_and_stores_nothing %j",
   async (claims) => {
     const h = await harness();
     const receipt = await h.seedReceipt();
     const authorization = await h.authorization(receipt, { claims });
-    expect((await h.execute(authorization.jwt)).statusCode).toBe(403);
+    const response = await h.execute(authorization.jwt);
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({
+      status: "FAILED",
+      code: "PRIVATE_REFERENCE_INVALID",
+    });
     expect(h.memory.repository.bookings()).toBe(0);
+    expect(h.memory.operations.size).toBe(0);
   },
 );
+
+test("ISSUE-056 AUTH-13_unsynced_private_form_fails_and_stores_nothing", async () => {
+  const h = await harness();
+  const receipt = await h.seedReceipt();
+  const authorization = await h.authorization(receipt);
+  for (const row of h.memory.intents.values()) row.syncedAt = null;
+  const response = await h.execute(authorization.jwt);
+  expect(response.statusCode).toBe(200);
+  expect(response.json()).toEqual({
+    status: "FAILED",
+    code: "PRIVATE_REFERENCE_INVALID",
+  });
+  expect(h.memory.operations.size).toBe(0);
+});
+
+test("ISSUE-056 AUTH-13_form_replaced_inside_the_booking_fails_and_stores_nothing", async () => {
+  const h = await harness();
+  const receipt = await h.seedReceipt();
+  const authorization = await h.authorization(receipt);
+  h.memory.repository.book = () => Promise.reject(new InvalidIntentError());
+  const response = await h.execute(authorization.jwt);
+  expect(response.statusCode).toBe(200);
+  expect(response.json()).toEqual({
+    status: "FAILED",
+    code: "PRIVATE_REFERENCE_INVALID",
+  });
+  expect(h.memory.operations.size).toBe(0);
+});
+
+test("ISSUE-056 AUTH-05_stored_booking_wins_over_a_missing_private_form", async () => {
+  const h = await harness();
+  const receipt = await h.seedReceipt();
+  const first = await h.authorization(receipt);
+  const booked = await h.execute(first.jwt);
+  const again = await h.authorization(receipt, {
+    claims: {
+      idempotency_key: first.idempotencyKey,
+      intent_ref: null,
+      intent_version: null,
+    },
+  });
+  expect((await h.execute(again.jwt)).json()).toEqual(booked.json());
+});
 
 test("AUTH-13_intent_of_another_workflow_refused", async () => {
   const h = await harness();

@@ -74,6 +74,7 @@ test.each([false, true])(
       serviceSubjectRef: payload.service_subject_ref,
       intentRef: payload.intent_ref,
       intentVersion: payload.intent_version,
+      expiresAt: new Date((second + 60) * 1000),
     });
   },
 );
@@ -186,7 +187,7 @@ function receiptPayload(fields: ReceiptFields, ref: string) {
     aud: "svagrant-gateway",
     jti: ref,
     iat: second,
-    exp: second + 300,
+    exp: second + 900,
   };
 }
 

@@ -202,7 +202,11 @@ export interface AuthorizationOptions {
 }
 
 export async function makeHarness(
-  options: { issuer?: Credential; subjectKey?: Buffer } = {},
+  options: {
+    issuer?: Credential;
+    subjectKey?: Buffer;
+    now?: () => Date;
+  } = {},
 ) {
   const memory = memoryRepository();
   const challenges = memoryChallenges();
@@ -243,7 +247,7 @@ export async function makeHarness(
     config,
     repository,
     challenges,
-    now: () => now,
+    now: options.now ?? (() => now),
     fetchImpl: (url, init) => {
       const requested =
         typeof url === "string" ? url : url instanceof URL ? url.href : url.url;

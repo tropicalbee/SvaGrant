@@ -417,7 +417,7 @@ test("VC-01 (service side): a valid presentation is VERIFIED and a signed ADR-02
   expect(payload.assurance_level).toBe("credential_demo");
   expect(payload.jti).toMatch(uuid);
   expect(payload.service_subject_ref).toMatch(uuid);
-  expect(payload.exp! - payload.iat!).toBeLessThanOrEqual(300);
+  expect(payload.exp! - payload.iat!).toBe(900);
   expect(payload.iat).toBe(nowSeconds);
   const binding = (await h.memory.repository.findBinding(
     challenge.challenge_ref,
@@ -786,6 +786,8 @@ test.each(["receiptRef", "serviceSubjectRef"] as const)(
       slot: intent.slot,
       intentRef: intent.intentRef,
       intentVersion: intent.version,
+      expiresAt: new Date((nowSeconds + 60) * 1000),
+      now: () => new Date(nowSeconds * 1000),
     };
     const first = await h.memory.repository.book(input);
     expect(await h.memory.repository.book(input)).toEqual(first);
@@ -1001,7 +1003,7 @@ test("a garbage authorization or body shape is refused with no booking", async (
 
 // Status
 
-test("status is UNKNOWN for a key with no record and needs the bearer token", async () => {
+test("ISSUE-056 status is NOT_RECORDED for a key with no record and needs the bearer token", async () => {
   const h = await harness();
   const key = randomUUID();
   const unknown = await h.app.inject({
@@ -1010,7 +1012,7 @@ test("status is UNKNOWN for a key with no record and needs the bearer token", as
     headers: h.bearer,
   });
   expect(unknown.statusCode).toBe(200);
-  expect(unknown.json()).toEqual({ status: "UNKNOWN" });
+  expect(unknown.json()).toEqual({ status: "NOT_RECORDED" });
   const anonymous = await h.app.inject({
     method: "GET",
     url: `/operations/status?idempotency_key=${key}`,

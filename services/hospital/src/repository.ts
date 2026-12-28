@@ -49,6 +49,14 @@ export interface BookingInput {
   slot: string;
   intentRef: string;
   intentVersion: number;
+  // The authorization's expiry and the service clock, read inside the booking lock.
+  expiresAt: Date;
+  now: () => Date;
+}
+export class ExpiredAuthorizationError extends Error {
+  constructor() {
+    super("Hospital authorization expired before storage");
+  }
 }
 export class InvalidIntentError extends Error {
   constructor() {
@@ -395,6 +403,7 @@ export function createPgRepository(pool: Pool): Repository {
       const client = await pool.connect();
       let invalidIntent = false;
       let replayConflict = false;
+      let expired = false;
       try {
         await client.query("BEGIN");
         await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
@@ -425,6 +434,11 @@ export function createPgRepository(pool: Pool): Repository {
             code: existing.code,
             serviceResultRef: existing.serviceResultRef,
           };
+        }
+        // ADR-047: after NOT_RECORDED may have been acted on, nothing commits.
+        if (input.now() >= input.expiresAt) {
+          expired = true;
+          throw new ExpiredAuthorizationError();
         }
         const intent = (
           await client.query<PrivateIntent>(
@@ -489,18 +503,32 @@ export function createPgRepository(pool: Pool): Repository {
         await client.query("ROLLBACK").catch(() => undefined);
         if (replayConflict) throw new ReplayConflictError();
         if (invalidIntent) throw new InvalidIntentError();
+        if (expired) throw new ExpiredAuthorizationError();
         throw new Error("Hospital storage operation failed");
       } finally {
         client.release();
       }
     },
     async findOperation(idempotencyKey, workflowId) {
-      return (
-        await query<BookingRecord>(
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        // The booking lock: "no record" waits for a booking in progress.
+        await client.query(
+          "SELECT pg_advisory_xact_lock(hashtext('hospital_bookings'))",
+        );
+        const found = await client.query<BookingRecord>(
           `SELECT ${bookingColumns} FROM hospital_bookings WHERE idempotency_key = $1 AND ($2::uuid IS NULL OR workflow_id = $2)`,
           [idempotencyKey, workflowId ?? null],
-        )
-      ).rows[0];
+        );
+        await client.query("COMMIT");
+        return found.rows[0];
+      } catch {
+        await client.query("ROLLBACK").catch(() => undefined);
+        throw new Error("Hospital storage operation failed");
+      } finally {
+        client.release();
+      }
     },
   };
 }

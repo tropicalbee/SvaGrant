@@ -416,7 +416,7 @@ test("VC-01 (service side): a valid presentation is VERIFIED and a signed ADR-02
   expect(payload.assurance_level).toBe("credential_demo");
   expect(payload.jti).toMatch(uuid);
   expect(payload.service_subject_ref).toMatch(uuid);
-  expect(payload.exp! - payload.iat!).toBeLessThanOrEqual(300);
+  expect(payload.exp! - payload.iat!).toBe(900);
   expect(payload.iat).toBe(nowSeconds);
   const binding = (await h.memory.repository.findBinding(
     challenge.challenge_ref,
@@ -1014,7 +1014,7 @@ test("a garbage authorization or body shape is refused with no pass", async () =
 
 // Status
 
-test("status is UNKNOWN for a key with no record and needs the bearer token", async () => {
+test("ISSUE-056 status is NOT_RECORDED for a key with no record and needs the bearer token", async () => {
   const h = await harness();
   const key = randomUUID();
   const unknown = await h.app.inject({
@@ -1023,7 +1023,7 @@ test("status is UNKNOWN for a key with no record and needs the bearer token", as
     headers: h.bearer,
   });
   expect(unknown.statusCode).toBe(200);
-  expect(unknown.json()).toEqual({ status: "UNKNOWN" });
+  expect(unknown.json()).toEqual({ status: "NOT_RECORDED" });
   const anonymous = await h.app.inject({
     method: "GET",
     url: `/operations/status?idempotency_key=${key}`,
@@ -1050,6 +1050,54 @@ test("unknown routes get the fixed not-found body", async () => {
   expect(response.json()).toEqual({
     error: { code: "NOT_FOUND", message: "Not found." },
   });
+});
+
+// Late bookings (ADR-047)
+
+test.each([
+  ["at", 60_000, 403, 0],
+  ["just before", 59_999, 200, 1],
+] as const)(
+  "ISSUE-056 AUTH-12: a pass that reaches storage %s the authorization's expiry answers accordingly",
+  async (_name, delay, status, passes) => {
+    let current = new Date(nowSeconds * 1000);
+    const h = await harness({ now: () => current });
+    const { receipt } = await linkedReceipt(h);
+    const { jwt } = await h.authorization(receipt);
+    const issuePass = h.memory.repository.issuePass.bind(h.memory.repository);
+    h.memory.repository.issuePass = (input) => {
+      current = new Date(nowSeconds * 1000 + delay);
+      return issuePass(input);
+    };
+    const response = await h.execute(jwt);
+    expect(response.statusCode).toBe(status);
+    if (status === 403)
+      expect(response.json()).toEqual({
+        error: {
+          code: "INVALID_AUTHORIZATION",
+          message: "Operation authorization refused.",
+        },
+      });
+    expect(h.memory.passes.size).toBe(passes);
+    expect(h.memory.operations.size).toBe(passes);
+  },
+);
+
+test("ISSUE-056 AUTH-05: a replay whose authorization expires before storage still returns the first pass", async () => {
+  let current = new Date(nowSeconds * 1000);
+  const h = await harness({ now: () => current });
+  const { receipt } = await linkedReceipt(h);
+  const { jwt } = await h.authorization(receipt);
+  const first = await h.execute(jwt);
+  const issuePass = h.memory.repository.issuePass.bind(h.memory.repository);
+  h.memory.repository.issuePass = (input) => {
+    current = new Date(nowSeconds * 1000 + 61_000);
+    return issuePass(input);
+  };
+  const replay = await h.execute(jwt);
+  expect(replay.statusCode).toBe(200);
+  expect(replay.json()).toEqual(first.json());
+  expect(h.memory.passes.size).toBe(1);
 });
 
 // PRIV-10

@@ -13,7 +13,7 @@ import { verifyPresentation } from "../../../packages/verifier-core/src/index.js
 
 import { operation, type AttendantConfig } from "./config.js";
 
-import type { Repository } from "./repository.js";
+import { ExpiredAuthorizationError, type Repository } from "./repository.js";
 
 export type { AttendantConfig } from "./config.js";
 
@@ -88,6 +88,7 @@ const messages: Record<string, string> = {
   RECEIPT_DELIVERY_FAILED: "Receipt could not be delivered.",
   INTERNAL_ERROR: "Internal error.",
   INVALID_REQUEST: "Invalid request.",
+  STATUS_UNAVAILABLE: "Credential status is unavailable.",
 };
 
 function fail(reply: FastifyReply, status: number, code: string) {
@@ -359,6 +360,15 @@ export function buildAttendantApp(options: AttendantAppOptions) {
       const nonce = presentationNonce(presentation);
       if (nonce === undefined || !matchesNonce(nonce, binding.nonceSha256))
         return fail(reply, 409, "NONCE_REPLAY");
+      // Fetched before consumption, so an outage leaves the challenge usable.
+      const issuer = credentialIssuer(presentation);
+      const statusUrl =
+        issuer !== undefined && Object.hasOwn(config.statusListUrls, issuer)
+          ? config.statusListUrls[issuer]
+          : undefined;
+      const statusToken = await fetchStatusList(fetchImpl, statusUrl);
+      if (statusUrl !== undefined && statusToken === "")
+        return fail(reply, 503, "STATUS_UNAVAILABLE");
       const now = clock();
       const consumed = await challenges.consumeHash(
         config.verifierId,
@@ -368,16 +378,8 @@ export function buildAttendantApp(options: AttendantAppOptions) {
       if (!consumed.ok || consumed.requestRef !== binding.challengeRef)
         return fail(reply, 409, "NONCE_REPLAY");
       await repository.markBindingConsumed(binding.challengeRef);
-      const issuer = credentialIssuer(presentation);
-      const statusUrl =
-        issuer !== undefined && Object.hasOwn(config.statusListUrls, issuer)
-          ? config.statusListUrls[issuer]
-          : undefined;
       const verification = await verifyPresentation(presentation, {
-        statusList: {
-          uri: statusUrl ?? "",
-          token: await fetchStatusList(fetchImpl, statusUrl),
-        },
+        statusList: { uri: statusUrl ?? "", token: statusToken },
         audience: config.verifierId,
         nonce,
         requiredClaims: binding.requiredClaims,
@@ -471,16 +473,24 @@ export function buildAttendantApp(options: AttendantAppOptions) {
       const appointmentRef = await repository.findAppointmentLink(
         receipt.workflowId,
       );
-      const record = await repository.issuePass({
-        idempotencyKey: authorization.idempotencyKey,
-        workflowId: receipt.workflowId,
-        receiptRef: receipt.receiptRef,
-        serviceSubjectRef: receipt.serviceSubjectRef,
-        appointmentRef,
-      });
-      return record.status === "SUCCEEDED"
-        ? { status: "SUCCEEDED", service_result_ref: record.serviceResultRef }
-        : { status: "FAILED", code: record.code };
+      try {
+        const record = await repository.issuePass({
+          idempotencyKey: authorization.idempotencyKey,
+          workflowId: receipt.workflowId,
+          receiptRef: receipt.receiptRef,
+          serviceSubjectRef: receipt.serviceSubjectRef,
+          appointmentRef,
+          expiresAt: authorization.expiresAt,
+          now: clock,
+        });
+        return record.status === "SUCCEEDED"
+          ? { status: "SUCCEEDED", service_result_ref: record.serviceResultRef }
+          : { status: "FAILED", code: record.code };
+      } catch (error) {
+        if (error instanceof ExpiredAuthorizationError)
+          return fail(reply, 403, "INVALID_AUTHORIZATION");
+        throw error;
+      }
     },
   );
 
@@ -538,7 +548,7 @@ export function buildAttendantApp(options: AttendantAppOptions) {
                 type: "object",
                 additionalProperties: false,
                 required: ["status"],
-                properties: { status: { const: "UNKNOWN" } },
+                properties: { status: { const: "NOT_RECORDED" } },
               },
             ],
           },
@@ -555,7 +565,7 @@ export function buildAttendantApp(options: AttendantAppOptions) {
       const record = await repository.findOperation(
         request.query.idempotency_key,
       );
-      if (!record) return { status: "UNKNOWN" };
+      if (!record) return { status: "NOT_RECORDED" };
       return record.status === "SUCCEEDED"
         ? { status: "SUCCEEDED", service_result_ref: record.serviceResultRef }
         : { status: "FAILED", code: record.code };

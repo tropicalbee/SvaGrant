@@ -19,7 +19,11 @@ import { verifyPresentation } from "../../../packages/verifier-core/src/index.js
 import type { HospitalConfig } from "./config.js";
 
 import type { InputBinding, PrivateIntent, Repository } from "./repository.js";
-import { InvalidIntentError, ReplayConflictError } from "./repository.js";
+import {
+  ExpiredAuthorizationError,
+  InvalidIntentError,
+  ReplayConflictError,
+} from "./repository.js";
 
 import {
   createRequestIssuer,
@@ -94,6 +98,8 @@ const operationOutcomes = [
     },
   },
 ];
+// Nothing is stored for a missing or outdated private form, so only execute reports it.
+const missingForm = { status: "FAILED", code: "PRIVATE_REFERENCE_INVALID" };
 const messages: Record<string, string> = {
   UNAUTHENTICATED: "Authentication required.",
   VALIDATION_ERROR: "Invalid request.",
@@ -108,6 +114,7 @@ const messages: Record<string, string> = {
   INTENT_SYNC_FAILED: "Private selection could not be synchronized.",
   STATE_MISMATCH: "Presentation state does not match.",
   GATEWAY_UNAVAILABLE: "Request service is unavailable.",
+  STATUS_UNAVAILABLE: "Credential status is unavailable.",
 };
 
 function fail(reply: FastifyReply, status: number, code: string) {
@@ -651,6 +658,15 @@ export function buildHospitalApp(options: HospitalAppOptions) {
       const nonce = presentationNonce(presentation);
       if (nonce === undefined || !matchesNonce(nonce, binding.nonceSha256))
         return fail(reply, 409, "NONCE_REPLAY");
+      // Fetched before consumption, so an outage leaves the challenge usable.
+      const issuer = credentialIssuer(presentation);
+      const statusUrl =
+        issuer !== undefined && Object.hasOwn(config.statusListUrls, issuer)
+          ? config.statusListUrls[issuer]
+          : undefined;
+      const statusToken = await fetchStatusList(fetchImpl, statusUrl);
+      if (statusUrl !== undefined && statusToken === "")
+        return fail(reply, 503, "STATUS_UNAVAILABLE");
       const now = clock();
       const consumed = await challenges.consumeHash(
         config.verifierId,
@@ -660,16 +676,8 @@ export function buildHospitalApp(options: HospitalAppOptions) {
       if (!consumed.ok || consumed.requestRef !== binding.challengeRef)
         return fail(reply, 409, "NONCE_REPLAY");
       await repository.markBindingConsumed(binding.challengeRef);
-      const issuer = credentialIssuer(presentation);
-      const statusUrl =
-        issuer !== undefined && Object.hasOwn(config.statusListUrls, issuer)
-          ? config.statusListUrls[issuer]
-          : undefined;
       const verification = await verifyPresentation(presentation, {
-        statusList: {
-          uri: statusUrl ?? "",
-          token: await fetchStatusList(fetchImpl, statusUrl),
-        },
+        statusList: { uri: statusUrl ?? "", token: statusToken },
         audience: config.verifierId,
         nonce,
         requiredClaims: binding.requiredClaims,
@@ -818,7 +826,23 @@ export function buildHospitalApp(options: HospitalAppOptions) {
     {
       onRequest: requireGateway,
       schema: {
-        response: { ...errors, 200: { oneOf: operationOutcomes } },
+        response: {
+          ...errors,
+          200: {
+            oneOf: [
+              ...operationOutcomes,
+              {
+                type: "object",
+                additionalProperties: false,
+                required: ["status", "code"],
+                properties: {
+                  status: { const: "FAILED" },
+                  code: { const: missingForm.code },
+                },
+              },
+            ],
+          },
+        },
         querystring: emptyQuery,
         body: {
           type: "object",
@@ -855,11 +879,7 @@ export function buildHospitalApp(options: HospitalAppOptions) {
               authorization.intentVersion,
             )
           : undefined;
-      if (
-        !intent ||
-        !intent.syncedAt ||
-        intent.workflowId !== authorization.workflowId
-      )
+      if (intent && intent.workflowId !== authorization.workflowId)
         return fail(reply, 403, "INVALID_AUTHORIZATION");
       const cached = await repository.findOperation(
         authorization.idempotencyKey,
@@ -877,11 +897,12 @@ export function buildHospitalApp(options: HospitalAppOptions) {
       }
       const latest = await repository.latestIntent(authorization.workflowId);
       if (
+        !intent?.syncedAt ||
         !latest ||
         latest.intentRef !== intent.intentRef ||
         latest.version !== intent.version
       )
-        return fail(reply, 403, "INVALID_AUTHORIZATION");
+        return missingForm;
       try {
         const record = await repository.book({
           idempotencyKey: authorization.idempotencyKey,
@@ -891,6 +912,8 @@ export function buildHospitalApp(options: HospitalAppOptions) {
           slot: intent.slot,
           intentRef: intent.intentRef,
           intentVersion: intent.version,
+          expiresAt: authorization.expiresAt,
+          now: clock,
         });
         return record.status === "SUCCEEDED"
           ? { status: "SUCCEEDED", service_result_ref: record.serviceResultRef }
@@ -898,7 +921,8 @@ export function buildHospitalApp(options: HospitalAppOptions) {
       } catch (error) {
         if (error instanceof ReplayConflictError)
           return fail(reply, 409, "CONFLICT");
-        if (error instanceof InvalidIntentError)
+        if (error instanceof InvalidIntentError) return missingForm;
+        if (error instanceof ExpiredAuthorizationError)
           return fail(reply, 403, "INVALID_AUTHORIZATION");
         throw error;
       }
@@ -919,7 +943,7 @@ export function buildHospitalApp(options: HospitalAppOptions) {
                 type: "object",
                 additionalProperties: false,
                 required: ["status"],
-                properties: { status: { const: "UNKNOWN" } },
+                properties: { status: { const: "NOT_RECORDED" } },
               },
             ],
           },
@@ -936,7 +960,7 @@ export function buildHospitalApp(options: HospitalAppOptions) {
       const record = await repository.findOperation(
         request.query.idempotency_key,
       );
-      if (!record) return { status: "UNKNOWN" };
+      if (!record) return { status: "NOT_RECORDED" };
       return record.status === "SUCCEEDED"
         ? { status: "SUCCEEDED", service_result_ref: record.serviceResultRef }
         : { status: "FAILED", code: record.code };

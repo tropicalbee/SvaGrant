@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 
-import type {
-  ChallengeBinding,
-  IssuedReceipt,
-  OperationRecord,
-  PassRecord,
-  Repository,
+import {
+  ExpiredAuthorizationError,
+  type ChallengeBinding,
+  type IssuedReceipt,
+  type OperationRecord,
+  type PassRecord,
+  type Repository,
 } from "../src/repository.js";
 
 // Persistence substitute only: it enforces the same unique keys as the future pg schema.
@@ -53,6 +54,7 @@ export function memoryRepository() {
       await Promise.resolve();
       const existing = operations.get(input.idempotencyKey);
       if (existing) return structuredClone(existing);
+      if (input.now() >= input.expiresAt) throw new ExpiredAuthorizationError();
       let record: OperationRecord;
       if (input.appointmentRef === undefined) {
         record = {

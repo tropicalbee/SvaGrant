@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { Pool, QueryResultRow } from "pg";
-import type {
-  ChallengeBinding,
-  IssuedReceipt,
-  OperationRecord,
-  Repository,
+import {
+  ExpiredAuthorizationError,
+  type ChallengeBinding,
+  type IssuedReceipt,
+  type OperationRecord,
+  type Repository,
 } from "./repository.js";
 
 // PostgreSQL storage for the attendant. It holds exactly what the Repository
@@ -138,6 +139,7 @@ export function createPgRepository(pool: Pool): Repository {
     },
     async issuePass(input) {
       const client = await pool.connect();
+      let expired = false;
       try {
         await client.query("BEGIN");
         await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
@@ -152,6 +154,11 @@ export function createPgRepository(pool: Pool): Repository {
         if (existing) {
           await client.query("COMMIT");
           return existing;
+        }
+        // ADR-047: after NOT_RECORDED may have been acted on, nothing commits.
+        if (input.now() >= input.expiresAt) {
+          expired = true;
+          throw new ExpiredAuthorizationError();
         }
         const passRef = randomUUID();
         const record: OperationRecord =
@@ -195,18 +202,32 @@ export function createPgRepository(pool: Pool): Repository {
         return record;
       } catch {
         await client.query("ROLLBACK").catch(() => undefined);
+        if (expired) throw new ExpiredAuthorizationError();
         throw new Error("Attendant storage operation failed");
       } finally {
         client.release();
       }
     },
     async findOperation(idempotencyKey) {
-      return (
-        await query<OperationRecord>(
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        // The pass lock: "no record" waits for a pass in progress.
+        await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+          "attendant-pass:" + idempotencyKey,
+        ]);
+        const found = await client.query<OperationRecord>(
           `SELECT ${operationColumns} FROM attendant_operations WHERE idempotency_key = $1`,
           [idempotencyKey],
-        )
-      ).rows[0];
+        );
+        await client.query("COMMIT");
+        return found.rows[0];
+      } catch {
+        await client.query("ROLLBACK").catch(() => undefined);
+        throw new Error("Attendant storage operation failed");
+      } finally {
+        client.release();
+      }
     },
   };
 }

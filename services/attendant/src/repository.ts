@@ -40,6 +40,14 @@ export interface PassInput {
   serviceSubjectRef: string;
   // Undefined when the workflow has no linked appointment: the failure is recorded, no pass is made.
   appointmentRef: string | undefined;
+  // The authorization's expiry and the service clock, read inside the pass lock.
+  expiresAt: Date;
+  now: () => Date;
+}
+export class ExpiredAuthorizationError extends Error {
+  constructor() {
+    super("Attendant authorization expired before storage");
+  }
 }
 export interface Repository {
   migrate(): Promise<void>;

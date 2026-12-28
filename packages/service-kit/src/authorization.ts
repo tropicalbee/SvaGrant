@@ -8,6 +8,7 @@ export interface OperationAuthorization {
   serviceSubjectRef: string;
   intentRef: string | null;
   intentVersion: number | null;
+  expiresAt: Date;
 }
 
 // The exact ADR-021 claim set. A missing or extra claim refuses the token.
@@ -85,6 +86,7 @@ export async function verifyAuthorization(
       serviceSubjectRef: payload.service_subject_ref,
       intentRef: payload.intent_ref,
       intentVersion: payload.intent_version as number | null,
+      expiresAt: new Date(expiresAt * 1000),
     };
   } catch {
     return undefined;

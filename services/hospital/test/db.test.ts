@@ -5,6 +5,7 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 
 import {
   createPgRepository,
+  ExpiredAuthorizationError,
   ReplayConflictError,
   type IssuedReceipt,
   type Repository,
@@ -91,6 +92,8 @@ const input = async (
     slot,
     intentRef: intent.intentRef,
     intentVersion: intent.version,
+    expiresAt: new Date(Date.now() + 60_000),
+    now: () => new Date(),
   };
 };
 
@@ -279,6 +282,21 @@ test("a full day gives SLOT_UNAVAILABLE and the failure is stored for its key", 
   expect(await repository.findOperation(randomUUID())).toBeUndefined();
 });
 
+test("ISSUE-056: an expired authorization books nothing, and a stored booking is still returned", async () => {
+  const issued = await receipt();
+  const slot = freshSlots(1)[0]!;
+  const booking = await input(issued, slot);
+  const late = { ...booking, expiresAt: new Date(Date.now() - 1000) };
+  await expect(repository.book(late)).rejects.toBeInstanceOf(
+    ExpiredAuthorizationError,
+  );
+  expect(
+    await repository.findOperation(booking.idempotencyKey),
+  ).toBeUndefined();
+  const first = await repository.book(booking);
+  expect(await repository.book(late)).toEqual(first);
+});
+
 test("the database refuses a booking that names no stored receipt", async () => {
   const orphan = {
     receiptRef: randomUUID(),
@@ -356,6 +374,8 @@ test("AUTH-13: intent inputs and immutable versions round trip, and only booking
     slot,
     intentRef: second.intent.intentRef,
     intentVersion: 2,
+    expiresAt: new Date(Date.now() + 60_000),
+    now: () => new Date(),
   };
   await expect(
     repository.book({ ...prepared, intentVersion: 1 }),

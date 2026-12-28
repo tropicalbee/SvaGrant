@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { InvalidIntentError, ReplayConflictError } from "../src/repository.js";
+import {
+  ExpiredAuthorizationError,
+  InvalidIntentError,
+  ReplayConflictError,
+} from "../src/repository.js";
 
 import type {
   ChallengeBinding,
@@ -143,6 +147,7 @@ export function memoryRepository() {
           serviceResultRef: existing.serviceResultRef,
         };
       }
+      if (input.now() >= input.expiresAt) throw new ExpiredAuthorizationError();
       const intent = latest(input.workflowId);
       if (
         !intent ||

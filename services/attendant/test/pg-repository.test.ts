@@ -3,7 +3,10 @@ import type { Pool } from "pg";
 import { expect, test } from "vitest";
 
 import { createPgRepository } from "../src/index.js";
-import type { PassInput } from "../src/repository.js";
+import {
+  ExpiredAuthorizationError,
+  type PassInput,
+} from "../src/repository.js";
 
 function recordingPool() {
   const calls: { sql: string; values: unknown[] }[] = [];
@@ -24,6 +27,8 @@ const passInput = (): PassInput => ({
   receiptRef: randomUUID(),
   serviceSubjectRef: randomUUID(),
   appointmentRef: randomUUID(),
+  expiresAt: new Date(2000),
+  now: () => new Date(1000),
 });
 
 test("ATT-PG-01 PRIV-10 exported repository binds the appointment reference", async () => {
@@ -114,4 +119,53 @@ test("ATT-PG-02 PRIV-10 receipt and pass SQL match fixed parameterized fixtures"
     },
     { sql: "COMMIT", values: [] },
   ]);
+});
+
+test.each([
+  ["at", 2000, false],
+  ["just before", 1999, true],
+] as const)(
+  "ISSUE-056 AUTH-12 the clock is read after the lock: %s the expiry",
+  async (_name, instant, issues) => {
+    const { pool, calls } = recordingPool();
+    const locked = () => calls.some(({ sql }) => sql.includes("advisory"));
+    const result = createPgRepository(pool).issuePass({
+      ...passInput(),
+      now: () => new Date(locked() ? instant : 1000),
+    });
+    if (issues) await expect(result).resolves.toBeDefined();
+    else await expect(result).rejects.toBeInstanceOf(ExpiredAuthorizationError);
+    expect(calls.some(({ sql }) => sql.startsWith("INSERT"))).toBe(issues);
+    expect(calls.at(-1)?.sql).toBe(issues ? "COMMIT" : "ROLLBACK");
+  },
+);
+
+test("ISSUE-056 AUTH-05 a recorded outcome is returned even after expiry", async () => {
+  const row = { idempotencyKey: "k", status: "SUCCEEDED" };
+  const query = (sql: string) =>
+    Promise.resolve({
+      rows: sql.includes("FROM attendant_operations") ? [row] : [],
+    });
+  const pool = {
+    connect: () => Promise.resolve({ query, release() {} }),
+  } as unknown as Pool;
+  await expect(
+    createPgRepository(pool).issuePass({
+      ...passInput(),
+      now: () => new Date(3000),
+    }),
+  ).resolves.toEqual(row);
+});
+
+test("ISSUE-056 the status read takes the pass lock before it reads", async () => {
+  const { pool, calls } = recordingPool();
+  const key = randomUUID();
+  expect(await createPgRepository(pool).findOperation(key)).toBeUndefined();
+  expect(calls.map(({ sql }) => sql.split(" FROM ")[1] ?? sql)).toEqual([
+    "BEGIN",
+    "SELECT pg_advisory_xact_lock(hashtext($1))",
+    "attendant_operations WHERE idempotency_key = $1",
+    "COMMIT",
+  ]);
+  expect(calls[1]!.values).toEqual(["attendant-pass:" + key]);
 });

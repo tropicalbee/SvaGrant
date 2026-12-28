@@ -39,10 +39,20 @@ tests and manifests explicitly so local key files are never rewritten.
 
 The gateway supplies `challenge_ref`; the challenge response contains only
 `nonce`, `audience` and `expires_at`. Bindings store only the nonce SHA-256.
-Presentation handling consumes that hash before parsing, checks the KB-JWT
-nonce's digest and runs the shared verifier. A rejected attempt also consumes
-the challenge. Reissuing an unconsumed reference replaces its nonce; a consumed
-reference is refused.
+Presentation handling first compares the KB-JWT nonce with that hash. A missing
+or different nonce gets `409 NONCE_REPLAY` and consumes nothing. A wrong
+request state gets `422 STATE_MISMATCH` and also consumes nothing. With the
+right nonce the service fetches the issuer's status list. If the list can't be
+fetched, the answer is `503 STATUS_UNAVAILABLE`, nothing is consumed, and the
+same presentation can be sent again. Then the challenge is consumed and the
+shared verifier runs, so a rejected credential uses up the challenge (ADR-042).
+Reissuing an unconsumed reference replaces its nonce; a consumed reference is
+refused.
+
+`POST /operations/execute` answers `200` with `FAILED` and
+`PRIVATE_REFERENCE_INVALID` when the private form is missing or outdated, and
+stores nothing. `GET /operations/status` answers `NOT_RECORDED` when it holds no
+record of the key (ADR-047).
 
 `npm.cmd test -w services/hospital` runs the HTTP/crypto tests without Docker.
 `npm.cmd run test:db -w services/hospital` requires a hospital test database URL
