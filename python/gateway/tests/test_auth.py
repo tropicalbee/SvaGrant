@@ -557,7 +557,9 @@ def test_AUTH_MCP_whoami_returns_only_the_agent_identity() -> None:
             headers={"Authorization": "Bearer " + data.tokens["agent"]},
         )
     assert response.status_code == 200
-    assert response.json() == {"principal_ref": str(data.agent_id), "kind": "agent"}
+    # The registered ref, as the operator sees it in the agent file, not the row id.
+    assert data.agent_ref != data.agent_id
+    assert response.json() == {"principal_ref": str(data.agent_ref), "kind": "agent"}
     assert response.headers["cache-control"] == "no-store"
 
 

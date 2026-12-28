@@ -11,7 +11,7 @@ from mcp.server.stdio import stdio_server
 from svagrant_agent.config import ConfigurationError
 from svagrant_agent.tools import Gateway
 
-from .auth import agent_token, expected_agent, verify_agent
+from .auth import StartupRefused, agent_token, expected_agent, verify_agent
 from .server import build_server
 
 
@@ -52,6 +52,9 @@ def main(
         return 0
     except KeyboardInterrupt:
         return 130
+    except StartupRefused as refused:
+        print(f"MCP startup failed: {refused}", file=sys.stderr)
+        return 1
     except Exception:
         print("MCP startup or transport failed", file=sys.stderr)
         return 1

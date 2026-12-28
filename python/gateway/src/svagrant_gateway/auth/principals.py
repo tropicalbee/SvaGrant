@@ -31,6 +31,8 @@ class CitizenPrincipal:
 class AgentPrincipal:
     ref: UUID
     kind: Literal["agent"] = "agent"
+    # The agent file's ref, reported by whoami; `ref` is the database row id.
+    registered_ref: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -107,7 +109,7 @@ def agent_principal(request: Request) -> AgentPrincipal:
             repository: AuthRepository = request.app.state.auth_repository
             identity = repository.agent_by_principal(agent.principal_ref)
             if identity is not None and identity.is_active:
-                return AgentPrincipal(identity.ref)
+                return AgentPrincipal(identity.ref, registered_ref=agent.principal_ref)
     raise ApiError("UNAUTHENTICATED")
 
 
