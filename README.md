@@ -249,3 +249,7 @@ assets/            screenshots
 ```
 
 Each Node workspace keeps `src/` and `test/` beside its manifest. Each Python project has its own manifest and lock.
+
+---
+
+Made by [@tropicalbee](https://github.com/tropicalbee).
