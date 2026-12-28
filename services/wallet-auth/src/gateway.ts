@@ -147,6 +147,66 @@ export function createGatewayClient(config: GatewayConfig) {
     }
   }
 
+  // Decision and challenge reissue share the answer and refusal shapes.
+  async function approval(
+    requestId: string,
+    action: "decision" | "challenge",
+    body: unknown,
+  ): Promise<DecisionResult> {
+    const result = await call(
+      "POST",
+      `/api/v1/wallet/consents/${encodeURIComponent(requestId)}/${action}`,
+      body,
+    );
+    const payload = result.body;
+    if (result.status >= 400 && result.status < 500) {
+      const error = record(payload) ? payload.error : undefined;
+      const code =
+        record(error) && typeof error.code === "string"
+          ? error.code
+          : undefined;
+      const known =
+        code !== undefined && Object.hasOwn(passThrough, code)
+          ? passThrough[code]
+          : undefined;
+      if (code && known && known.status === result.status)
+        throw new GatewayRefusal(code, known.status, known.message);
+      throw new UpstreamError();
+    }
+    if (
+      result.status !== 200 ||
+      !record(payload) ||
+      payload.request_id !== requestId ||
+      !text(payload.status)
+    )
+      throw new UpstreamError();
+    const request = {
+      request_uri: nullable(payload.request_uri ?? null),
+      openid4vp_uri: nullable(payload.openid4vp_uri ?? null),
+      state: nullable(payload.state ?? null),
+    };
+    const given = Object.values(request).filter((item) => item !== null);
+    // All three or none; a partial set is a gateway fault.
+    if (given.length !== 0 && given.length !== 3) throw new UpstreamError();
+    return {
+      request_id: payload.request_id,
+      status: payload.status,
+      challenge_ref: nullableId(payload.challenge_ref ?? null),
+      nonce: nullable(payload.nonce ?? null),
+      audience: nullable(payload.audience ?? null),
+      expires_at: nullable(payload.expires_at ?? null),
+      ...(request.request_uri !== null &&
+      request.openid4vp_uri !== null &&
+      request.state !== null
+        ? {
+            request_uri: request.request_uri,
+            openid4vp_uri: request.openid4vp_uri,
+            state: request.state,
+          }
+        : {}),
+    };
+  }
+
   return {
     async pending(accountRef: string): Promise<PendingPage> {
       const result = await call(
@@ -176,58 +236,13 @@ export function createGatewayClient(config: GatewayConfig) {
         cross_device?: true;
       },
     ): Promise<DecisionResult> {
-      const result = await call(
-        "POST",
-        `/api/v1/wallet/consents/${encodeURIComponent(requestId)}/decision`,
-        decision,
-      );
-      const payload = result.body;
-      if (result.status >= 400 && result.status < 500) {
-        const error = record(payload) ? payload.error : undefined;
-        const code =
-          record(error) && typeof error.code === "string"
-            ? error.code
-            : undefined;
-        const known =
-          code !== undefined && Object.hasOwn(passThrough, code)
-            ? passThrough[code]
-            : undefined;
-        if (code && known && known.status === result.status)
-          throw new GatewayRefusal(code, known.status, known.message);
-        throw new UpstreamError();
-      }
-      if (
-        result.status !== 200 ||
-        !record(payload) ||
-        payload.request_id !== requestId ||
-        !text(payload.status)
-      )
-        throw new UpstreamError();
-      const request = {
-        request_uri: nullable(payload.request_uri ?? null),
-        openid4vp_uri: nullable(payload.openid4vp_uri ?? null),
-        state: nullable(payload.state ?? null),
-      };
-      const given = Object.values(request).filter((item) => item !== null);
-      // All three or none; a partial set is a gateway fault.
-      if (given.length !== 0 && given.length !== 3) throw new UpstreamError();
-      return {
-        request_id: payload.request_id,
-        status: payload.status,
-        challenge_ref: nullableId(payload.challenge_ref ?? null),
-        nonce: nullable(payload.nonce ?? null),
-        audience: nullable(payload.audience ?? null),
-        expires_at: nullable(payload.expires_at ?? null),
-        ...(request.request_uri !== null &&
-        request.openid4vp_uri !== null &&
-        request.state !== null
-          ? {
-              request_uri: request.request_uri,
-              openid4vp_uri: request.openid4vp_uri,
-              state: request.state,
-            }
-          : {}),
-      };
+      return approval(requestId, "decision", decision);
+    },
+    async reissue(
+      requestId: string,
+      request: { wallet_account_ref: string; cross_device?: true },
+    ): Promise<DecisionResult> {
+      return approval(requestId, "challenge", request);
     },
   };
 }

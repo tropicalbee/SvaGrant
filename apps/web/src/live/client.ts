@@ -31,6 +31,13 @@ const NOT_BOOKED = ["FAILED", "CANCELLED", "EXPIRED"];
 const CLAIMS = "date_of_birth,full_name";
 const ISSUER = "https://issuer.synthetic.test";
 const POLL_MS = 1000;
+// Codes that mean the answer was lost, not that the request was refused.
+const ANSWER_LOST = [
+  "CONNECTION_LOST",
+  "INTERNAL_ERROR",
+  "INVALID_RESPONSE",
+  "UPSTREAM_ERROR",
+];
 
 export interface Dependencies {
   fetch: typeof fetch;
@@ -333,6 +340,22 @@ export function createLiveSession(deps: Dependencies) {
       body: { decision, approved_claims: claims },
     });
 
+  // The gateway keeps no nonce, so a lost approval asks for a new one, once.
+  async function approve(requestId: string, claims: unknown[]) {
+    try {
+      return await decide(requestId, "APPROVED", claims);
+    } catch (error) {
+      if (!ANSWER_LOST.includes(codeOf(error))) throw error;
+      try {
+        return await wallet(`/v1/consents/${requestId}/challenge`, {
+          body: {},
+        });
+      } catch {
+        throw error;
+      }
+    }
+  }
+
   // Returns false when she declines.
   async function shareDetails(consent: Record<string, unknown>) {
     requireMatch(consent, {
@@ -357,7 +380,7 @@ export function createLiveSession(deps: Dependencies) {
       try {
         await reauth(password);
         await openGateway();
-        approved = await fresh(5, () => decide(requestId, "APPROVED", claims));
+        approved = await fresh(5, () => approve(requestId, claims));
         break;
       } catch (error) {
         if (codeOf(error) !== "AUTHENTICATION_FAILED") throw error;

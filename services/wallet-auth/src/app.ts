@@ -88,6 +88,40 @@ function optionalEmptyBody(
   done();
 }
 
+const requestIdParams = {
+  type: "object",
+  additionalProperties: false,
+  required: ["requestId"],
+  properties: { requestId: { type: "string", pattern: uuidPattern } },
+};
+// The answer of the decision and challenge routes.
+const approvalResponses = {
+  ...objectErrors,
+  200: {
+    type: "object",
+    additionalProperties: false,
+    required: [
+      "request_id",
+      "status",
+      "challenge_ref",
+      "nonce",
+      "audience",
+      "expires_at",
+    ],
+    properties: {
+      request_id: string,
+      status: string,
+      challenge_ref: nullableString,
+      nonce: nullableString,
+      audience: nullableString,
+      expires_at: nullableString,
+      request_uri: string,
+      openid4vp_uri: string,
+      state: string,
+    },
+  },
+};
+
 export function buildWalletAuthApp(options: {
   repository: Repository;
   sourceKey: string;
@@ -449,6 +483,14 @@ export function buildWalletAuthApp(options: {
       fail(reply, 502, "UPSTREAM_ERROR", "Upstream request failed");
     const invalidSession = (reply: FastifyReply) =>
       fail(reply, 401, "SESSION_INVALID", "Session invalid");
+    const stale = (reply: FastifyReply) =>
+      fail(reply, 403, "REAUTH_REQUIRED", "Reauthentication required");
+    const refused = (reply: FastifyReply, error: unknown) => {
+      if (error instanceof GatewayRefusal)
+        return fail(reply, error.status, error.code, error.fixedMessage);
+      if (error instanceof UpstreamError) return upstream(reply);
+      throw error;
+    };
     // The account comes only from the bearer session, never from the request.
     async function sessionAccount(request: FastifyRequest) {
       const hash = bearer(request);
@@ -574,12 +616,7 @@ export function buildWalletAuthApp(options: {
       {
         schema: {
           querystring: emptyObject,
-          params: {
-            type: "object",
-            additionalProperties: false,
-            required: ["requestId"],
-            properties: { requestId: { type: "string", pattern: uuidPattern } },
-          },
+          params: requestIdParams,
           body: {
             type: "object",
             additionalProperties: false,
@@ -594,32 +631,7 @@ export function buildWalletAuthApp(options: {
               cross_device: { type: "boolean" },
             },
           },
-          response: {
-            ...objectErrors,
-            200: {
-              type: "object",
-              additionalProperties: false,
-              required: [
-                "request_id",
-                "status",
-                "challenge_ref",
-                "nonce",
-                "audience",
-                "expires_at",
-              ],
-              properties: {
-                request_id: string,
-                status: string,
-                challenge_ref: nullableString,
-                nonce: nullableString,
-                audience: nullableString,
-                expires_at: nullableString,
-                request_uri: string,
-                openid4vp_uri: string,
-                state: string,
-              },
-            },
-          },
+          response: approvalResponses,
         },
       },
       async (request, reply) => {
@@ -629,12 +641,7 @@ export function buildWalletAuthApp(options: {
           request.body.decision === "APPROVED" &&
           !freshReauth(context.session, context.now)
         )
-          return fail(
-            reply,
-            403,
-            "REAUTH_REQUIRED",
-            "Reauthentication required",
-          );
+          return stale(reply);
         try {
           return await gateway.decide(request.params.requestId, {
             wallet_account_ref: context.accountId,
@@ -646,10 +653,43 @@ export function buildWalletAuthApp(options: {
               : {}),
           });
         } catch (error) {
-          if (error instanceof GatewayRefusal)
-            return fail(reply, error.status, error.code, error.fixedMessage);
-          if (error instanceof UpstreamError) return upstream(reply);
-          throw error;
+          return refused(reply, error);
+        }
+      },
+    );
+
+    // Re-sends the challenge of an approval whose response was lost.
+    app.post<{
+      Params: { requestId: string };
+      Body: { cross_device?: boolean };
+    }>(
+      "/v1/consents/:requestId/challenge",
+      {
+        preValidation: optionalEmptyBody,
+        schema: {
+          querystring: emptyObject,
+          params: requestIdParams,
+          body: {
+            type: "object",
+            additionalProperties: false,
+            properties: { cross_device: { type: "boolean" } },
+          },
+          response: approvalResponses,
+        },
+      },
+      async (request, reply) => {
+        const context = await sessionAccount(request);
+        if (!context) return invalidSession(reply);
+        if (!freshReauth(context.session, context.now)) return stale(reply);
+        try {
+          return await gateway.reissue(request.params.requestId, {
+            wallet_account_ref: context.accountId,
+            ...(request.body.cross_device === true
+              ? { cross_device: true as const }
+              : {}),
+          });
+        } catch (error) {
+          return refused(reply, error);
         }
       },
     );
