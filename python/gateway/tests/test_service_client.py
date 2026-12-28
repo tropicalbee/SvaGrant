@@ -126,3 +126,8 @@ def test_AUTH_05_environment_proxy_never_receives_service_credential(monkeypatch
     assert request.host == "registered.test"
     assert not request.has_proxy()
     assert request.get_header("Authorization") == "Bearer " + TOKEN
+
+
+def test_AUTH_05_attendant_unlinked_appointment_failure_is_a_definite_result():
+    body = {"status": "FAILED", "code": "APPOINTMENT_NOT_LINKED"}
+    assert call(FakeHttp(reply(body))).model_dump() == body

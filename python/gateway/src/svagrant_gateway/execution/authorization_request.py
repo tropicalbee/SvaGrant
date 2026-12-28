@@ -1,6 +1,6 @@
 """Agent requests identify pending citizen approval and never grant it."""
 
-from typing import Annotated, Literal
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, Request
@@ -9,13 +9,14 @@ from pydantic import BaseModel, ConfigDict
 from svagrant_gateway.auth import AgentPrincipal, agent_principal
 from svagrant_gateway.delegation.context import idempotency_key
 from svagrant_gateway.delegation.idempotency import run_idempotent
+from svagrant_gateway.delegation.schemas import Name
 from svagrant_gateway.registry.errors import ApiError
 
 
 class ApprovalRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     workflow_id: UUID
-    operation: Literal["book_appointment"]
+    operation: Name
 
 
 def inspect(
