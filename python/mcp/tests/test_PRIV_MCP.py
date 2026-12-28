@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -390,7 +391,7 @@ def test_PRIV_05_invalid_host_configuration_fails_before_serving(
         }
     )
     result = subprocess.run(
-        [str(root / ".venv/Scripts/python.exe"), "-m", "svagrant_mcp.cli"],
+        [sys.executable, "-m", "svagrant_mcp.cli"],
         input="",
         capture_output=True,
         text=True,

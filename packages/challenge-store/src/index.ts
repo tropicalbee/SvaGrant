@@ -63,14 +63,24 @@ export function createChallengeStore(pool: Pool, options: ChallengeOptions) {
         return { ok: false, code: "NONCE_REPLAY" };
       }
     },
+    // notAfter only shortens the lifetime: the end of the consent behind it.
     async issue(
       requestRef: string,
+      notAfter?: Date,
     ): Promise<{ nonce: string; expiresAt: Date }> {
       if (typeof requestRef !== "string" || !requestRef.trim()) {
         throw new Error("Invalid challenge request");
       }
       const nonce = randomBytes(32).toString("base64url");
-      const expiresAt = new Date(clock().getTime() + ttlSeconds * 1000);
+      const at = clock().getTime();
+      if (
+        notAfter !== undefined &&
+        !(notAfter instanceof Date && notAfter.getTime() > at)
+      )
+        throw new Error("Invalid challenge request");
+      const expiresAt = new Date(
+        Math.min(at + ttlSeconds * 1000, notAfter?.getTime() ?? Infinity),
+      );
       try {
         await insertRow(pool, verifierId, digest(nonce), requestRef, expiresAt);
       } catch {

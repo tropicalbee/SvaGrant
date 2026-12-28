@@ -11,6 +11,7 @@ import { createPgRepository } from "../../services/wallet-auth/src/repository.js
 import { seedAccount } from "../../services/wallet-auth/src/seed.js";
 import { readEnv, digest } from "./setup.mts";
 import { childEnvironment } from "./environment.mts";
+import { venvPython } from "./python-path.mts";
 
 export function seedGateway(
   root: string,
@@ -22,16 +23,12 @@ export function seedGateway(
     options: SpawnSyncOptionsWithBufferEncoding,
   ) => SpawnSyncReturns<Buffer> = spawnSync,
 ) {
-  return run(
-    resolve(root, ".venv/Scripts/python.exe"),
-    [resolve(root, "scripts/dev/seed-gateway.py")],
-    {
-      env: childEnvironment("gateway-seed", env),
-      input: JSON.stringify(input),
-      stdio: ["pipe", "pipe", "pipe"],
-      windowsHide: true,
-    },
-  );
+  return run(venvPython(root), [resolve(root, "scripts/dev/seed-gateway.py")], {
+    env: childEnvironment("gateway-seed", env),
+    input: JSON.stringify(input),
+    stdio: ["pipe", "pipe", "pipe"],
+    windowsHide: true,
+  });
 }
 
 async function main(): Promise<void> {

@@ -215,3 +215,42 @@ test("VC-08: consumeHash maps an empty storage answer or error to fixed rejectio
     code: "NONCE_REPLAY",
   });
 });
+
+test("ISSUE-046 CONS-03: an expiry limit caps the challenge and never extends it", async () => {
+  const { pool, calls } = recorder();
+  const now = new Date("2026-12-04T00:00:00Z");
+  const store = createChallengeStore(pool, {
+    verifierId: "hospital",
+    ttlSeconds: 300,
+    now: () => now,
+  });
+  const after = (ms: number) => new Date(now.getTime() + ms);
+  for (const [limit, expected] of [
+    [after(1), after(1)],
+    [after(60_000), after(60_000)],
+    [after(900_000), after(300_000)],
+  ] as const) {
+    expect((await store.issue("request", limit)).expiresAt).toEqual(expected);
+    expect((calls.at(-1)![1] as unknown[])[3]).toEqual(expected);
+  }
+});
+
+test("ISSUE-046 CONS-03: a past or invalid expiry limit is refused before storage", async () => {
+  const { pool, calls } = recorder();
+  const now = new Date("2026-12-04T00:00:00Z");
+  const store = createChallengeStore(pool, {
+    verifierId: "hospital",
+    ttlSeconds: 300,
+    now: () => now,
+  });
+  for (const limit of [
+    now,
+    new Date(now.getTime() - 1),
+    new Date(NaN),
+    "2027-01-01T00:00:00Z" as unknown as Date,
+  ])
+    await expect(store.issue("request", limit)).rejects.toThrow(
+      "Invalid challenge request",
+    );
+  expect(calls).toEqual([]);
+});

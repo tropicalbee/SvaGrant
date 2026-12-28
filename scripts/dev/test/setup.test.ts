@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { expect, test } from "vitest";
 
+import { venvPython } from "../python-path.mts";
 import { setup } from "../setup.mts";
 
 test("ISS-AUTH-32_PRIV-01 setup emits complete private configuration without printing values", async () => {
@@ -43,7 +44,7 @@ test("ISS-AUTH-32_PRIV-01 setup emits complete private configuration without pri
     "SVAGRANT_REGISTRY_DIR=",
   );
   const validation = spawnSync(
-    resolve(".venv/Scripts/python.exe"),
+    venvPython(resolve(".")),
     ["scripts/dev/test/registry_check.py", directory],
     { encoding: "utf8" },
   );

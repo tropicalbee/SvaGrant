@@ -152,9 +152,10 @@ export function memoryChallenges(clock: () => Date = () => now) {
     isConsumed(nonce: string) {
       return rows.get(sha256(nonce))?.used === true;
     },
-    issue(requestRef: string) {
+    issue(requestRef: string, notAfter?: Date) {
       const nonce = randomBytes(32).toString("base64url");
-      const expiresAt = new Date(clock().getTime() + 300000);
+      const limit = clock().getTime() + 300000;
+      const expiresAt = new Date(Math.min(limit, notAfter?.getTime() ?? limit));
       rows.set(sha256(nonce), {
         ref: requestRef,
         used: false,

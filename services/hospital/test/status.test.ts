@@ -114,7 +114,12 @@ test("U2: a malformed presentation never triggers a status fetch", async () => {
   const challenge = await h.challenge();
   const response = await h.submit({
     challenge_ref: challenge.challenge_ref,
-    presentation: "TEST_PRIVATE_MALFORMED",
+    // The right nonce, so the refusal comes from the malformed credential.
+    presentation: `TEST_PRIVATE_MALFORMED~${(
+      await present(credential, { nonce: challenge.nonce })
+    )
+      .split("~")
+      .at(-1)}`,
   });
   expect(response.json()).toEqual({ result: "REJECTED" });
   expect(h.statusFetches).toEqual([]);

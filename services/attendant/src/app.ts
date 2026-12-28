@@ -18,7 +18,10 @@ import type { Repository } from "./repository.js";
 export type { AttendantConfig } from "./config.js";
 
 export interface ChallengeIssuer {
-  issue(requestRef: string): Promise<{ nonce: string; expiresAt: Date }>;
+  issue(
+    requestRef: string,
+    notAfter?: Date,
+  ): Promise<{ nonce: string; expiresAt: Date }>;
   consumeHash(
     verifierId: string,
     nonceSha256: string,
@@ -233,6 +236,7 @@ export function buildAttendantApp(options: AttendantAppOptions) {
       operation: string;
       policy_version: string;
       required_claims: string[];
+      expires_at?: string;
     };
   }>(
     "/verifications/challenges",
@@ -278,6 +282,7 @@ export function buildAttendantApp(options: AttendantAppOptions) {
               maxItems: 16,
               items: { type: "string", maxLength: 64 },
             },
+            expires_at: { type: "string", format: "date-time", maxLength: 40 },
           },
         },
       },
@@ -293,8 +298,13 @@ export function buildAttendantApp(options: AttendantAppOptions) {
         body.required_claims.some((claim) => !requiredClaims.has(claim))
       )
         return fail(reply, 422, "VALIDATION_ERROR");
+      // The consent's end. Date cuts microseconds, so it never rounds past it.
+      const notAfter =
+        body.expires_at === undefined ? undefined : new Date(body.expires_at);
+      if (notAfter && !(notAfter > clock()))
+        return fail(reply, 422, "VALIDATION_ERROR");
       const challengeRef = body.challenge_ref;
-      const issued = await challenges.issue(challengeRef);
+      const issued = await challenges.issue(challengeRef, notAfter);
       const saved = await repository.saveBinding({
         challengeRef,
         nonceSha256: sha256(issued.nonce),
@@ -344,7 +354,11 @@ export function buildAttendantApp(options: AttendantAppOptions) {
       const { challenge_ref: challengeRef, presentation } = request.body;
       const binding = await repository.findBinding(challengeRef);
       if (!binding) return fail(reply, 409, "NONCE_REPLAY");
-      // ADR-013: consume first. Verification never runs on a reusable challenge.
+      // ADR-013: only a caller holding the nonce may consume (ISSUE-012), and
+      // consumption precedes verification so it never runs on a reusable challenge.
+      const nonce = presentationNonce(presentation);
+      if (nonce === undefined || !matchesNonce(nonce, binding.nonceSha256))
+        return fail(reply, 409, "NONCE_REPLAY");
       const now = clock();
       const consumed = await challenges.consumeHash(
         config.verifierId,
@@ -354,26 +368,22 @@ export function buildAttendantApp(options: AttendantAppOptions) {
       if (!consumed.ok || consumed.requestRef !== binding.challengeRef)
         return fail(reply, 409, "NONCE_REPLAY");
       await repository.markBindingConsumed(binding.challengeRef);
-      const nonce = presentationNonce(presentation);
       const issuer = credentialIssuer(presentation);
       const statusUrl =
         issuer !== undefined && Object.hasOwn(config.statusListUrls, issuer)
           ? config.statusListUrls[issuer]
           : undefined;
-      const verification =
-        nonce !== undefined && matchesNonce(nonce, binding.nonceSha256)
-          ? await verifyPresentation(presentation, {
-              statusList: {
-                uri: statusUrl ?? "",
-                token: await fetchStatusList(fetchImpl, statusUrl),
-              },
-              audience: config.verifierId,
-              nonce,
-              requiredClaims: binding.requiredClaims,
-              trustedIssuers: config.trustedIssuers,
-              now,
-            })
-          : { ok: false as const, code: "MALFORMED" as const };
+      const verification = await verifyPresentation(presentation, {
+        statusList: {
+          uri: statusUrl ?? "",
+          token: await fetchStatusList(fetchImpl, statusUrl),
+        },
+        audience: config.verifierId,
+        nonce,
+        requiredClaims: binding.requiredClaims,
+        trustedIssuers: config.trustedIssuers,
+        now,
+      });
       const result = verification.ok ? "VERIFIED" : "REJECTED";
       const serviceSubjectRef = verification.ok
         ? await deriveSubjectRef(verification.holderJwk, config.subjectKey)
