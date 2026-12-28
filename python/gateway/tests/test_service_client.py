@@ -131,3 +131,27 @@ def test_AUTH_05_environment_proxy_never_receives_service_credential(monkeypatch
 def test_AUTH_05_attendant_unlinked_appointment_failure_is_a_definite_result():
     body = {"status": "FAILED", "code": "APPOINTMENT_NOT_LINKED"}
     assert call(FakeHttp(reply(body))).model_dump() == body
+
+
+@pytest.mark.parametrize("status", [False, True])
+def test_AUTH_05_missing_private_form_failure_is_a_definite_result(status):
+    body = {"status": "FAILED", "code": "PRIVATE_REFERENCE_INVALID"}
+    assert call(FakeHttp(reply(body)), status=status).model_dump() == body
+
+
+def test_AUTH_12_not_recorded_is_a_status_answer_only():
+    body = {"status": "NOT_RECORDED"}
+    assert call(FakeHttp(reply(body)), status=True).model_dump() == body
+    assert call(FakeHttp(reply(body))) == Unknown()
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        reply({"status": "NOT_RECORDED"}, 404),
+        reply({"status": "NOT_RECORDED", "extra": "TEST_PRIVATE_extra"}),
+        Reply(200, b"NOT_RECORDED", {}),
+    ],
+)
+def test_AUTH_12_untrusted_status_answer_is_unknown(response):
+    assert call(FakeHttp(response), status=True) == Unknown()

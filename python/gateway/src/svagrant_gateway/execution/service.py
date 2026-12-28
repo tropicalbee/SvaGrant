@@ -24,6 +24,9 @@ from .records import ExecutionRecord, Intent, ReceiptRecord
 from .repository import ExecutionRepository, ExecutionTransaction
 from .signer import Signer
 
+# Twice the authorization's longest life, so a late booking cannot still commit.
+NOT_RECORDED_SETTLES_AFTER = timedelta(seconds=120)
+
 
 @dataclass(frozen=True)
 class ExecutionContext:
@@ -490,7 +493,11 @@ def execute(
 
 
 def apply_result(
-    ctx: ExecutionContext, execution_id: UUID, result: ServiceResult
+    ctx: ExecutionContext,
+    execution_id: UUID,
+    result: ServiceResult,
+    *,
+    not_recorded_is_final: bool = False,
 ) -> None:
     with ctx.repository.transaction() as tx:
         execution = tx.execution(execution_id, lock=True)
@@ -500,9 +507,12 @@ def apply_result(
         current = execution.state
         if current == "AUTHORIZED":
             current = move("execution", current, "IN_PROGRESS")
-        if current == "UNKNOWN" and result.status == "UNKNOWN":
+        outcome = result.status
+        if outcome == "NOT_RECORDED":
+            outcome = "FAILED" if not_recorded_is_final else "UNKNOWN"
+        if current == "UNKNOWN" and outcome == "UNKNOWN":
             return
-        state = move("execution", current, result.status)
+        state = move("execution", current, outcome)
         tx.save_execution(
             replace(
                 execution,
@@ -582,6 +592,8 @@ def reconcile(ctx: ExecutionContext, agent_ref: UUID, execution_id: UUID) -> dic
     with ctx.repository.transaction() as tx:
         execution = tx.execution(execution_id, lock=True)
         assert execution is not None
+        # Read before the move to UNKNOWN below rewrites updated_at.
+        age = ctx.now - execution.updated_at
         if execution.state != "UNKNOWN":
             if (
                 execution.state not in {"AUTHORIZED", "IN_PROGRESS"}
@@ -606,5 +618,10 @@ def reconcile(ctx: ExecutionContext, agent_ref: UUID, execution_id: UUID) -> dic
         result = ctx.client.status(service, execution.idempotency_key)
     except Exception:
         result = Unknown()
-    apply_result(ctx, execution_id, result)
+    apply_result(
+        ctx,
+        execution_id,
+        result,
+        not_recorded_is_final=age > NOT_RECORDED_SETTLES_AFTER,
+    )
     return read(ctx, agent_ref, execution_id)

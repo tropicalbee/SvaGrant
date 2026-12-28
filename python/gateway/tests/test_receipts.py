@@ -1,6 +1,6 @@
 """ADR-021 receipt cryptography and exact claims, using real ES256 keys."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import jwt
@@ -109,7 +109,7 @@ def test_AUTH_05_signature_header_and_lifetime(receipt_data, mode):
     if mode == "other_key":
         private = keypair()[0]
     if mode == "lifetime":
-        claims["exp"] += 1
+        claims["exp"] += 601
     token = signed(private, claims, "JWT" if mode == "typ" else "svagrant-receipt+jwt")
     if mode in {"none", "HS256"}:
         token = jwt.encode(
@@ -121,3 +121,17 @@ def test_AUTH_05_signature_header_and_lifetime(receipt_data, mode):
     with pytest.raises(ApiError) as error:
         verify(token, "demo-hospital", registry, now)
     assert error.value.code == "INVALID_SIGNATURE"
+
+
+def test_AUTH_05_receipt_lifetime_limit_is_900_seconds(receipt_data):
+    private, registry, now, claims = receipt_data
+    claims["exp"] = claims["iat"] + 900
+    token = signed(private, claims)
+    assert verify(token, "demo-hospital", registry, now).exp == claims["exp"]
+    with pytest.raises(ApiError) as expired:
+        verify(token, "demo-hospital", registry, now + timedelta(seconds=906))
+    assert expired.value.code == "INVALID_SIGNATURE"
+    claims["exp"] += 1
+    with pytest.raises(ApiError) as too_long:
+        verify(signed(private, claims), "demo-hospital", registry, now)
+    assert too_long.value.code == "INVALID_SIGNATURE"

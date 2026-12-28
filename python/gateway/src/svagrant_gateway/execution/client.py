@@ -23,7 +23,9 @@ class Success(BaseModel):
 class Failure(BaseModel):
     model_config = ConfigDict(extra="forbid")
     status: Literal["FAILED"]
-    code: Literal["SLOT_UNAVAILABLE", "APPOINTMENT_NOT_LINKED"]
+    code: Literal[
+        "SLOT_UNAVAILABLE", "APPOINTMENT_NOT_LINKED", "PRIVATE_REFERENCE_INVALID"
+    ]
 
 
 class Unknown(BaseModel):
@@ -31,7 +33,14 @@ class Unknown(BaseModel):
     status: Literal["UNKNOWN"] = "UNKNOWN"
 
 
-ServiceResult = Success | Failure | Unknown
+class NotRecorded(BaseModel):
+    """A status answer only: the service holds no record of the key (ADR-047)."""
+
+    model_config = ConfigDict(extra="forbid")
+    status: Literal["NOT_RECORDED"]
+
+
+ServiceResult = Success | Failure | Unknown | NotRecorded
 RESULT = TypeAdapter(Annotated[ServiceResult, Field(discriminator="status")])
 
 
@@ -84,11 +93,12 @@ class HttpServiceClient:
     def execute(
         self, service: ServiceRecord, authorization: str, idempotency_key: UUID
     ) -> ServiceResult:
-        return self._call(
+        result = self._call(
             service,
             service.execution_endpoint,
             json.dumps({"authorization": authorization}).encode(),
         )
+        return Unknown() if isinstance(result, NotRecorded) else result
 
     def status(self, service: ServiceRecord, idempotency_key: UUID) -> ServiceResult:
         return self._call(

@@ -1,10 +1,12 @@
 """Pure lifecycle rules shared by the routes; changes go through transition()."""
 
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import datetime
 
 from svagrant_gateway.registry.errors import ApiError
 from svagrant_gateway.workflow import (
+    BRANCH_TERMINAL,
     IllegalTransition,
     derive_workflow_state,
     transition,
@@ -13,6 +15,8 @@ from svagrant_gateway.workflow import (
 from .records import INVITED_ROLE, GrantRecord, OperationRecord, WorkflowRecord
 
 PRE_DELEGATION = frozenset({"DRAFT", "AWAITING_DELEGATION"})
+# A booking already sent to the service is not abandoned.
+OUTLIVES_EXPIRY = BRANCH_TERMINAL | {"EXECUTING", "UNKNOWN"}
 
 
 def move(machine: str, current: str, target: str) -> str:
@@ -56,6 +60,20 @@ def delegation_is_open(
     )
 
 
+def displayed_operations(
+    workflow: WorkflowRecord, operations: Sequence[OperationRecord], now: datetime
+) -> list[OperationRecord]:
+    """Unfinished branches of an expired workflow read as EXPIRED; nothing is stored."""
+    if workflow.expires_at > now:
+        return list(operations)
+    return [
+        item
+        if item.state in OUTLIVES_EXPIRY
+        else replace(item, state=move("branch", item.state, "EXPIRED"))
+        for item in operations
+    ]
+
+
 def displayed_workflow_state(
     workflow: WorkflowRecord, operations: Sequence[OperationRecord], now: datetime
 ) -> str:
@@ -64,6 +82,7 @@ def displayed_workflow_state(
         if workflow.expires_at <= now:
             return move("workflow", workflow.state, "EXPIRED")
         return workflow.state
+    shown = displayed_operations(workflow, operations, now)
     return str(
-        derive_workflow_state(workflow.state, [item.state for item in operations]).value
+        derive_workflow_state(workflow.state, [item.state for item in shown]).value
     )

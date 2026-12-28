@@ -64,7 +64,7 @@ def verify(
         receipt = VerifiedReceipt.model_validate(claims)
         timestamp = now.timestamp()
         if not (
-            0 < receipt.exp - receipt.iat <= 300
+            0 < receipt.exp - receipt.iat <= 900
             and receipt.iat <= timestamp + 5
             and receipt.exp > timestamp - 5
         ):

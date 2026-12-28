@@ -12,7 +12,11 @@ from svagrant_gateway.delegation.records import (
     OperationRecord,
     WorkflowRecord,
 )
-from svagrant_gateway.delegation.rules import displayed_workflow_state, move
+from svagrant_gateway.delegation.rules import (
+    displayed_operations,
+    displayed_workflow_state,
+    move,
+)
 from svagrant_gateway.execution.service import ExecutionContext
 from svagrant_gateway.registry.errors import ApiError
 from svagrant_gateway.workflow import BRANCH_TERMINAL
@@ -215,6 +219,7 @@ def read_workflow(
         require_visible(can_view_workflow(principal, workflow_access(tx, workflow)))
         operations = tx.operations(workflow.id)
     state = displayed_workflow_state(workflow, operations, ctx.now)
+    operations = displayed_operations(workflow, operations, ctx.now)
     if isinstance(principal, CitizenPrincipal) and principal.ref != workflow.owner_ref:
         own = [item for item in operations if item.subject_ref == principal.ref]
         return workflow_response(workflow, own, state, owner_view=False)
