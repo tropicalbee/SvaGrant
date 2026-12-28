@@ -42,6 +42,14 @@ class DecisionBody(BaseModel):
     cross_device: StrictBool = False
 
 
+class ReissueBody(BaseModel):
+    """Re-sends the challenge of an approval whose response was lost."""
+
+    model_config = ConfigDict(extra="forbid")
+    wallet_account_ref: UUID
+    cross_device: StrictBool = False
+
+
 class MethodBody(BaseModel):
     """The citizen's choice among the policy's listed alternatives."""
 

@@ -1,6 +1,6 @@
 """Test-only consent repository and verifier; production rules and routes always run."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import replace
@@ -163,17 +163,24 @@ class FakeVerifier:
         self.audience: str | None = None
         self.expires_at: datetime | None = None
         self.nonce = "TEST_NONCE_" + "n" * 32
+        # Runs once inside the next call, as another request would.
+        self.during: Callable[[], None] | None = None
 
     def create_challenge(
         self, service: ServiceRecord, request: ChallengeRequest
     ) -> Challenge:
         self.calls.append((service, request))
+        hook, self.during = self.during, None
+        if hook:
+            hook()
         if self.fail:
             raise VerifierError
+        # As the real verifiers do: five minutes, cut at the consent's end.
+        expires_at = min(self.fixture.now + timedelta(minutes=5), request.expires_at)
         return Challenge(
             nonce=self.nonce,
             audience=self.audience or service.service_id,
-            expires_at=self.expires_at or self.fixture.now + timedelta(minutes=5),
+            expires_at=self.expires_at or expires_at,
         )
 
 

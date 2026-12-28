@@ -208,6 +208,7 @@ def test_VC_04_U3_same_origin_reference_on_https_is_accepted() -> None:
         operation="book_appointment",
         policy_version="1.0.0",
         required_claims=("date_of_birth",),
+        expires_at=datetime.now(UTC) + timedelta(minutes=15),
         cross_device=True,
     )
     expires = datetime.now(UTC) + timedelta(minutes=5)
@@ -310,3 +311,20 @@ def test_VC_08_U3_expired_challenge_is_still_refused_with_cross_device(
     response = env.decide(view["request_id"], cross_device=True)
     assert response.status_code == 500
     assert env.stored(view["request_id"]).state == "PENDING"
+
+
+def test_ISSUE_011_CONS_U3_reissue_carries_the_cross_device_request(env: Flow) -> None:
+    _, view = env.consent()
+    assert env.decide(view["request_id"], cross_device=True).status_code == 200
+    response = env.client.post(
+        f"/api/v1/wallet/consents/{view['request_id']}/challenge",
+        json={
+            "wallet_account_ref": str(env.data.owner.wallet_account),
+            "cross_device": True,
+        },
+        headers=env.data.wallet_headers,
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["request_uri"] == REQUEST_URI
+    assert response.json()["state"] == STATE
+    assert env.data.verifier.calls[-1][1].cross_device is True

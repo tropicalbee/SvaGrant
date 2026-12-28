@@ -1,6 +1,6 @@
 """Request-scoped dependencies for the consent use cases."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -26,6 +26,8 @@ class ConsentContext:
     verifier: VerifierClient
     auth: AuthRepository
     now: datetime
+    # A second transaction after an outbound call reads the time again.
+    clock: Callable[[], datetime]
 
 
 def consent_context(request: Request) -> ConsentContext:
@@ -39,4 +41,5 @@ def consent_context(request: Request) -> ConsentContext:
         state.verifier_client,
         state.auth_repository,
         state.auth_clock(),
+        state.auth_clock,
     )

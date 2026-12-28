@@ -742,6 +742,7 @@ def test_CONS_01_memory_transaction_rolls_back_writes_when_verifier_fails(
                     consent.operation,
                     consent.policy_version,
                     consent.claims,
+                    consent.expires_at,
                 ),
             )
     assert env.stored(view["request_id"]).state == "PENDING"
