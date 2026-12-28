@@ -4,8 +4,6 @@ The quality bar for SvaGrant. Every change must pass it before review. Agents mu
 
 Mode: block. A failing check means the task is not ready for review.
 
-The tools are installed by task P0-TOOLING. Until it is done, the commands are the target, not yet runnable.
-
 ## Rules
 
 | Rule | Why | Command |
@@ -23,9 +21,10 @@ The tools are installed by task P0-TOOLING. Until it is done, the commands are t
 | Script | Runs | Contents |
 |---|---|---|
 | `npm run check:fast` | while editing | typecheck, lint, format check |
-| `npm run check:task` | before every hand-in | tests with coverage, npm audit, pip-audit |
+| `npm run check:task` | in CI and inside `check:full` | tests with coverage, npm audit, pip-audit |
+| `npm run check:full` | once per review batch, by Claude | `check:fast`, `check:task`, web type check and tests, evaluation and example client tests |
 
-Codex pastes both outputs in its report. Claude re-runs them at review.
+Coders run single test files only (user decision 2026-12-15). The PostgreSQL tests need Docker and run by hand.
 
 ## Exceptions
 
