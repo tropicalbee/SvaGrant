@@ -17,6 +17,8 @@ export type StatusCode =
 
 const maxListBytes = 65536;
 const bitsPerEntry = 2;
+// The list may be signed just after the caller read its clock (ISSUE-051).
+const iatLeewaySeconds = 5;
 const unavailable: StatusCode = "STATUS_UNAVAILABLE";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -95,7 +97,7 @@ export async function checkStatus(
     if (
       payload.sub !== credential.uri ||
       typeof payload.iat !== "number" ||
-      payload.iat > seconds
+      payload.iat > seconds + iatLeewaySeconds
     )
       return unavailable;
     const list = decode(payload);
