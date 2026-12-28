@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { readEnv } from "./setup.mts";
 import { childEnvironment } from "./environment.mts";
+import { venvPython } from "./python-path.mts";
 
 export function serviceDefinitions(root: string, env: NodeJS.ProcessEnv) {
   return (
@@ -17,7 +18,7 @@ export function serviceDefinitions(root: string, env: NodeJS.ProcessEnv) {
       {
         name: "gateway",
         url: env.SVAGRANT_GATEWAY_URL!,
-        executable: resolve(root, ".venv/Scripts/python.exe"),
+        executable: venvPython(root),
         args: [
           "-m",
           "uvicorn",

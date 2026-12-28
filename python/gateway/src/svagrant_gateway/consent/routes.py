@@ -25,6 +25,7 @@ from .schemas import (
     DecisionBody,
     DecisionResult,
     MethodBody,
+    ReissueBody,
     WalletConsentView,
 )
 from .service import (
@@ -33,6 +34,7 @@ from .service import (
     pending_for_wallet,
     read_agent_consent,
     read_citizen_consent,
+    reissue_challenge,
     request_consent,
 )
 
@@ -94,6 +96,15 @@ def install_consent_routes(app: FastAPI) -> None:
         request_id: UUID, body: DecisionBody, request: Request, _wallet: Wallet
     ) -> DecisionResult:
         return decide_consent(consent_context(request), request_id, body)
+
+    # Never idempotency-cached: the response carries a nonce.
+    @app.post(
+        "/api/v1/wallet/consents/{request_id}/challenge", response_model=DecisionResult
+    )
+    def challenge(
+        request_id: UUID, body: ReissueBody, request: Request, _wallet: Wallet
+    ) -> DecisionResult:
+        return reissue_challenge(consent_context(request), request_id, body)
 
     @app.post(
         "/api/v1/citizen/consents/{request_id}/method", response_model=ConsentView

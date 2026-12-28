@@ -117,6 +117,7 @@ def contexts(flow, repository):
         state.verifier_client,
         state.auth_repository,
         flow.data.now,
+        state.auth_clock,
     )
     return execution, consent
 

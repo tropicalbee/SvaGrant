@@ -1,6 +1,7 @@
 """Explicit opt-in only: stop at the first required citizen approval."""
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -15,7 +16,12 @@ async def test_AGENT_02_live_mcp_stops_for_delegation_approval() -> None:
         name: value
         for name, value in os.environ.items()
         if name
-        in {"SVAGRANT_AGENT_TOKEN", "SVAGRANT_GATEWAY_URL", "SVAGRANT_MCP_SUBJECT_REF"}
+        in {
+            "SVAGRANT_AGENT_TOKEN",
+            "SVAGRANT_GATEWAY_URL",
+            "SVAGRANT_MCP_AGENT_REF",
+            "SVAGRANT_MCP_SUBJECT_REF",
+        }
         or name.upper() in {"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP"}
     }
     assert all(
@@ -23,6 +29,7 @@ async def test_AGENT_02_live_mcp_stops_for_delegation_approval() -> None:
         for name in (
             "SVAGRANT_AGENT_TOKEN",
             "SVAGRANT_GATEWAY_URL",
+            "SVAGRANT_MCP_AGENT_REF",
             "SVAGRANT_MCP_SUBJECT_REF",
         )
     ), "MCP host configuration is required"
@@ -30,7 +37,7 @@ async def test_AGENT_02_live_mcp_stops_for_delegation_approval() -> None:
         [str(root / "python/mcp/src"), str(root / "python/agent/src")]
     )
     parameters = StdioServerParameters(
-        command=str(root / ".venv/Scripts/python.exe"),
+        command=sys.executable,
         args=["-m", "svagrant_mcp.cli"],
         env=env,
         cwd=str(root),

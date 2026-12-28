@@ -17,3 +17,4 @@
 .nvmrc text eol=lf
 .npmrc text eol=lf
 .gitattributes text eol=lf
+.githooks/* text eol=lf

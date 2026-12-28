@@ -1,4 +1,4 @@
 export {
   verifyAuthorization,
   type OperationAuthorization,
-} from "@svagrant/service-kit";
+} from "../../../packages/service-kit/src/index.js";

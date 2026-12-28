@@ -8,6 +8,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import Fastify, { type FastifyError } from "fastify";
 import { childEnvironment } from "./environment.mts";
+import { venvPython } from "./python-path.mts";
 
 const words = (value: string) => new Set(value.split(" "));
 
@@ -163,7 +164,7 @@ export function buildBridge({
   function start(subject: string): Run {
     const provider = env.SVAGRANT_AGENT_PROVIDER || "scripted";
     const child = spawnImpl(
-      resolve(root, ".venv/Scripts/python.exe"),
+      venvPython(root),
       ["-m", "svagrant_agent.cli", "--events"],
       {
         cwd: root,

@@ -43,6 +43,7 @@ const proxies = Object.fromEntries([
     "/v1/credential-offers",
     "/v1/consents/pending",
     `/v1/consents/${id}/decision`,
+    `/v1/consents/${id}/challenge`,
   ]),
   proxy("/svc/hospital", 3003, "hospital", [
     "/intents",

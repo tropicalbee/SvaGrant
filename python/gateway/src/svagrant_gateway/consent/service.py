@@ -1,7 +1,10 @@
 """Consent use cases. Claims come from policy; only the wallet service decides."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from datetime import datetime, timedelta
+from threading import Lock
 from uuid import UUID, uuid4
 
 from svagrant_gateway.audit import EventType, References
@@ -31,13 +34,58 @@ from .schemas import (
     DecisionBody,
     DecisionResult,
     MethodBody,
+    ReissueBody,
     WalletConsentView,
     consent_fields,
 )
-from .verifier import ChallengeRequest, VerifierError, check_cross_device
+from .verifier import (
+    Challenge,
+    ChallengeRequest,
+    VerifierError,
+    check_cross_device,
+)
+
+# What a first pass hands to the verifier call made between two transactions.
+Ask = tuple[ConsentRecord, ChallengeRequest]
 
 REQUESTABLE_BRANCH_STATES = frozenset({"ACTIVE", "AWAITING_CONSENT"})
 LIVE_CONSENT_STATES = frozenset({"PENDING", "APPROVED"})
+
+# shortcut: per process only. With several gateway processes the second pass
+# still allows one winner and a reissue repairs a replaced nonce; move to a
+# database claim when more than one process runs.
+_in_flight: set[UUID] = set()
+_in_flight_lock = Lock()
+
+
+@contextmanager
+def _one_verifier_call(
+    ctx: ConsentContext, request_id: UUID, subject_ref: UUID | None
+) -> Iterator[None]:
+    """One challenge request at a time per consent, so none replaces another's nonce.
+
+    Only the subject takes the guard. Anyone else gets the usual refusal from the
+    checks, never a 409 that would show a call is in flight.
+    """
+    with ctx.repository.transaction() as tx:
+        consent = tx.consent(request_id)
+    if consent is None or consent.subject_ref != subject_ref:
+        yield
+        return
+    with _in_flight_lock:
+        if request_id in _in_flight:
+            raise ApiError("CONFLICT")
+        _in_flight.add(request_id)
+    try:
+        yield
+    finally:
+        with _in_flight_lock:
+            _in_flight.discard(request_id)
+
+
+def _wallet_subject(ctx: ConsentContext, account_ref: UUID) -> UUID | None:
+    identity = ctx.auth.user_by_wallet(account_ref)
+    return identity.ref if identity and identity.is_active else None
 
 
 def method_of(verification: VerificationRecord | None) -> str:
@@ -262,6 +310,59 @@ def locked_consent(
     return tx.consent(request_id, lock=True)
 
 
+def _challenge_request(
+    consent: ConsentRecord,
+    verification: VerificationRecord,
+    *,
+    verification_method: str = "sd_jwt_demo",
+    cross_device: bool = False,
+) -> ChallengeRequest:
+    return ChallengeRequest(
+        challenge_ref=consent.verifier_challenge_ref,
+        consent_request_id=consent.id,
+        verification_request_id=verification.id,
+        workflow_id=consent.workflow_id,
+        operation=consent.operation,
+        policy_version=consent.policy_version,
+        required_claims=consent.claims,
+        expires_at=consent.expires_at,
+        verification_method=verification_method,
+        cross_device=cross_device,
+    )
+
+
+def _issue(ctx: ConsentContext, ask: Ask) -> Challenge:
+    """Call the verifier with no transaction open and validate its answer."""
+    consent, request = ask
+    try:
+        service = ctx.registry.private(consent.service_id)
+        challenge = ctx.verifier.create_challenge(service, request)
+        if (
+            challenge.audience != consent.verifier_id
+            or challenge.expires_at.utcoffset() is None
+            or not ctx.now < challenge.expires_at <= consent.expires_at
+        ):
+            raise VerifierError
+        check_cross_device(service, request, challenge)
+    except (VerifierError, KeyError):
+        raise ApiError("INTERNAL_ERROR") from None
+    return challenge
+
+
+def _approved(consent: ConsentRecord, challenge: Challenge) -> DecisionResult:
+    return DecisionResult(
+        request_id=consent.id,
+        status="APPROVED",
+        challenge_ref=consent.verifier_challenge_ref,
+        nonce=challenge.nonce,
+        audience=challenge.audience,
+        expires_at=challenge.expires_at,
+        request_uri=challenge.request_uri,
+        openid4vp_uri=challenge.openid4vp_uri,
+        state=challenge.state,
+    )
+
+
 def choose_method(
     ctx: ConsentContext, citizen: CitizenPrincipal, request_id: UUID, body: MethodBody
 ) -> None:
@@ -270,6 +371,21 @@ def choose_method(
     The choice is single use: it moves the request out of PENDING, so a replay or
     a later wallet decision finds no pending request.
     """
+    with _one_verifier_call(ctx, request_id, citizen.ref):
+        ask = _choose(ctx, citizen, request_id, body, None)
+        assert ask is not None
+        challenge = _issue(ctx, ask)
+        _choose(replace(ctx, now=ctx.clock()), citizen, request_id, body, challenge)
+
+
+def _choose(
+    ctx: ConsentContext,
+    citizen: CitizenPrincipal,
+    request_id: UUID,
+    body: MethodBody,
+    challenge: Challenge | None,
+) -> Ask | None:
+    """Check under locks; without a challenge write nothing, with one commit."""
     with denials(ctx.repository) as denial, ctx.repository.transaction() as tx:
         consent = locked_consent(tx, request_id, ctx.now)
         if consent is None or consent.subject_ref != citizen.ref:
@@ -319,28 +435,10 @@ def choose_method(
             is None
         ):
             raise ApiError("GRANT_REQUIRED")
-        try:
-            challenge = ctx.verifier.create_challenge(
-                ctx.registry.private(consent.service_id),
-                ChallengeRequest(
-                    challenge_ref=consent.verifier_challenge_ref,
-                    consent_request_id=consent.id,
-                    verification_request_id=verification.id,
-                    workflow_id=consent.workflow_id,
-                    operation=consent.operation,
-                    policy_version=consent.policy_version,
-                    required_claims=consent.claims,
-                    verification_method=method,
-                ),
+        if challenge is None:
+            return consent, _challenge_request(
+                consent, verification, verification_method=method
             )
-        except (VerifierError, KeyError):
-            raise ApiError("INTERNAL_ERROR") from None
-        if (
-            challenge.audience != consent.verifier_id
-            or challenge.expires_at.utcoffset() is None
-            or not ctx.now < challenge.expires_at <= consent.expires_at
-        ):
-            raise ApiError("INTERNAL_ERROR")
         # The citizen's own choice authorizes this one request; no claim is
         # disclosed by SvaGrant, so no wallet event exists.
         if not tx.set_consent_state(
@@ -363,6 +461,7 @@ def choose_method(
             EventType.VERIFICATION_METHOD_CHOSEN,
             replace(refs, verification_request_id=verification.id),
         )
+    return None
 
 
 def pending_for_wallet(
@@ -388,8 +487,33 @@ def pending_for_wallet(
 def decide_consent(
     ctx: ConsentContext, request_id: UUID, body: DecisionBody
 ) -> DecisionResult:
+    # A decline asks the verifier for nothing and is never held up.
+    guard = (
+        _one_verifier_call(
+            ctx, request_id, _wallet_subject(ctx, body.wallet_account_ref)
+        )
+        if body.decision == "APPROVED"
+        else nullcontext()
+    )
+    with guard:
+        outcome = _decide(ctx, request_id, body, None)
+        if isinstance(outcome, DecisionResult):
+            return outcome
+        challenge = _issue(ctx, outcome)
+        result = _decide(replace(ctx, now=ctx.clock()), request_id, body, challenge)
+        assert isinstance(result, DecisionResult)
+        return result
+
+
+def _decide(
+    ctx: ConsentContext,
+    request_id: UUID,
+    body: DecisionBody,
+    challenge: Challenge | None,
+) -> DecisionResult | Ask:
+    """Check under locks; an approval without a challenge writes nothing."""
     late: ApiError | None = None
-    result: DecisionResult | None = None
+    result: DecisionResult | Ask | None = None
     with denials(ctx.repository) as denial, ctx.repository.transaction() as tx:
         consent = locked_consent(tx, request_id, ctx.now)
         if consent is None:
@@ -446,7 +570,9 @@ def decide_consent(
                     )
                 late = ApiError("POLICY_CHANGED")
             else:
-                result = _commit_decision(ctx, tx, consent, verification, body)
+                result = _commit_decision(
+                    ctx, tx, consent, verification, body, challenge
+                )
     if late is not None:
         raise late
     assert result is not None
@@ -459,7 +585,8 @@ def _commit_decision(
     consent: ConsentRecord,
     verification: VerificationRecord | None,
     body: DecisionBody,
-) -> DecisionResult:
+    challenge: Challenge | None,
+) -> DecisionResult | Ask:
     branch = next(
         (
             item
@@ -472,42 +599,16 @@ def _commit_decision(
         raise ApiError("CONFLICT")
     if tx.event_exists(body.wallet_event_ref):
         raise ApiError("CONFLICT")
-    challenge = None
     if body.decision == "APPROVED":
         if (
             active_grant(tx, consent.workflow_id, consent.operation, ctx.now, lock=True)
             is None
         ):
             raise ApiError("GRANT_REQUIRED")
-        request = ChallengeRequest(
-            challenge_ref=consent.verifier_challenge_ref,
-            consent_request_id=consent.id,
-            verification_request_id=verification.id,
-            workflow_id=consent.workflow_id,
-            operation=consent.operation,
-            policy_version=consent.policy_version,
-            required_claims=consent.claims,
-            cross_device=body.cross_device,
-        )
-        try:
-            challenge = ctx.verifier.create_challenge(
-                ctx.registry.private(consent.service_id), request
+        if challenge is None:
+            return consent, _challenge_request(
+                consent, verification, cross_device=body.cross_device
             )
-        except (VerifierError, KeyError):
-            raise ApiError("INTERNAL_ERROR") from None
-        if challenge.audience != consent.verifier_id:
-            raise ApiError("INTERNAL_ERROR")
-        if (
-            challenge.expires_at.utcoffset() is None
-            or not ctx.now < challenge.expires_at <= consent.expires_at
-        ):
-            raise ApiError("INTERNAL_ERROR")
-        try:
-            check_cross_device(
-                ctx.registry.private(consent.service_id), request, challenge
-            )
-        except (VerifierError, KeyError):
-            raise ApiError("INTERNAL_ERROR") from None
     target = move("consent", "PENDING", body.decision)
     if not tx.set_consent_state(consent.id, consent.state, target):
         raise ApiError("CONFLICT")
@@ -547,14 +648,96 @@ def _commit_decision(
         move("verification", verification.state, "AWAITING_PRESENTATION"),
         challenge.expires_at,
     )
-    return DecisionResult(
-        request_id=consent.id,
-        status=target,
-        challenge_ref=consent.verifier_challenge_ref,
-        nonce=challenge.nonce,
-        audience=challenge.audience,
-        expires_at=challenge.expires_at,
-        request_uri=challenge.request_uri,
-        openid4vp_uri=challenge.openid4vp_uri,
-        state=challenge.state,
-    )
+    return _approved(consent, challenge)
+
+
+def reissue_challenge(
+    ctx: ConsentContext, request_id: UUID, body: ReissueBody
+) -> DecisionResult:
+    """Re-send the challenge of an approved, not yet presented consent.
+
+    No claim set, consent state or approval changes; the hospital replaces the
+    nonce of the same challenge_ref, and no copy of it is kept here.
+    """
+    subject_ref = _wallet_subject(ctx, body.wallet_account_ref)
+    with _one_verifier_call(ctx, request_id, subject_ref):
+        ask = _reissue(ctx, request_id, body, None)
+        assert ask is not None
+        challenge = _issue(ctx, ask)
+        _reissue(replace(ctx, now=ctx.clock()), request_id, body, challenge)
+        return _approved(ask[0], challenge)
+
+
+def _reissue(
+    ctx: ConsentContext,
+    request_id: UUID,
+    body: ReissueBody,
+    challenge: Challenge | None,
+) -> Ask | None:
+    with denials(ctx.repository) as denial, ctx.repository.transaction() as tx:
+        consent = locked_consent(tx, request_id, ctx.now)
+        if consent is None:
+            raise ApiError("NOT_FOUND")
+        identity = ctx.auth.user_by_wallet(body.wallet_account_ref)
+        if (
+            identity is None
+            or not identity.is_active
+            or identity.ref != consent.subject_ref
+        ):
+            raise ApiError("SUBJECT_MISMATCH")
+        workflow = tx.workflow(consent.workflow_id)
+        refs = References(
+            subject_ref=consent.subject_ref,
+            agent_ref=workflow.agent_ref if workflow else None,
+            workflow_id=consent.workflow_id,
+            service_id=consent.service_id,
+            operation_ref=consent.operation_ref,
+            consent_request_id=consent.id,
+        )
+        denial.references = refs
+        state = effective_consent_state(consent, ctx.now)
+        if state == "EXPIRED":
+            raise ApiError("CONSENT_EXPIRED")
+        if state != "APPROVED":
+            raise ApiError("CONFLICT")
+        try:
+            current = ctx.registry.public(consent.service_id).policy_version
+        except KeyError:
+            raise ApiError("POLICY_DENIED") from None
+        if current != consent.policy_version:
+            raise ApiError("POLICY_CHANGED")
+        verification = tx.verification_for(consent.id)
+        branch = next(
+            (
+                item
+                for item in tx.operations(consent.workflow_id)
+                if item.id == consent.operation_ref
+            ),
+            None,
+        )
+        if (
+            verification is None
+            or verification.state != "AWAITING_PRESENTATION"
+            or verification.verification_method != "sd_jwt_demo"
+            or branch is None
+            or branch.state != "AWAITING_VERIFICATION"
+        ):
+            raise ApiError("CONFLICT")
+        if (
+            active_grant(tx, consent.workflow_id, consent.operation, ctx.now, lock=True)
+            is None
+        ):
+            raise ApiError("GRANT_REQUIRED")
+        if challenge is None:
+            return consent, _challenge_request(
+                consent, verification, cross_device=body.cross_device
+            )
+        # Only the expiry moves; the state stays AWAITING_PRESENTATION.
+        tx.set_verification_state(
+            verification.id, verification.state, challenge.expires_at
+        )
+        tx.audit(
+            EventType.VERIFICATION_CHALLENGE_REISSUED,
+            replace(refs, verification_request_id=verification.id),
+        )
+    return None

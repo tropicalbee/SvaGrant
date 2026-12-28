@@ -1,1 +1,1 @@
-export { deriveSubjectRef } from "@svagrant/service-kit";
+export { deriveSubjectRef } from "../../../packages/service-kit/src/index.js";

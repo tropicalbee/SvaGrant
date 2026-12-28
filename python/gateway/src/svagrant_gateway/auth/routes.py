@@ -114,7 +114,7 @@ def install_auth_routes(app: FastAPI) -> None:
         response: Response,
     ) -> AgentIdentity:
         response.headers["Cache-Control"] = "no-store"
-        return AgentIdentity(principal_ref=str(principal.ref))
+        return AgentIdentity(principal_ref=str(principal.registered_ref))
 
     @app.delete("/api/v1/citizen-sessions/current", status_code=204)
     def logout(

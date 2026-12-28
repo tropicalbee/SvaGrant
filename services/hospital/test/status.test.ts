@@ -1,6 +1,12 @@
 import { afterEach, expect, test } from "vitest";
 
-import { makeHarness, mintCredential, present, statusUrl } from "./support.js";
+import {
+  makeHarness,
+  mintCredential,
+  nowSeconds,
+  present,
+  statusUrl,
+} from "./support.js";
 
 type Harness = Awaited<ReturnType<typeof makeHarness>>;
 const open: Harness[] = [];
@@ -114,8 +120,32 @@ test("U2: a malformed presentation never triggers a status fetch", async () => {
   const challenge = await h.challenge();
   const response = await h.submit({
     challenge_ref: challenge.challenge_ref,
-    presentation: "TEST_PRIVATE_MALFORMED",
+    // The right nonce, so the refusal comes from the malformed credential.
+    presentation: `TEST_PRIVATE_MALFORMED~${(
+      await present(credential, { nonce: challenge.nonce })
+    )
+      .split("~")
+      .at(-1)}`,
   });
   expect(response.json()).toEqual({ result: "REJECTED" });
   expect(h.statusFetches).toEqual([]);
+});
+
+test("ISSUE-051 U2: a list dated one second after the service's clock is VERIFIED", async () => {
+  const credential = await mintCredential();
+  const h = await makeHarness({ issuer: credential });
+  open.push(h);
+  h.setStatusResponse(
+    async () =>
+      new Response(await credential.statusToken(0, nowSeconds + 1), {
+        status: 200,
+        headers: { "content-type": "application/statuslist+jwt" },
+      }),
+  );
+  const challenge = await h.challenge();
+  const response = await h.submit({
+    challenge_ref: challenge.challenge_ref,
+    presentation: await present(credential, { nonce: challenge.nonce }),
+  });
+  expect(response.json()).toEqual({ result: "VERIFIED" });
 });

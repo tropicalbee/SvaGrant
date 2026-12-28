@@ -6,6 +6,8 @@ from uuid import UUID, uuid4
 
 import pytest
 from test_execution import env as env
+from test_invitations import delegation, snapshot
+from test_invitations import env as invite_env  # noqa: F401
 
 from svagrant_gateway.db.models import AuditEvent
 from svagrant_gateway.registry import Registry
@@ -165,3 +167,43 @@ def test_AUTH_10_FIX_MINOR_replay_checks_current_state(env, target, state, expec
     assert [
         tuple(getattr(row, name) for name in columns) for row in repo.audit_events
     ] == audit_before
+
+
+def test_AUTH_10_attendant_branch_request_names_it_and_grants_nothing(
+    invite_env,  # noqa: F811
+):
+    flow = invite_env
+    workflow = flow.executed()
+    _, token = flow.approved(workflow)
+    accepted = flow.accept(token)
+    assert accepted.status_code == 200, accepted.text
+    ref = UUID(accepted.json()["operation_ref"])
+    requested = delegation(flow, workflow)
+    assert requested.status_code == 201, requested.text
+    approval = flow.other_client.post(
+        f"/api/v1/citizen/delegations/{requested.json()['grant_id']}/approve",
+        headers=flow.other_headers,
+    )
+    assert approval.status_code == 200, approval.text
+    flow.repo.operations[ref] = replace(
+        flow.repo.operations[ref], state="AWAITING_OPERATION_APPROVAL"
+    )
+    before = snapshot(flow)
+    response = request(flow, workflow, operation="issue_attendant_pass")
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "workflow_id": workflow["workflow_id"],
+        "operation_ref": str(ref),
+        "operation": "issue_attendant_pass",
+        "state": "AWAITING_OPERATION_APPROVAL",
+    }
+    assert snapshot(flow) == before
+
+
+@pytest.mark.parametrize(
+    "operation, status",
+    [("issue_attendant_pass", 404), ("Issue-Pass", 422), ("", 422)],
+)
+def test_AUTH_10_request_unplanned_or_malformed_operation(env, operation, status):
+    workflow = env.active_workflow()
+    assert request(env, workflow, operation=operation).status_code == status

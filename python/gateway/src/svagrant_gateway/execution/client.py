@@ -23,7 +23,7 @@ class Success(BaseModel):
 class Failure(BaseModel):
     model_config = ConfigDict(extra="forbid")
     status: Literal["FAILED"]
-    code: Literal["SLOT_UNAVAILABLE"]
+    code: Literal["SLOT_UNAVAILABLE", "APPOINTMENT_NOT_LINKED"]
 
 
 class Unknown(BaseModel):

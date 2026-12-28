@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
 import { decodeProtectedHeader, importJWK, jwtVerify } from "jose";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 
 import { parsePolicy } from "../src/config.js";
 import { deriveSubjectRef } from "../src/subject.js";
@@ -118,15 +118,19 @@ test("VC-08 (service side): real verifier configuration is read only after consu
   expect(reads).toBeGreaterThan(0);
 });
 
-test("VC-08 (service side): malformed presentation still consumes the challenge", async () => {
+test("VC-08 (service side): a presentation without a nonce is refused and consumes nothing", async () => {
   const h = await harness();
   const challenge = await h.challenge();
   const response = await h.submit({
     challenge_ref: challenge.challenge_ref,
     presentation: "TEST_PRIVATE_MALFORMED",
   });
-  expect(response.json()).toEqual({ result: "REJECTED" });
-  expect(h.challenges.isConsumed(challenge.nonce)).toBe(true);
+  expect(response.statusCode).toBe(409);
+  expect(response.json()).toEqual({
+    error: { code: "NONCE_REPLAY", message: "Challenge is not usable." },
+  });
+  expect(h.challenges.isConsumed(challenge.nonce)).toBe(false);
+  expect(h.sent).toHaveLength(0);
   expect(response.body).not.toContain("TEST_PRIVATE_");
 });
 
@@ -183,7 +187,12 @@ test("re-sending an unconsumed challenge_ref issues a new nonce and retires the 
     challenge_ref: ref,
     presentation: await present(credential, { nonce: first.nonce }),
   });
-  expect(old.json()).toEqual({ result: "REJECTED" });
+  expect(old.statusCode).toBe(409);
+  expect(old.json()).toEqual({
+    error: { code: "NONCE_REPLAY", message: "Challenge is not usable." },
+  });
+  expect(h.challenges.isConsumed(second.nonce)).toBe(false);
+  expect(h.sent).toHaveLength(0);
 });
 
 test("the newest nonce for a re-sent challenge_ref verifies", async () => {
@@ -278,6 +287,62 @@ test("a missing challenge body field is 422", async () => {
   expect(response.statusCode).toBe(422);
 });
 
+// ISSUE-046: the gateway says when the consent ends.
+
+const at = (seconds: number) =>
+  new Date((nowSeconds + seconds) * 1000).toISOString();
+
+function ask(h: Harness, extra: Record<string, unknown> = {}) {
+  return h.app.inject({
+    method: "POST",
+    url: "/verifications/challenges",
+    headers: h.bearer,
+    payload: claimsPayload(extra),
+  });
+}
+
+test("ISSUE-046 CONS-03: expires_at caps the challenge, never extends it", async () => {
+  const h = await harness();
+  for (const [limit, expected] of [
+    [at(60), at(60)],
+    [at(900), at(300)],
+    // Microseconds are cut, never rounded up past the consent.
+    [
+      at(60).replace(".000Z", ".123999+00:00"),
+      at(60).replace(".000Z", ".123Z"),
+    ],
+    [undefined, at(300)],
+  ]) {
+    const response = await ask(h, limit ? { expires_at: limit } : {});
+    expect(response.statusCode).toBe(200);
+    expect(response.json<{ expires_at: string }>().expires_at).toBe(expected);
+  }
+});
+
+test("ISSUE-046 CONS-03: a past or unreadable expires_at is 422 and nothing is issued", async () => {
+  const h = await harness();
+  const issue = vi.spyOn(h.challenges, "issue");
+  for (const expires_at of [
+    at(0),
+    at(-1),
+    "tomorrow",
+    "2999-13-01T00:00:00Z",
+    "2999-12-31T23:59:60Z",
+    at(60).replace("Z", ""),
+    at(60).replace(".000Z", `.${"0".repeat(40)}Z`),
+    4_000_000_000,
+    null,
+  ]) {
+    const response = await ask(h, { expires_at });
+    expect(response.statusCode, String(expires_at)).toBe(422);
+    expect(response.json()).toEqual({
+      error: { code: "VALIDATION_ERROR", message: "Invalid request." },
+    });
+  }
+  expect(issue).not.toHaveBeenCalled();
+  expect(h.memory.bindings.size).toBe(0);
+});
+
 // Presentations
 
 async function verified() {
@@ -326,6 +391,7 @@ test("VC-01 (service side): a valid presentation is VERIFIED and a signed ADR-02
   );
   expect(Object.keys(payload).sort()).toEqual(
     [
+      "assurance_level",
       "aud",
       "challenge_ref",
       "consent_request_id",
@@ -347,6 +413,7 @@ test("VC-01 (service side): a valid presentation is VERIFIED and a signed ADR-02
   expect(payload.operation).toBe("issue_attendant_pass");
   expect(payload.policy_version).toBe("1.0.0");
   expect(payload.verification_method).toBe("sd_jwt_demo");
+  expect(payload.assurance_level).toBe("credential_demo");
   expect(payload.jti).toMatch(uuid);
   expect(payload.service_subject_ref).toMatch(uuid);
   expect(payload.exp! - payload.iat!).toBeLessThanOrEqual(300);
@@ -449,9 +516,16 @@ test("VC-07 (service side): a presentation for another audience is REJECTED with
   expect(payload.challenge_ref).toBe(challenge.challenge_ref);
 });
 
-test("VC-08 (service side): a presentation bound to a wrong nonce is REJECTED", async () => {
-  const { response } = await rejectedFor({ nonce: "wrong-nonce" });
-  expect(response.json()).toEqual({ result: "REJECTED" });
+test("VC-08 (service side): a presentation bound to a wrong nonce is NONCE_REPLAY and consumes nothing", async () => {
+  const { h, challenge, response } = await rejectedFor({
+    nonce: "wrong-nonce",
+  });
+  expect(response.statusCode).toBe(409);
+  expect(response.json()).toEqual({
+    error: { code: "NONCE_REPLAY", message: "Challenge is not usable." },
+  });
+  expect(h.challenges.isConsumed(challenge.nonce)).toBe(false);
+  expect(h.sent).toHaveLength(0);
 });
 
 test("VC-10 (service side): extra disclosed claims are REJECTED", async () => {
@@ -481,14 +555,70 @@ test("VC-04 (service side): an untrusted issuer is REJECTED", async () => {
   expect(issuerId).toBe("https://issuer.synthetic.test");
 });
 
-test("a malformed presentation string is REJECTED, not an error", async () => {
-  const { h, challenge } = await verified();
+test("a malformed presentation carrying the right nonce is REJECTED, not an error", async () => {
+  const { h, challenge, presentation } = await verified();
   const response = await h.submit({
     challenge_ref: challenge.challenge_ref,
-    presentation: "TEST_PRIVATE_garbage~",
+    presentation: `TEST_PRIVATE_garbage~${presentation.split("~").at(-1)}`,
   });
   expect(response.json()).toEqual({ result: "REJECTED" });
   expect(response.body).not.toContain("TEST_PRIVATE_");
+});
+
+test("ISSUE-012 VC-08 (service side): a caller without the nonce cannot burn the challenge", async () => {
+  const { h, credential, challenge, presentation } = await verified();
+  const consume = vi.spyOn(h.challenges, "consumeHash");
+  const mark = vi.spyOn(h.memory.repository, "markBindingConsumed");
+  const record = vi.spyOn(h.memory.repository, "recordReceipt");
+  for (const forged of [
+    "TEST_PRIVATE_not-a-jwt",
+    await present(credential, { nonce: "x".repeat(43) }),
+  ]) {
+    const response = await h.submit({
+      challenge_ref: challenge.challenge_ref,
+      presentation: forged,
+    });
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toEqual({
+      error: { code: "NONCE_REPLAY", message: "Challenge is not usable." },
+    });
+  }
+  expect(consume).not.toHaveBeenCalled();
+  expect(mark).not.toHaveBeenCalled();
+  expect(record).not.toHaveBeenCalled();
+  expect(h.sent).toHaveLength(0);
+  expect(h.statusFetches).toEqual([]);
+  const genuine = await h.submit({
+    challenge_ref: challenge.challenge_ref,
+    presentation,
+  });
+  expect(genuine.statusCode).toBe(200);
+  expect(genuine.json()).toEqual({ result: "VERIFIED" });
+});
+
+test("ISSUE-012 VC-08 (service side): the right nonce with a broken holder signature still burns the challenge", async () => {
+  const { h, challenge, presentation } = await verified();
+  const parts = presentation.split("~");
+  const [header, payload, signature] = parts.at(-1)!.split(".");
+  const flipped = (signature![0] === "A" ? "B" : "A") + signature!.slice(1);
+  const first = await h.submit({
+    challenge_ref: challenge.challenge_ref,
+    presentation: [
+      ...parts.slice(0, -1),
+      `${header}.${payload}.${flipped}`,
+    ].join("~"),
+  });
+  expect(first.json()).toEqual({ result: "REJECTED" });
+  expect(h.challenges.isConsumed(challenge.nonce)).toBe(true);
+  expect(h.sent).toHaveLength(1);
+  const second = await h.submit({
+    challenge_ref: challenge.challenge_ref,
+    presentation,
+  });
+  expect(second.statusCode).toBe(409);
+  expect(second.json()).toEqual({
+    error: { code: "NONCE_REPLAY", message: "Challenge is not usable." },
+  });
 });
 
 test("an unknown or malformed challenge_ref is NONCE_REPLAY or 422 and sends nothing", async () => {

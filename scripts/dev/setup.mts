@@ -5,6 +5,7 @@ import { dirname, resolve, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { exportJWK, generateKeyPair, type JWK } from "jose";
 import { issuerIdentity, publicStatusUrl } from "./status-list.mts";
+import { venvPython } from "./python-path.mts";
 
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 export const digest = (value: string): string =>
@@ -257,7 +258,7 @@ export async function setup(
   env.SVAGRANT_REGISTRY_DIR = resolve(directory, "registry/services");
   env.SVAGRANT_AGENTS_DIR = resolve(directory, "agents");
   const result = spawnSync(
-    resolve(root, ".venv/Scripts/python.exe"),
+    venvPython(root),
     [resolve(root, "scripts/dev/registry.py")],
     {
       cwd: root,

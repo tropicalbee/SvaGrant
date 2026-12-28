@@ -67,15 +67,25 @@ def test_RACE_04_CONS_01_decision_compare_and_set_miss_rolls_back_every_write(en
     repo = env.data.repository
     before = stores(env)
 
+    reads = []
+
+    def change_after_read(_grant):
+        # The commit pass reads the grant again after its consent read.
+        reads.append(True)
+        if len(reads) == 2:
+            with repo.transaction() as tx:
+                assert tx.set_consent_state(consent.id, "PENDING", "CANCELLED")
+
     class InterleavingVerifier(FakeVerifier):
         def create_challenge(self, service, body):
             # Persist a different state after the decision read, using real CAS.
-            with repo.transaction() as tx:
-                assert tx.set_consent_state(consent.id, "PENDING", "CANCELLED")
+            repo.on_grant_read = change_after_read
             return super().create_challenge(service, body)
 
     env.client.app.state.verifier_client = InterleavingVerifier(env.data)
     response = env.decide(request["request_id"])
+    repo.on_grant_read = None
+    assert len(reads) == 2
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "CONFLICT"
     assert stores(env) == before

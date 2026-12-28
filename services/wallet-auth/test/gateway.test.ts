@@ -778,3 +778,97 @@ test("CONS-04: startup loads a P-256 private key and fails closed otherwise", as
       "Invalid wallet-auth gateway configuration",
     );
 });
+
+const reissue = (token: string | undefined, requestId: string, body?: object) =>
+  app.inject({
+    method: "POST",
+    url: `/v1/consents/${requestId}/challenge`,
+    headers: token ? auth(token) : {},
+    ...(body ? { payload: body } : {}),
+  });
+
+test("ISSUE-011 CONS-01: a reissue sends the session account and returns the nonce", async () => {
+  const requestId = randomUUID();
+  handler = (_request, response) =>
+    json(response, 200, decisionResult(requestId));
+  const token = await login();
+  await reauth(token);
+  const response = await reissue(token, requestId);
+  expect(response.statusCode).toBe(200);
+  expect(response.json<{ nonce: string }>().nonce).toBe(nonce);
+  expect(calls).toHaveLength(1);
+  expect(calls[0]!.method).toBe("POST");
+  expect(calls[0]!.url).toBe(`/api/v1/wallet/consents/${requestId}/challenge`);
+  expect(calls[0]!.authorization).toBe(`Bearer ${serviceToken}`);
+  expect(JSON.parse(calls[0]!.body)).toEqual({
+    wallet_account_ref: await accountOf("meera"),
+  });
+  expect((await reissue(token, requestId, {})).statusCode).toBe(200);
+  expect(
+    (await reissue(token, requestId, { cross_device: true })).statusCode,
+  ).toBe(200);
+  expect(JSON.parse(calls[2]!.body)).toEqual({
+    wallet_account_ref: await accountOf("meera"),
+    cross_device: true,
+  });
+  await app.close();
+  expect(logs.join("")).not.toContain(nonce);
+  app = build();
+});
+
+test("ISSUE-011 AUTH: a reissue needs a session and a fresh reauthentication", async () => {
+  const requestId = randomUUID();
+  const none = await reissue(undefined, requestId);
+  expect(none.statusCode).toBe(401);
+  expect(none.json()).toEqual({
+    error: { code: "SESSION_INVALID", message: "Session invalid" },
+  });
+  const token = await login();
+  const never = await reissue(token, requestId);
+  expect(never.statusCode).toBe(403);
+  expect(never.json()).toEqual({
+    error: { code: "REAUTH_REQUIRED", message: "Reauthentication required" },
+  });
+  await reauth(token);
+  now = new Date(now.getTime() + 5 * 60 * 1000 + 1);
+  expect((await reissue(token, requestId)).statusCode).toBe(403);
+  expect(calls).toEqual([]);
+});
+
+test("ISSUE-011 CONS-05: a reissue body cannot name an account or anything else", async () => {
+  const token = await login();
+  await reauth(token);
+  const requestId = randomUUID();
+  for (const body of [
+    { wallet_account_ref: await accountOf("tara") },
+    { cross_device: "true" },
+    { nonce },
+  ])
+    expect((await reissue(token, requestId, body)).statusCode).toBe(400);
+  expect((await reissue(token, "not-a-uuid")).statusCode).toBe(400);
+  expect(calls).toEqual([]);
+});
+
+test("ISSUE-011 CONS-05: a refused reissue passes through and a failure is 502", async () => {
+  const token = await login();
+  await reauth(token);
+  const requestId = randomUUID();
+  handler = (_request, response) =>
+    json(response, 409, {
+      error: { code: "CONFLICT", message: "TEST_PRIVATE_GATEWAY_TEXT" },
+    });
+  const conflict = await reissue(token, requestId);
+  expect(conflict.statusCode).toBe(409);
+  expect(conflict.json()).toEqual({
+    error: { code: "CONFLICT", message: "Request conflict" },
+  });
+  handler = (_request, response) => json(response, 500, {});
+  const failed = await reissue(token, requestId);
+  expect(failed.statusCode).toBe(502);
+  expect(failed.json()).toEqual({
+    error: { code: "UPSTREAM_ERROR", message: "Upstream request failed" },
+  });
+  handler = (_request, response) =>
+    json(response, 200, decisionResult(randomUUID()));
+  expect((await reissue(token, requestId)).statusCode).toBe(502);
+});

@@ -18,6 +18,8 @@ const delegation = `POST ${gatewayApi}/citizen/delegations/${ids.grant}/approve`
 const operation = `POST ${gatewayApi}/citizen/operations/${ids.operation}/approve`;
 const decision = `POST /svc/wallet/v1/consents/${ids.request}/decision`;
 const presentation = "POST /svc/hospital/verifications/presentations";
+const reissue = `POST /svc/wallet/v1/consents/${ids.request}/challenge`;
+const offline = () => Promise.reject(new TypeError("offline"));
 const reauth = "POST /svc/wallet/v1/sessions/reauth";
 const run = `/svc/agent/demo/runs/${ids.run}`;
 const logout = [
@@ -504,5 +506,68 @@ describe("live run", { timeout: 60000 }, () => {
     expect(taken).toEqual([false, false]);
     expect(backend.problems).toEqual([]);
     expect(last.phase).toBe("done");
+  });
+
+  test.each([
+    ["a transport failure", offline],
+    ["a 502", () => refuse(502, "UPSTREAM_ERROR")],
+    ["an empty 500", () => new Response(null, { status: 500 })],
+    ["an unreadable answer", () => new Response("<html>")],
+  ])(
+    "ISSUE-011 CONS-01 an approval lost to %s is asked for again once",
+    async (_name, answer) => {
+      const backend = fakeBackend();
+      backend.next(decision, answer);
+      const { last } = await play(backend);
+      expect(backend.problems).toEqual([]);
+      expect(last).toMatchObject({ phase: "done", error: null });
+      expect(backend.count(decision)).toBe(1);
+      expect(backend.count(reissue)).toBe(1);
+      expect(backend.count(presentation)).toBe(1);
+    },
+  );
+
+  test.each([
+    [409, "CONFLICT"],
+    [403, "CONSENT_EXPIRED"],
+    [401, "SESSION_INVALID"],
+  ])(
+    "ISSUE-011 AUTH a %i %s refusal asks for no new challenge",
+    async (status, code) => {
+      const backend = fakeBackend();
+      backend.next(decision, () => refuse(status, code));
+      const { last } = await play(backend);
+      expect(last).toMatchObject({ phase: "failed", error: code });
+      expect(backend.count(reissue)).toBe(0);
+    },
+  );
+
+  test("ISSUE-011 AUTH a wrong password asks for no new challenge", async () => {
+    const backend = fakeBackend();
+    backend.next(decision, () => refuse(401, "AUTHENTICATION_FAILED"));
+    const { last } = await play(backend);
+    expect(last.phase).toBe("done");
+    expect(backend.count(reissue)).toBe(0);
+    expect(backend.count(decision)).toBe(2);
+  });
+
+  test("ISSUE-011 CONS-02 a lost rejection asks for no challenge", async () => {
+    const backend = fakeBackend();
+    backend.next(decision, offline);
+    const { last } = await play(backend, {
+      waiting: (live) => live.decline(),
+    });
+    expect(last).toMatchObject({ phase: "failed", error: "CONNECTION_LOST" });
+    expect(backend.count(reissue)).toBe(0);
+  });
+
+  test("ISSUE-011 CONS-01 a failed reissue shows the first error", async () => {
+    const backend = fakeBackend();
+    backend.next(decision, () => refuse(502, "UPSTREAM_ERROR"));
+    backend.next(reissue, () => refuse(409, "CONFLICT"));
+    const { last } = await play(backend);
+    expect(last).toMatchObject({ phase: "failed", error: "UPSTREAM_ERROR" });
+    expect(backend.count(reissue)).toBe(1);
+    expect(backend.count(presentation)).toBe(0);
   });
 });

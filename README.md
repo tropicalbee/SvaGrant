@@ -36,6 +36,20 @@ The developer view shows every call as a sequence diagram. Refused calls stop at
 
 The wallet and developer screens use sample data. The booking demo runs against the local backend when it is up, and plays a scripted example when it is not. A badge on the panel says which.
 
+## Claude books a visit
+
+Claude connects through the MCP server, which gives it 13 tools. On 28 December 2026, Claude Sonnet 5.5 booked Meera's visit against the live local services in 51 seconds, while a script played Meera in her wallet. The first attempt went ahead without her permission and was refused. Claude then waited for her approval and booked the visit.
+
+Afterwards Claude was asked what it knew about her. It said it did not know her full name, date of birth, ID number or the reason for the visit.
+
+![Claude has booked the visit and does not know Meera's name, date of birth, ID number or reason](assets/screenshots/claude-booking.png)
+
+Asked for her Aadhaar number, Claude had no tool that could fetch one. A second booking with the same permission was refused.
+
+![Claude has no tool for the Aadhaar number, and the second booking is refused](assets/screenshots/claude-refused.png)
+
+All identities in this demo are made up.
+
 ## How it fits together
 
 ```mermaid
@@ -62,7 +76,9 @@ Credentials are SD-JWT VCs signed with ES256 and bound to a key in the wallet. E
 
 ## Measured against an ordinary agent
 
-Both agents ran the same booking 20 times with a scripted model on one laptop.
+### December 2026
+
+Both agents ran the same booking 20 times with a scripted model on one laptop, on 14 December 2026.
 
 |                                           | Ordinary agent | SvaGrant |
 | ----------------------------------------- | -------------- | -------- |
@@ -75,11 +91,20 @@ Both agents ran the same booking 20 times with a scripted model on one laptop.
 
 "Ordinary agent" is one common design, not every agent: it holds a broad token and sees the whole identity record. The method and all numbers are in [evaluation/REPORT.md](evaluation/REPORT.md).
 
+### Results over time
+
+Each new measurement adds a row. Earlier rows stay as they are. Both result columns read: ordinary agent, then SvaGrant.
+
+| Date        | Version               | Test             | Runs | Model                 | Identity details visible to the model | Unauthorized bookings that succeeded | Raw output                                                 |
+| ----------- | --------------------- | ---------------- | ---- | --------------------- | ------------------------------------- | ------------------------------------ | ---------------------------------------------------------- |
+| 14 Dec 2026 | tag `results-2026-12` | Scripted booking | 20   | Scripted, no live LLM | 8, then 0                             | 80 of 80, then 0 of 80               | [JSON](evaluation/evidence/baseline-20261214T113421Z.json) |
+
+The tag was made on 28 December 2026 and holds this test and its results. The exact commit the test ran on was not recorded.
+
 ## Where it stands
 
 - The gateway, services, wallet logic, agent and MCP server are built and covered by automated tests, including the security rules.
-- A language model booked an appointment through the full local stack on 6 December 2026. The backend has changed a lot since, and the current version has not yet been run end to end.
-- The connection between the web page and the live backend is new. It is tested against a stand-in backend only.
+- On 28 December 2026 the current version ran end to end on one laptop: Meera's booking, Tara's attendant pass, Tara declining, the booking through the web page, one run with a language model and one with Claude over MCP. A search of the language model's transcript found none of Meera's private details. The same search has not been run on the Claude session. Those runs found six bugs, all fixed since. These are single runs on one laptop, not a reliability measurement.
 - Tara's attendant pass and registration by hospital staff work in the backend and have no full screens yet.
 - This is a prototype. It has had no outside security review and must not hold real identities.
 
@@ -92,6 +117,40 @@ npm.cmd run dev
 ```
 
 Open the address it prints. This needs only Node, and plays the scripted example.
+
+## Use it with Claude
+
+Start the local services first: the database, then `npm.cmd run dev:setup`, `npm.cmd run dev:seed` and `npm.cmd run dev:up`.
+
+Save this file outside git, for example `.scratch/claude/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "svagrant": {
+      "command": "<full path to .venv\\Scripts\\python.exe>",
+      "args": ["-m", "svagrant_mcp.cli"],
+      "env": {
+        "PYTHONPATH": "<full path to python\\mcp\\src>;<full path to python\\agent\\src>",
+        "SVAGRANT_GATEWAY_URL": "http://gateway.svagrant.localhost:3000",
+        "SVAGRANT_AGENT_TOKEN": "<agent token from .scratch/dev/dev.env>",
+        "SVAGRANT_MCP_SUBJECT_REF": "<subject_ref from .scratch/dev/seed.json>",
+        "SVAGRANT_MCP_AGENT_REF": "7ba29f0e-1d95-4ba1-837a-98684942a0fd"
+      }
+    }
+  }
+}
+```
+
+Then, from that folder in PowerShell:
+
+```powershell
+claude --restricted --strict-mcp-config --mcp-config mcp.json --tools '""' --allowedTools "mcp__svagrant__*"
+```
+
+`--tools '""'` removes Claude's file and command tools, so it can only use SvaGrant. The file holds a token, so never commit it. `/mcp` shows whether the server is connected.
+
+Someone still has to approve as Meera, and the wallet screen uses sample data, so for now the approvals come from a script.
 
 ## Prerequisites
 

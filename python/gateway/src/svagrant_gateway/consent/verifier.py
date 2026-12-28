@@ -6,7 +6,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Protocol
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
@@ -37,6 +37,8 @@ class ChallengeRequest:
     operation: str
     policy_version: str
     required_claims: tuple[str, ...]
+    # The consent's end; the verifier's challenge must not outlive it.
+    expires_at: datetime
     verification_method: str = "sd_jwt_demo"
     cross_device: bool = False
 
@@ -146,6 +148,7 @@ class HttpVerifierClient:
             "operation": request.operation,
             "policy_version": request.policy_version,
             "required_claims": list(request.required_claims),
+            "expires_at": request.expires_at.astimezone(UTC).isoformat(),
         }
         if request.verification_method != "sd_jwt_demo":
             # Absent means the credential method, so older verifiers keep working.

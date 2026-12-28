@@ -112,6 +112,18 @@ test("VC-16: a list issued in the future is refused", async () => {
   );
 });
 
+test("ISSUE-051 VC-16: a list issued within the 5 s clock leeway is accepted", async () => {
+  const list = await listWith({ iat: nowSeconds + 5, exp: nowSeconds + 300 });
+  expect((await outcome(list)).ok).toBe(true);
+});
+
+test("ISSUE-051 VC-16: a list issued 6 s ahead is refused", async () => {
+  await expectCode(
+    await listWith({ iat: nowSeconds + 6, exp: nowSeconds + 300 }),
+    "STATUS_UNAVAILABLE",
+  );
+});
+
 test("VC-16: a list signed by another key is refused", async () => {
   const other = await ES256.generateKeyPair();
   const forged = await mintStatusList(

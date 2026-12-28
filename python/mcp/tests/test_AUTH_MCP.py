@@ -17,6 +17,7 @@ from svagrant_mcp import cli
 
 ORIGIN = "http://gateway.svagrant.localhost:3000"
 MARKER_TOKEN = "sga_" + "TESTMARKERAUTHLEAK".ljust(43, "q")
+OTHER_AGENT = "7c1e3b7a-5a0f-4c8e-9d52-0f4b1d6e2a94"
 Calls = list[tuple[str, dict[str, Any]]]
 
 
@@ -71,12 +72,20 @@ def run_cli(
     return run
 
 
-def refused(run: Run, capsys: pytest.CaptureFixture[str]) -> None:
+GENERIC = "MCP startup or transport failed"
+MISMATCH = "MCP startup failed: SVAGRANT_MCP_AGENT_REF does not match this agent token"
+REFUSED = "MCP startup failed: the gateway refused the agent token"
+UNREACHABLE = "MCP startup failed: the gateway cannot be reached"
+
+
+def refused(run: Run, capsys: pytest.CaptureFixture[str], line: str = GENERIC) -> None:
     output = capsys.readouterr()
     assert run.code == 1
     assert run.names == [] and run.initialize == ""
     assert output.out == ""
-    assert output.err == "MCP startup or transport failed\n"
+    assert output.err == line + "\n"
+    for private in (TOKEN, ORIGIN, "gateway.svagrant", AGENT, "TEST_PRIVATE"):
+        assert private not in output.err
 
 
 JWT_SHAPED = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl"
@@ -129,21 +138,21 @@ def broken(request: httpx.Request) -> httpx.Response:
 
 
 @pytest.mark.parametrize(
-    "answer",
+    "answer,line",
     [
-        whoami(401, error={"code": "UNAUTHENTICATED"}),
-        whoami(403, error={"code": "FORBIDDEN"}),
-        whoami(500, error={"code": "INTERNAL_ERROR"}),
-        whoami(principal_ref="wallet-auth", kind="wallet_service"),
-        whoami(principal_ref=AGENT, kind="wallet_service"),
-        whoami(principal_ref=AGENT, kind="citizen"),
-        whoami(principal_ref="demo-hospital", kind="service"),
-        whoami(principal_ref="7c1e3b7a-5a0f-4c8e-9d52-0f4b1d6e2a94", kind="agent"),
-        whoami(principal_ref=AGENT, kind="agent", session="x"),
-        whoami(kind="agent"),
-        lambda request: httpx.Response(200, content=b"not json"),
-        lambda request: httpx.Response(200, json=["agent"]),
-        broken,
+        (whoami(401, error={"code": "TEST_PRIVATE_BODY"}), REFUSED),
+        (whoami(403, error={"code": "FORBIDDEN"}), REFUSED),
+        (whoami(500, error={"code": "INTERNAL_ERROR"}), GENERIC),
+        (whoami(principal_ref="wallet-auth", kind="wallet_service"), GENERIC),
+        (whoami(principal_ref=AGENT, kind="wallet_service"), GENERIC),
+        (whoami(principal_ref=AGENT, kind="citizen"), GENERIC),
+        (whoami(principal_ref="demo-hospital", kind="service"), GENERIC),
+        (whoami(principal_ref=OTHER_AGENT, kind="agent"), MISMATCH),
+        (whoami(principal_ref=AGENT, kind="agent", session="x"), GENERIC),
+        (whoami(kind="agent"), GENERIC),
+        (lambda request: httpx.Response(200, content=b"not json"), GENERIC),
+        (lambda request: httpx.Response(200, json=["agent"]), GENERIC),
+        (broken, UNREACHABLE),
     ],
 )
 def test_AUTH_MCP_wrong_audience_or_agent_is_refused_after_one_check(
@@ -151,10 +160,12 @@ def test_AUTH_MCP_wrong_audience_or_agent_is_refused_after_one_check(
     capsys: pytest.CaptureFixture[str],
     fake: FakeGateway,
     answer: Callable[[httpx.Request], httpx.Response],
+    line: str,
 ) -> None:
     fake.whoami = answer
     run = run_cli(monkeypatch, fake, {})
-    refused(run, capsys)
+    assert OTHER_AGENT not in line
+    refused(run, capsys, line)
     assert [request.url.path for request in fake.requests] == ["/api/v1/agent/whoami"]
 
 

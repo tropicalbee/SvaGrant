@@ -4,7 +4,7 @@ import io
 import json
 import urllib.parse
 import urllib.request
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from http.client import HTTPMessage
 from pathlib import Path
 from uuid import uuid4
@@ -21,6 +21,8 @@ from svagrant_gateway.registry import load_registry
 ROOT = Path(__file__).resolve().parents[3]
 TOKEN = "sgg_" + "T" * 43
 NONCE = "TEST_NONCE_" + "n" * 32
+# A consent end with microseconds, given in another zone than UTC.
+EXPIRES = datetime(2026, 12, 4, 12, 0, 0, 123456, timezone(timedelta(hours=2)))
 
 
 class Reply(io.BytesIO):
@@ -89,6 +91,7 @@ def call(
             policy_version="1.0.0",
             required_claims=("date_of_birth", "full_name"),
             cross_device=cross_device,
+            expires_at=EXPIRES,
         ),
     )
 
@@ -112,7 +115,9 @@ def test_CONS_06_challenge_request_goes_to_the_registered_origin_only() -> None:
         "operation",
         "policy_version",
         "required_claims",
+        "expires_at",
     }
+    assert json.loads(sent.data)["expires_at"] == "2026-12-04T10:00:00.123456+00:00"
     assert json.loads(sent.data)["required_claims"] == ["date_of_birth", "full_name"]
     assert TOKEN not in sent.data.decode()
 

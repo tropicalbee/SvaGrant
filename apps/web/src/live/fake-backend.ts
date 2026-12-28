@@ -127,6 +127,15 @@ export function fakeBackend() {
   const input = { authorization: `Bearer ${secrets.inputToken}` };
   const sent = (call: Call) => (call.body ?? {}) as Record<string, unknown>;
 
+  const approval = (status: string) => ({
+    request_id: ids.request,
+    status,
+    challenge_ref: ids.challenge,
+    nonce: secrets.nonce,
+    audience: "demo-hospital",
+    expires_at: SLOT,
+  });
+
   // [headers, body, answer]. An undefined body means none may be sent.
   type Route = [Record<string, string>, unknown, Answer];
 
@@ -283,17 +292,14 @@ export function fakeBackend() {
         return [
           { ...ct, ...bearer },
           { decision, approved_claims: approve ? claims : [] },
-          () =>
-            json({
-              request_id: ids.request,
-              status: decision,
-              challenge_ref: ids.challenge,
-              nonce: secrets.nonce,
-              audience: "demo-hospital",
-              expires_at: SLOT,
-            }),
+          () => json(approval(decision)),
         ];
       },
+      [`POST /svc/wallet/v1/consents/${ids.request}/challenge`]: () => [
+        { ...ct, ...bearer },
+        {},
+        () => json(approval("APPROVED")),
+      ],
       "POST /svc/hospital/verifications/presentations": () => [
         ct,
         {

@@ -4,6 +4,7 @@ import {
   issuerId,
   makeHarness,
   mintCredential,
+  nowSeconds,
   present,
   statusUrl,
 } from "./support.js";
@@ -103,4 +104,23 @@ test("U2: a credential naming a different status URI is REJECTED and that URI is
   expect(response.json()).toEqual({ result: "REJECTED" });
   expect(h.statusFetches).not.toContain(otherUri);
   expect(h.statusFetches).toEqual([statusUrl]);
+});
+
+test("ISSUE-051 U2: a list dated one second after the service's clock is VERIFIED", async () => {
+  const credential = await mintCredential();
+  const h = await makeHarness({ issuer: credential });
+  open.push(h);
+  h.setStatusResponse(
+    async () =>
+      new Response(await credential.statusToken(0, nowSeconds + 1), {
+        status: 200,
+        headers: { "content-type": "application/statuslist+jwt" },
+      }),
+  );
+  const challenge = await h.challenge();
+  const response = await h.submit({
+    challenge_ref: challenge.challenge_ref,
+    presentation: await present(credential, { nonce: challenge.nonce }),
+  });
+  expect(response.json()).toEqual({ result: "VERIFIED" });
 });

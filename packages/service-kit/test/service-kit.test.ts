@@ -12,7 +12,6 @@ import { beforeAll, expect, test } from "vitest";
 
 import {
   deriveSubjectRef,
-  signAttendantReceipt,
   signReceipt,
   verifyAuthorization,
   type ReceiptFields,
@@ -227,7 +226,7 @@ test.each([
 );
 
 test.each(["VERIFIED", "REJECTED"] as const)(
-  "CONS-01 KIT-10 attendant receipt retains exact claim bytes (%s)",
+  "CONS-01 KIT-10 attendant receipt has exact claim bytes (%s)",
   async (result) => {
     const fields = {
       ...receiptFields(),
@@ -235,7 +234,7 @@ test.each(["VERIFIED", "REJECTED"] as const)(
       operation: "issue_attendant_pass",
       result,
     };
-    const signed = await signAttendantReceipt(privateJwk, fields, now);
+    const signed = await signReceipt(privateJwk, fields, now);
     const { payload, protectedHeader } = await jwtVerify(
       signed.token,
       await importJWK(publicJwk, "ES256"),
@@ -251,10 +250,29 @@ test.each(["VERIFIED", "REJECTED"] as const)(
       typ: "svagrant-receipt+jwt",
       kid: "KIT-test",
     };
-    const expectedPayload = receiptPayload(fields, signed.receiptRef);
+    const { result: outcome, ...rest } = receiptPayload(
+      fields,
+      signed.receiptRef,
+    );
+    const expectedPayload = {
+      workflow_id: rest.workflow_id,
+      consent_request_id: rest.consent_request_id,
+      verification_request_id: rest.verification_request_id,
+      challenge_ref: rest.challenge_ref,
+      operation: rest.operation,
+      service_subject_ref: rest.service_subject_ref,
+      policy_version: rest.policy_version,
+      verification_method: rest.verification_method,
+      assurance_level: "credential_demo",
+      result: outcome,
+      iss: rest.iss,
+      aud: rest.aud,
+      jti: rest.jti,
+      iat: rest.iat,
+      exp: rest.exp,
+    };
     expect(protectedHeader).toEqual(expectedHeader);
     expect(payload).toEqual(expectedPayload);
-    expect(payload).not.toHaveProperty("assurance_level");
     expect(
       Buffer.from(signed.token.split(".")[0]!, "base64url").toString(),
     ).toBe(JSON.stringify(expectedHeader));

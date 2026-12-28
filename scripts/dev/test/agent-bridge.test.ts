@@ -132,7 +132,14 @@ test("LIVE3-01 PRIV-01 one agent starts, without a shell, on allowed variables o
     string[],
     { env: NodeJS.ProcessEnv; shell?: boolean },
   ];
-  expect(executable).toBe(resolve(root, ".venv/Scripts/python.exe"));
+  expect(executable).toBe(
+    resolve(
+      root,
+      process.platform === "win32"
+        ? ".venv/Scripts/python.exe"
+        : ".venv/bin/python",
+    ),
+  );
   expect(args).toEqual(["-m", "svagrant_agent.cli", "--events"]);
   expect(options.shell).toBeUndefined();
   expect(options.env).toEqual({

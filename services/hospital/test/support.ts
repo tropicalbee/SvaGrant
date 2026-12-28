@@ -52,7 +52,7 @@ export interface Credential {
   credential: string;
   holder: Pair;
   issuerKey: JWK;
-  statusToken: (entry?: number) => Promise<string>;
+  statusToken: (entry?: number, issuedAt?: number) => Promise<string>;
 }
 
 export async function mintCredential(
@@ -93,7 +93,7 @@ export async function mintCredential(
     { _sd: Object.keys(claims) } as never,
     { header: { kid: issuerKey.kid } },
   );
-  const statusToken = async (entry = 0) =>
+  const statusToken = async (entry = 0, issuedAt = nowSeconds) =>
     new SignJWT({
       status_list: {
         bits: 2,
@@ -107,7 +107,7 @@ export async function mintCredential(
         kid: issuerKey.kid!,
       })
       .setSubject(statusUrl)
-      .setIssuedAt(nowSeconds)
+      .setIssuedAt(issuedAt)
       .setExpirationTime(nowSeconds + 300)
       .sign(
         await importJWK({ ...signing.privateKey, kid: issuerKey.kid }, "ES256"),
@@ -152,9 +152,10 @@ export function memoryChallenges(clock: () => Date = () => now) {
     isConsumed(nonce: string) {
       return rows.get(sha256(nonce))?.used === true;
     },
-    issue(requestRef: string) {
+    issue(requestRef: string, notAfter?: Date) {
       const nonce = randomBytes(32).toString("base64url");
-      const expiresAt = new Date(clock().getTime() + 300000);
+      const limit = clock().getTime() + 300000;
+      const expiresAt = new Date(Math.min(limit, notAfter?.getTime() ?? limit));
       rows.set(sha256(nonce), {
         ref: requestRef,
         used: false,

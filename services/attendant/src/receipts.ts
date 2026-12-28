@@ -1,4 +1,4 @@
 export {
-  signAttendantReceipt as signReceipt,
-  type AttendantReceiptFields as ReceiptFields,
-} from "@svagrant/service-kit";
+  signReceipt,
+  type ReceiptFields,
+} from "../../../packages/service-kit/src/index.js";

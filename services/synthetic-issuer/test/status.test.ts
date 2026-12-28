@@ -1,3 +1,4 @@
+import { renameSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,9 +13,16 @@ import {
   SignJWT,
   type JWK,
 } from "jose";
-import { afterEach, beforeAll, expect, test } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
 
 import { buildIssuerApp } from "../src/app.js";
+import { StatusStore } from "../src/status.js";
+
+// Passes through to the real rename unless a test makes it fail.
+vi.mock("node:fs", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:fs")>();
+  return { ...real, renameSync: vi.fn(real.renameSync) };
+});
 
 const scratch = resolve(
   dirname(fileURLToPath(import.meta.url)),
@@ -223,3 +231,45 @@ test.each(["not json", "{}", '{"version":1,"entries":[0,3]}', "[1]"])(
     expect(await readFile(statusFile, "utf8")).toBe(text);
   },
 );
+
+function renameFailure(code: string): () => never {
+  return () => {
+    throw Object.assign(new Error(code), { code });
+  };
+}
+
+async function storeAt() {
+  const dir = await mkdtemp(join(scratch, "U2-RENAME-"));
+  const statusFile = join(dir, "status.json");
+  vi.mocked(renameSync).mockReset();
+  return { statusFile, store: new StatusStore(statusFile) };
+}
+
+test("U2: a status file rename that is briefly blocked is retried", async () => {
+  const { statusFile, store } = await storeAt();
+  vi.mocked(renameSync)
+    .mockImplementationOnce(renameFailure("EPERM"))
+    .mockImplementationOnce(renameFailure("EPERM"));
+  expect(store.allocate()).toBe(0);
+  expect(renameSync).toHaveBeenCalledTimes(3);
+  expect(JSON.parse(await readFile(statusFile, "utf8"))).toEqual({
+    version: 1,
+    entries: [0],
+  });
+});
+
+test("U2: a rename that stays blocked gives up after bounded attempts and rolls back", async () => {
+  const { store } = await storeAt();
+  vi.mocked(renameSync).mockImplementation(renameFailure("EPERM"));
+  expect(() => store.allocate()).toThrow("EPERM");
+  expect(renameSync).toHaveBeenCalledTimes(6);
+  expect(store.count).toBe(0);
+});
+
+test("U2: a rename error that is not transient is not retried", async () => {
+  const { store } = await storeAt();
+  vi.mocked(renameSync).mockImplementation(renameFailure("ENOSPC"));
+  expect(() => store.allocate()).toThrow("ENOSPC");
+  expect(renameSync).toHaveBeenCalledTimes(1);
+  expect(store.count).toBe(0);
+});
