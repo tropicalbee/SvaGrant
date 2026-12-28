@@ -44,7 +44,7 @@ export function Results() {
       <p className="mt-2 text-[13px] text-muted-foreground">
         The ordinary agent is one common design, not every agent: it holds a
         broad token and sees the whole identity record. SvaGrant's time includes
-        no model time or network. Source: docs/evaluation-report.md.
+        no model time or network. Source: evaluation/REPORT.md.
       </p>
     </section>
   );
