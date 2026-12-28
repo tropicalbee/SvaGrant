@@ -10,6 +10,7 @@ export type StatusName = keyof typeof statusValues;
 const names: readonly StatusName[] = ["valid", "revoked", "suspended"];
 const listTtlSeconds = 300;
 const maxEntries = 262144;
+const renameWaitsMs = [10, 20, 40, 80, 150];
 
 interface Snapshot {
   version: 1;
@@ -61,7 +62,19 @@ export class StatusStore {
     const temporary = `${this.file}.tmp`;
     const snapshot: Snapshot = { version: 1, entries: this.entries };
     writeFileSync(temporary, JSON.stringify(snapshot), { mode: 0o600 });
-    renameSync(temporary, this.file);
+    // Windows: a scanner or indexer holding either file makes rename fail briefly.
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        renameSync(temporary, this.file);
+        return;
+      } catch (error) {
+        const { code } = error as NodeJS.ErrnoException;
+        const transient = ["EPERM", "EACCES", "EBUSY"].includes(code ?? "");
+        const wait = transient ? renameWaitsMs[attempt] : undefined;
+        if (wait === undefined) throw error;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
+      }
+    }
   }
 
   allocate(): number {
