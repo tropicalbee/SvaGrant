@@ -71,7 +71,7 @@ export function DeveloperView() {
         {agentDetails === 0 ? "no" : agentDetails} personal details.
       </p>
       <p className="mt-1 text-frame text-muted-foreground">
-        Sample data. Ids and times are made up; routes, states and codes are the
+        Sample data. IDs and times are made up; routes, states and codes are the
         gateway's. Sign-in, credential issuing, polling and slot lookup are left
         out.
       </p>

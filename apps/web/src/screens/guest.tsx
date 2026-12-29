@@ -7,7 +7,7 @@ import { Actions } from "@/components/app/actions";
 import { Facts, Page, Panel, PanelBody } from "@/components/app/page";
 import type { VisitData } from "@/booking/app";
 import { answerBy } from "@/booking/state";
-import { when } from "@/booking/words";
+import { clock, day, deskHours, when } from "@/booking/words";
 
 import {
   AskAgain,
@@ -109,18 +109,20 @@ export function GuestVisit({
         />
       );
     case "pass":
-      return <Pass code={data.passCode} />;
+      return <Pass code={data.passCode} booked={data.passAt} />;
     case "unsure":
       return (
         <Result
           icon="warn"
           title="We don’t know yet if you have your pass"
           text="The pass desk has not answered."
+          note={`Last checked at ${clock(session.now())}. If it stays like this, ask at the hospital desk, open ${deskHours}.`}
           actions={{ yes: { label: "Check again", onClick: reload } }}
         />
       );
     case "said-no":
-      return declinedLast.has(id) ? (
+      // Past the check, the pass desk has had their name and age.
+      return declinedLast.has(id) || op.state === "READY_FOR_EXECUTION" ? (
         <Result
           icon="no"
           title="You said no"
@@ -137,12 +139,21 @@ export function GuestVisit({
           icon="no"
           title="You did not get a pass"
           text="The pass desk could not accept your digital ID."
-          note="Only people who are 18 or older can get this pass. Ask the hospital desk what else they accept."
+          note="The pass needs a digital ID that shows you are 18 or older. At the hospital, ask the desk if you may go in with them."
           actions={myVisits}
         />
       );
     case "link-ended":
-      return <LinkEnded />;
+      // The link was used, and the gateway takes no second one.
+      return (
+        <Result
+          icon="no"
+          title="Time ran out"
+          text="No pass was made."
+          note="At the hospital, ask the desk if you may go in with them."
+          actions={myVisits}
+        />
+      );
   }
 }
 
@@ -158,7 +169,10 @@ export function SaidNo({
     <Result
       icon="no"
       title="You said no"
-      text="You have no pass. Nothing of yours was sent."
+      // Only on the link itself is it known that nothing was sent.
+      text={
+        untold ? "You have no pass. Nothing of yours was sent." : "You have no pass."
+      }
       note={
         <>
           {untold
@@ -178,9 +192,9 @@ export function LinkEnded() {
   return (
     <Result
       icon="no"
-      title="This link does not work any more"
-      text="Its time ran out, or it was already used."
-      note="Ask the person who sent it for a new one."
+      title="We cannot open this link"
+      text="It may have run out or been used already."
+      note="Open it again from your message. If it still does not open, tell the person who sent it."
       actions={myVisits}
     />
   );
@@ -209,7 +223,7 @@ function Confirm({
           items={[
             { label: "Hospital", value: "Demo Hospital" },
             { label: "For", value: "Going in with one patient" },
-            { label: "Good for", value: "Their visit only" },
+            { label: "Good for", value: "14 days after it is made" },
           ]}
         />
         <PanelBody className="flex flex-col gap-4 border-t">
@@ -232,7 +246,10 @@ function Confirm({
   );
 }
 
-function Pass({ code }: { code?: string | null }) {
+// The server's limit (services/attendant, passLifeMs).
+const PASS_LIFE_MS = 14 * 86_400_000;
+
+function Pass({ code, booked }: { code?: string | null; booked?: string }) {
   const title = "You have your pass";
   useTitle(title);
   return (
@@ -254,6 +271,11 @@ function Pass({ code }: { code?: string | null }) {
           ]}
         />
         <PanelBody className="flex flex-col gap-4 border-t">
+          <p>
+            {booked
+              ? `It works until ${day(new Date(Date.parse(booked) + PASS_LIFE_MS).toISOString())}.`
+              : "It works for 14 days after it was made."}
+          </p>
           <p>
             We can’t show you the day and time, because their visit is private.
           </p>

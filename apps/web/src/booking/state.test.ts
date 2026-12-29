@@ -2,7 +2,13 @@ import { describe, expect, test } from "vitest";
 
 import type { Grant, Operation, Workflow } from "@/api/gateway";
 
-import { companion, delegation, passScreen, visitScreen } from "./state";
+import {
+  canInvite,
+  companion,
+  delegation,
+  passScreen,
+  visitScreen,
+} from "./state";
 
 const op = (state: string, operation = "book_appointment"): Operation => ({
   operation_ref: "r",
@@ -38,8 +44,6 @@ describe("the screen comes from the server's state", () => {
     ["AWAITING_OPERATION_APPROVAL", "ACTIVE", true, "4B7E", "desk-yes"],
     ["READY_FOR_EXECUTION", "ACTIVE", true, null, "booking"],
     ["EXECUTING", "ACTIVE", true, null, "booking"],
-    // Never booked until the server says so.
-    ["UNKNOWN", "ACTIVE", true, null, "unsure"],
     ["COMPLETED", "ACTIVE", true, null, "booked"],
     ["EXPIRED", "ACTIVE", true, null, "expired"],
     ["CANCELLED", "ACTIVE", true, null, "stopped"],
@@ -53,7 +57,6 @@ describe("the screen comes from the server's state", () => {
         grant: status ? grant(status) : undefined,
         visit: sent ? visit : null,
         deskTicket: ticket,
-        refused: true,
       }),
     ).toBe(screen);
   });
@@ -103,12 +106,123 @@ describe("the screen comes from the server's state", () => {
   });
 });
 
-test("the desk said no only when the server says the check was refused", () => {
+test.each([
+  ["READY_FOR_EXECUTION", "NOT_BOOKED", "ACTIVE", "form"],
+  ["READY_FOR_EXECUTION", "NOT_BOOKED", "REVOKED", "stopped"],
+  ["READY_FOR_EXECUTION", "NOT_BOOKED", "EXPIRED", "expired"],
+  ["READY_FOR_EXECUTION", "ASKED", "ACTIVE", "booking"],
+  ["EXECUTING", "NOT_BOOKED", "ACTIVE", "booking"],
+] as const)(
+  "a refused time: %s with the hospital saying %s, permission %s: %s",
+  (state, status, permission, screen) => {
+    expect(
+      visitScreen({
+        op: op(state),
+        grant: grant(permission),
+        visit: { ...visit, status },
+      }),
+    ).toBe(screen);
+  },
+);
+
+test.each(["REVOKED", "CANCELLED", "REJECTED"])(
+  "a permission that is %s: nothing is left to wait for",
+  (status) => {
+    const ready = {
+      op: op("READY_FOR_EXECUTION"),
+      grant: grant(status),
+    };
+    expect(visitScreen({ ...ready, visit })).toBe("stopped");
+    expect(visitScreen({ ...ready, visit: null })).toBe("stopped");
+    expect(passScreen(ready)).toBe("said-no");
+    // Already with the hospital: it may still be booked.
+    const sent = { op: op("EXECUTING"), grant: grant(status) };
+    expect(visitScreen({ ...sent, visit })).toBe("booking");
+    expect(passScreen(sent)).toBe("booking");
+  },
+);
+
+// The branch stays EXECUTING when the service gives no answer.
+test("an unanswered booking is not shown as one that is running", () => {
+  const sent = { op: op("EXECUTING"), grant: grant("ACTIVE") };
+  expect(visitScreen({ ...sent, visit, unanswered: true })).toBe("unsure");
+  expect(passScreen({ ...sent, unanswered: true })).toBe("unsure");
+  // The word counts only while the branch is at the service.
+  const done = { op: op("COMPLETED"), grant: grant("ACTIVE") };
+  expect(visitScreen({ ...done, visit, unanswered: true })).toBe("booked");
+  expect(passScreen({ ...done, unanswered: true })).toBe("pass");
+});
+
+// Owner and invited person read one server: every difference is named here.
+const GUEST_WORD: Record<string, string> = {
+  booked: "pass",
+  stopped: "said-no",
+  expired: "link-ended",
+  failed: "not-accepted", // no desk ticket for the invited person
+  who: "share",
+  unsure: "unsure",
+  booking: "booking",
+  confirm: "confirm",
+  working: "working",
+  permission: "permission",
+};
+
+test.each([
+  "DRAFT",
+  "ACTIVE",
+  "AWAITING_CONSENT",
+  "AWAITING_VERIFICATION",
+  "AWAITING_OPERATION_APPROVAL",
+  "READY_FOR_EXECUTION",
+  "EXECUTING",
+  "COMPLETED",
+  "EXPIRED",
+  "CANCELLED",
+  "FAILED",
+])("%s reads the same for the owner and the invited person", (state) => {
+  for (const status of [
+    undefined,
+    "PROPOSED",
+    "ACTIVE",
+    "EXPIRED",
+    "REVOKED",
+    "CANCELLED",
+    "REJECTED",
+  ]) {
+    const given = { op: op(state), grant: status ? grant(status) : undefined };
+    // The owner's form is already sent: the invited person has none.
+    const owner = visitScreen({ ...given, visit });
+    expect([status, passScreen(given)]).toEqual([status, GUEST_WORD[owner]]);
+  }
+});
+
+test("a new link is offered only when the server would take it", () => {
+  const now = Date.parse("2030-01-01T10:00:00Z");
+  const may = (pass?: string, booking = "COMPLETED", end = "2030-01-02") =>
+    canInvite(
+      {
+        expires_at: `${end}T10:00:00Z`,
+        operations: [
+          op(booking),
+          ...(pass ? [op(pass, "issue_attendant_pass")] : []),
+        ],
+      } as Workflow,
+      now,
+    );
+  expect(may()).toBe(true);
+  expect(may("CANCELLED")).toBe(true);
+  for (const state of ["ACTIVE", "COMPLETED", "FAILED", "EXPIRED"])
+    expect(may(state)).toBe(false);
+  expect(may(undefined, "CANCELLED")).toBe(false);
+  expect(may(undefined, "COMPLETED", "2029-12-31")).toBe(false);
+});
+
+test("a failed check is the desk's only with a desk ticket", () => {
   const failed = {
     op: { state: "FAILED" },
     visit: null,
     deskTicket: "4B7E",
   } as unknown as Parameters<typeof visitScreen>[0];
-  expect(visitScreen(failed)).toBe("failed");
-  expect(visitScreen({ ...failed, refused: true })).toBe("desk-no");
+  expect(visitScreen(failed)).toBe("desk-no");
+  expect(visitScreen({ ...failed, deskTicket: null })).toBe("failed");
 });

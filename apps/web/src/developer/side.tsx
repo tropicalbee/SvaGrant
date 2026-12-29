@@ -53,6 +53,7 @@ export function Side({
   view,
   counts,
   runs,
+  failed,
   current,
   onView,
   onToggle,
@@ -61,6 +62,8 @@ export function Side({
   view: View;
   counts: Partial<Record<View, number | string>>;
   runs: RunLink[];
+  /** The runs could not be read: that is not the same as none. */
+  failed?: boolean;
   current?: string;
   onView: (view: View) => void;
   onToggle: () => void;
@@ -154,7 +157,9 @@ export function Side({
               </li>
             ))
           ) : (
-            <li className="px-4 py-2 text-muted-foreground">None yet</li>
+            <li className="px-4 py-2 text-muted-foreground">
+              {failed ? "Did not load" : "None yet"}
+            </li>
           ),
         )}
       {group(

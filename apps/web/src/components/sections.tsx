@@ -136,7 +136,7 @@ export function Developers() {
         <div>
           <h2 className="section-title">Bring your own AI agent</h2>
           <p className="mt-4 max-w-md text-body">
-            An MCP client can use SvaGrant through a local server with 13 tools.
+            An MCP client can use SvaGrant through a local server with 14 tools.
             None of them returns a person's details.
           </p>
           <p className="mt-4 text-body text-muted-foreground">

@@ -1,9 +1,12 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test } from "vitest";
 
 import { AUDIT_ROWS, buildChain, RECEIPT_CLAIMS } from "@/trace-data";
 
+import { Diagram } from "./diagram";
 import {
   ATTENDANT_POLICY,
   changeRow,
@@ -12,6 +15,9 @@ import {
   liveRun,
   readPrefs,
   sampleRun,
+  stateWord,
+  TOOL_OF,
+  TOOLS,
   type Trace,
 } from "./model";
 
@@ -41,6 +47,31 @@ describe("the sample run", () => {
       read("policies/demo-attendant/issue_attendant_pass/1.0.0.yaml"),
     );
   });
+});
+
+test("the tools listed are the MCP server's", () => {
+  const server = read("python/mcp/src/svagrant_mcp/server.py");
+  const dict = (name: string) =>
+    [
+      ...server
+        .split(`\n${name} = {\n`)[1]!
+        .split("\n}")[0]!
+        .matchAll(/"(\w+)": "(.*)",/g),
+    ].map(([, key, value]) => [key!, value!]);
+  expect(TOOLS).toEqual(Object.fromEntries(dict("TOOL_DESCRIPTIONS")));
+  // The calls are named after the gateway's methods, where that differs.
+  // The page also names calls that have no alias there (create_invitation).
+  expect(TOOL_OF).toMatchObject(
+    Object.fromEntries(
+      dict("TOOL_ALIASES")
+        .filter(([tool, call]) => tool !== call)
+        .map(([tool, call]) => [call, tool]),
+    ),
+  );
+});
+
+test("a visit with no pass in the end is still booked", () => {
+  expect(stateWord("PARTIALLY_COMPLETED")).toBe("Booked");
 });
 
 describe("the audit check", () => {
@@ -112,6 +143,25 @@ describe("a recorded run", () => {
     audit: [],
     receipts: [{ iss: "demo-hospital" }],
   } as unknown as Trace;
+
+  test.each([
+    [false, "Booked. 3 calls, 1 refused."],
+    [true, "Booked. Of the newest 3 calls, 1 refused."],
+  ])("says when older calls are gone (%s)", (truncated, lead) => {
+    const run = liveRun(
+      { ...trace, truncated },
+      "2026-12-29T09:00:00Z",
+      "Meera",
+      now,
+    );
+    expect(run.lead).toBe(lead);
+    const html = renderToStaticMarkup(
+      createElement(Diagram, { run, calls: run.calls, onSelect: () => {} }),
+    );
+    expect(html.includes("Only the newest calls are kept. Older ones are gone.")).toBe(
+      truncated,
+    );
+  });
 
   test("takes lanes, times and answers from the calls", () => {
     const run = liveRun(

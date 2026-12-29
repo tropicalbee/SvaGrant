@@ -39,7 +39,9 @@ export interface Grant {
 export interface Booking {
   workflow_id: string;
   operation: string;
+  /** The execution's own state: UNKNOWN when the service gave no answer. */
   state: string;
+  created_at: string;
   pass_code?: string | null;
 }
 export interface Activity {

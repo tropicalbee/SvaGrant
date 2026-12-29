@@ -43,7 +43,7 @@ export function visitTitle(visit: Visit) {
   if (visit.name) return visit.name;
   if (visit.ticket) return `Ticket ${visit.ticket}`;
   return visit.status === "REFUSED" && visit.checked_with === null
-    ? "Digital ID did not pass"
+    ? "Digital ID not accepted"
     : "No name stored";
 }
 

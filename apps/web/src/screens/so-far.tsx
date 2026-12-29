@@ -2,14 +2,15 @@
 // agent cannot see set apart.
 import { EyeOff } from "lucide-react";
 
-import { booking } from "@/api/browser";
+import { booking, session } from "@/api/browser";
 import type { Activity } from "@/api/gateway";
 import { Page, Panel, PanelBody } from "@/components/app/page";
 import { AgentMark } from "@/components/agent-mark";
 import clerk from "@/assets/clerk-face.webp";
 import meera from "@/assets/meera-face.webp";
 import type { VisitData } from "@/booking/app";
-import { birth, clock, shortDepartment, slotLong } from "@/booking/words";
+import { asks } from "@/booking/state";
+import { birth, shortDepartment, slotLong, when } from "@/booking/words";
 
 import { Loaded } from "./parts";
 import { useLoad } from "./use";
@@ -35,7 +36,7 @@ function Face({ who }: { who: Line["who"] }) {
   );
 }
 
-function talk(items: { lines: Line[]; label?: string }) {
+export function talk(items: { lines: Line[]; label?: string }) {
   return (
     <ol className="flex flex-col gap-5">
       {items.lines.map((line, i) => (
@@ -48,7 +49,9 @@ function talk(items: { lines: Line[]; label?: string }) {
           </span>
           <p>
             <strong className="font-medium">{said[line.who]}</strong>{" "}
-            <time className="ml-2 text-muted-foreground">{clock(line.at)}</time>
+            <time className="ml-2 text-muted-foreground">
+              {when(line.at, session.now())}
+            </time>
           </p>
           <div className="flex flex-col gap-1">
             {line.lines.map((text) => (
@@ -123,9 +126,14 @@ export function story(
   );
   const end: Line[] = [];
   add(end, "OPERATION_AUTHORIZED", "you", "Yes, book it.");
-  add(end, "OPERATION_EXECUTED", "hospital", "Your visit is booked.");
+  // Only a booking that worked uses up the permission; a refused one does not.
+  add(end, "GRANT_CONSUMED", "hospital", "Your visit is booked.");
+  add(end, "VERIFICATION_FAILED", "hospital", "We could not accept your ID.");
   return { open, hidden, end };
 }
+
+export const backTo = (screen: Owner["screen"]) =>
+  asks(screen) ? "Back to the question" : "Back to your visit";
 
 export function SoFar({ data }: { data: Owner }) {
   const id = data.workflow.workflow_id;
@@ -135,7 +143,8 @@ export function SoFar({ data }: { data: Owner }) {
         .filter((item) => item.workflow_id === id)
         .sort((a, b) => Date.parse(a.occurred_at) - Date.parse(b.occurred_at));
       const visit = data.visit ?? null;
-      const reason = visit ? await booking.reason(id) : "";
+      // The story shows without it.
+      const reason = visit ? await booking.reason(id).catch(() => "") : "";
       const claims = await booking.wallet.claims().catch(() => ({}));
       return { events, visit, reason, claims };
     },
@@ -157,10 +166,7 @@ export function SoFar({ data }: { data: Owner }) {
             lead="The oldest is on top."
             back={{
               href: `#/visits/${id}`,
-              label:
-                data.screen === "booked"
-                  ? "Back to your visit"
-                  : "Back to the question",
+              label: backTo(data.screen),
             }}
           >
             <Panel>

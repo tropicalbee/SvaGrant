@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { booking, session } from "@/api/browser";
 import { checkConsent, type Claims, type Consent } from "@/api/wallet";
 import type { Verifier } from "@/api/wallet";
-import { birth, deskHours, when } from "@/booking/words";
+import { birth, when } from "@/booking/words";
 import { codeOf, LiveError } from "@/live/http";
 
 import {
@@ -120,7 +120,7 @@ export function Share({
       }
       lead={
         hospital
-          ? `Step 3 of 4. They register you with them. Please answer before ${deadline}.`
+          ? `Step 3 of 4. The hospital uses them to register you. Please answer before ${deadline}.`
           : `Please answer before ${deadline}.`
       }
       top={
@@ -160,7 +160,8 @@ export function Share({
             The person who asked you can’t see any of this. If you say no,
             nothing is sent and you get no pass.
             <span className="mt-4 block">
-              No digital ID? Ask at the hospital desk, open {deskHours}.
+              No digital ID? At the hospital, ask the desk if you may go in with
+              them.
             </span>
           </>
         )

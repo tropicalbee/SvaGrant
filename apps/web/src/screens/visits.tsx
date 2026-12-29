@@ -6,14 +6,14 @@ import { Actions } from "@/components/app/actions";
 import { ChoiceList, ChoiceRow } from "@/components/app/choice-list";
 import { Page, Panel, PanelBody } from "@/components/app/page";
 import type { HomeData } from "@/booking/app";
-import { answerBy, asks } from "@/booking/state";
-import { shortDepartment, slotLong, when } from "@/booking/words";
+import { answerBy, asks, atService } from "@/booking/state";
+import { day, deskHours, shortDepartment, slotLong, when } from "@/booking/words";
 import type { Route } from "@/route";
 
 import { GuestVisit } from "./guest";
-import { Failed, Loaded } from "./parts";
-import { go, useAnswer, useLoad, useTitle } from "./use";
-import { OwnerVisit, Working } from "./visit";
+import { Failed, Loaded, Note } from "./parts";
+import { useAnswer, useLoad, useTitle } from "./use";
+import { bookVisit, OwnerVisit, sentNow, Working } from "./visit";
 
 type Item = HomeData["visits"][number];
 
@@ -53,7 +53,13 @@ function One({
 function Home() {
   const load = useLoad(() => booking.home(), "home", 10_000);
   return (
-    <Loaded load={load} title="Your visits" what="Loading your visits." rows={3}>
+    <Loaded
+      load={load}
+      title="Your visits"
+      what="Loading your visits."
+      rows={3}
+      here
+    >
       {(data) => <List data={data} />}
     </Loaded>
   );
@@ -66,9 +72,12 @@ export function rowOf(item: Item, waiting: HomeData["waiting"]) {
       answer:
         item.screen === "pass"
           ? "Going in with one patient."
-          : item.screen === "said-no"
-            ? "You said no. You have no pass."
-            : "Open it to see the next step.",
+          : ({
+              unsure: "We don’t know yet if you have your pass.",
+              "said-no": "You said no. You have no pass.",
+              "not-accepted": "You did not get a pass.",
+              "link-ended": "Time ran out. You have no pass.",
+            }[item.screen as string] ?? "Open it to see the next step."),
     };
   const visit = item.visit;
   const name = visit ? shortDepartment(visit.name) : "Hospital visit";
@@ -77,14 +86,17 @@ export function rowOf(item: Item, waiting: HomeData["waiting"]) {
       (c) => c.workflow_id === item.workflow.workflow_id,
     );
     const by = consent?.expires_at ?? answerBy(item);
-    return { name, answer: `Answer by ${when(by, session.now())}.` };
+    return { name, answer: `Needs your answer by ${when(by, session.now())}.` };
   }
+  // Ended visits have no time of their own: the day they were asked tells them apart.
+  const asked = (how: string) =>
+    `Asked ${day(item.workflow.created_at)}. ${how}`;
   const answer = {
     booked: visit ? `${slotLong(visit.slot)}. Booked.` : "Booked.",
-    stopped: "You stopped this visit.",
-    expired: "Time ran out. Nothing was booked.",
-    failed: "Nothing was booked.",
-    "desk-no": "The desk could not accept your ID. Nothing was booked.",
+    stopped: asked("You stopped it."),
+    expired: asked("Time ran out."),
+    failed: asked("Your digital ID was not accepted."),
+    "desk-no": asked("The desk could not accept your ID."),
     ticket: "Show your ticket at the hospital desk.",
     unsure: "We don’t know yet if it is booked.",
     booking: "Booking your visit.",
@@ -93,10 +105,14 @@ export function rowOf(item: Item, waiting: HomeData["waiting"]) {
   return { name, answer: answer ?? "" };
 }
 
-function List({ data }: { data: HomeData }) {
+export function List({ data }: { data: HomeData }) {
   const answer = useAnswer();
   const { visits, waiting, active } = data;
   const needs = visits.filter((item) => item.owner && asks(item.screen));
+  const unsure = visits.filter((i) => i.owner && i.screen === "unsure");
+  const busy = visits.some(
+    (i) => i.owner && (i.screen === "booking" || i.screen === "working"),
+  );
   const title = "Your visits";
   useTitle(title);
 
@@ -104,12 +120,19 @@ function List({ data }: { data: HomeData }) {
   // The agent makes the visit; this takes a few seconds.
   if (answer.sending) return <Working />;
 
+  // The soonest booked visit that is still to come.
+  const next = visits
+    .flatMap((i) =>
+      i.owner && i.screen === "booked" && i.visit ? [i.visit.slot] : [],
+    )
+    .filter((slot) => Date.parse(slot) > session.now())
+    .sort((a, b) => Date.parse(a) - Date.parse(b))[0];
+  const sent = visits.find(
+    (i) => i.owner && i.workflow.workflow_id === active?.workflow_id,
+  );
   const book = {
-    label: "Book a hospital visit",
-    onClick: () =>
-      answer.run("yes", async () => {
-        go(`#/visits/${await booking.book()}`);
-      }),
+    label: next ? "Book another visit" : "Book a hospital visit",
+    onClick: () => void bookVisit(answer),
   };
 
   if (!visits.length)
@@ -127,24 +150,40 @@ function List({ data }: { data: HomeData }) {
       </Page>
     );
 
-  const sorted = [
-    ...needs,
-    ...visits.filter((item) => !needs.includes(item)),
-  ];
+  const first = [...needs, ...unsure];
+  const sorted = [...first, ...visits.filter((item) => !first.includes(item))];
+  const unknown = (which: string) =>
+    `We don’t know yet if ${which} visit is booked. Please don’t book again.`;
   const agentVisit =
     active?.workflow_id ?? visits.find((i) => i.owner)?.workflow.workflow_id;
   return (
     <Page
       title={title}
       lead={
-        needs.length === 0
-          ? "Nothing needs your answer right now."
-          : needs.length === 1
-            ? "One visit needs your answer."
-            : `${needs.length} visits need your answer.`
+        needs.length
+          ? `${needs.length === 1 ? "One visit needs" : `${needs.length} visits need`} your answer.${unsure.length ? ` ${unknown("another")}` : ""}`
+          : unsure.length
+            ? unknown("one")
+            : busy
+              ? "The AI agent is working on a visit."
+              : next
+                ? `Your next visit is ${slotLong(next)}.`
+                : "Nothing needs your answer right now."
       }
     >
-      {needs.length === 0 && <Actions yes={book} />}
+      {needs.length > 0 ? null : unsure.length > 0 ? (
+        <div className="flex flex-col gap-3">
+          <Actions
+            yes={{
+              label: "Check that visit",
+              href: `#/visits/${unsure[0].workflow.workflow_id}`,
+            }}
+          />
+          <Note>Still no answer? Ask at the hospital desk, open {deskHours}.</Note>
+        </div>
+      ) : (
+        !busy && <Actions yes={book} />
+      )}
       <ChoiceList>
         {sorted.map((item) => (
           <ChoiceRow
@@ -167,9 +206,11 @@ function List({ data }: { data: HomeData }) {
             icon={AgentMark}
             name="What can the AI agent do?"
             answer={
-              active
-                ? `It can book one visit, until ${when(active.expires_at, session.now())}.`
-                : "Nothing. It has no permission from you."
+              sent?.owner && atService(sent.screen)
+                ? sentNow(sent.screen)
+                : active
+                  ? `It can book one visit, until ${when(active.expires_at, session.now())}.`
+                  : "Nothing. It has no permission from you."
             }
             href={`#/visits/${agentVisit}/agent`}
           />

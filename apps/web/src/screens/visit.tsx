@@ -11,7 +11,13 @@ import { LoadingPage } from "@/components/app/loading";
 import { Facts, Page, Panel, PanelBody, Split } from "@/components/app/page";
 import { Waiting } from "@/components/app/result-panel";
 import type { VisitData } from "@/booking/app";
-import { answerBy, companion } from "@/booking/state";
+import {
+  answerBy,
+  atService,
+  canInvite,
+  companion,
+  ended,
+} from "@/booking/state";
 import {
   clock,
   day,
@@ -54,6 +60,9 @@ const soFar = (id: string) => ({
   href: `#/visits/${id}/so-far`,
 });
 const myVisits = { yes: { label: "Go to my visits", href: "#/visits" } };
+// What a booked visit says, wherever it is shown.
+const arrive = "When you arrive, say your name at the hospital desk.";
+const change = "This demo can’t change or cancel a booked visit.";
 const toVisits = { href: "#/visits", label: "Back to your visits" };
 
 export function facts(data: Owner) {
@@ -83,10 +92,26 @@ export function OwnerVisit({
     return <AskAgain answer={answer} name={names[session.who() ?? "meera"]} />;
   if (answer.failed) return <Failed answer={answer} />;
   if (part === "agent") return <Agent {...props} />;
+  // Asked first; an old address falls through to the screens below.
+  if (part === "take-back")
+    return mayTakeBack(data) ? <TakeBack {...props} /> : <Agent {...props} />;
+  if (
+    part === "stop-link" &&
+    data.workflow.invitation?.status === "APPROVED"
+  )
+    return <StopLink {...props} />;
   if (part === "so-far") return <SoFar data={data} />;
   if (part === "add") return <Companion data={data} />;
-  if (part === "stop") return <Stop {...props} />;
-  if (part === "ticket" && data.workflow.desk_ticket)
+  // The address can outlive the question, as after the browser's back button.
+  if (part === "stop" && !ended(data.screen) && !atService(data.screen))
+    return <Stop {...props} />;
+  // Not after the booking: the ticket says the visit is not booked yet.
+  if (
+    part === "ticket" &&
+    data.workflow.desk_ticket &&
+    !ended(data.screen) &&
+    !atService(data.screen)
+  )
     return <Ticket data={data} />;
 
   switch (data.screen) {
@@ -147,14 +172,16 @@ export function OwnerVisit({
     case "desk-yes":
       return <Confirm {...props} />;
     case "working":
-      return <Working />;
+      return <Working visit={id} />;
     case "booking":
       return (
         <Pending
           title="Booking your visit"
           text="This takes a few seconds."
           note="The hospital’s answer shows here. You also find it under Visits."
-        />
+        >
+          <Links items={[toList]} />
+        </Pending>
       );
     case "booked":
       return <Booked data={data} />;
@@ -169,6 +196,7 @@ export function OwnerVisit({
         />
       );
     case "expired":
+      if (answer.sending) return <Working />;
       return (
         <Result
           icon="no"
@@ -179,9 +207,16 @@ export function OwnerVisit({
               ? "The hospital keeps the details you already sent."
               : undefined
           }
-          actions={{
-            yes: { label: "Ask for a new visit", href: "#/visits" },
-          }}
+          actions={
+            data.another
+              ? myVisits
+              : {
+                  yes: {
+                    label: "Ask for a new visit",
+                    onClick: () => void bookVisit(answer),
+                  },
+                }
+          }
         />
       );
     case "stopped":
@@ -213,13 +248,19 @@ export function OwnerVisit({
         <Result
           icon="no"
           title="Your visit is not booked"
-          text="Nothing was booked."
-          note="You can ask for a new visit at any time."
+          text="The hospital could not accept your digital ID."
+          note="Nothing was booked. You can ask for a new visit, and choose the hospital desk instead."
           actions={myVisits}
         />
       );
   }
 }
+
+/** Starts a booking and goes to its visit. */
+export const bookVisit = (answer: Answering) =>
+  answer.run("yes", async () => {
+    go(`#/visits/${await booking.book()}`);
+  });
 
 // A wait that goes on says so, and gives the way back.
 export function Pending(props: React.ComponentProps<typeof Waiting>) {
@@ -232,13 +273,38 @@ export function Pending(props: React.ComponentProps<typeof Waiting>) {
   return late ? <Slow answered /> : <Waiting {...props} />;
 }
 
-export function Working({ what = "your visit" }: { what?: string }) {
+const toList = { label: "Go to my visits", href: "#/visits" };
+
+export function Working({
+  what = "your visit",
+  visit,
+}: {
+  what?: string;
+  /** Her own visit, which she can leave or stop while the agent works. */
+  visit?: string;
+}) {
   return (
     <Pending
       title="The AI agent is getting things ready"
       text={`It asks the hospital what they need for ${what}.`}
       note="You don’t need to do anything. The next question comes to this page."
-    />
+    >
+      {visit && (
+        <>
+          <Links items={[toList]} />
+          <div className="border-t pt-3">
+            <Links
+              items={[
+                {
+                  label: "Stop, I don’t want this visit",
+                  href: `#/visits/${visit}/stop`,
+                },
+              ]}
+            />
+          </div>
+        </>
+      )}
+    </Pending>
   );
 }
 
@@ -280,33 +346,56 @@ function Permission({ data, answer, reload }: Props) {
   );
 }
 
-function Form({ data, answer, reload }: Props) {
+type FormOptions = Awaited<ReturnType<typeof booking.form>>;
+
+/** The reason is undefined when not asked for, null when it cannot be read. */
+export async function loadForm(id: string, withReason: boolean) {
+  const [options, reason] = await Promise.all([
+    booking.form(id),
+    withReason ? booking.reason(id).catch(() => null) : undefined,
+  ]);
+  return { options, reason };
+}
+
+// `loaded` lets a test render the form: effects do not run there.
+export function Form({
+  data,
+  answer,
+  reload,
+  loaded,
+}: Props & { loaded?: { options: FormOptions; reason?: string | null } }) {
   const id = data.workflow.workflow_id;
   const narrow = useNarrow();
   const title = "What is the visit for?";
   useTitle(title);
-  const [options, setOptions] =
-    useState<Awaited<ReturnType<typeof booking.form>>>();
+  // Set when the hospital refused the time that was sent before.
+  const lost = data.visit?.status === "NOT_BOOKED" ? data.visit : undefined;
+  const [options, setOptions] = useState(loaded?.options);
+  // The reason she sent with the refused time, so that it is not lost.
+  const [earlier, setEarlier] = useState(loaded?.reason);
   const [failed, setFailed] = useState(false);
   const [round, setRound] = useState(0);
-  const [taken, setTaken] = useState<string>();
+  const [taken, setTaken] = useState(lost?.slot);
   const [choice, setChoice] = useState({
-    department: "",
+    department: lost?.department ?? "",
     slot: "",
-    reason: "",
+    reason: loaded?.reason ?? "",
   });
   const [missing, setMissing] = useState(false);
 
   useEffect(() => {
     let gone = false;
     setFailed(false);
-    booking.form(id).then(
-      (found) => {
+    // Read once, before the form first shows: never over what she typed.
+    loadForm(id, Boolean(lost) && earlier === undefined).then(
+      ({ options: found, reason }) => {
         if (gone) return;
         setOptions(found);
+        if (reason !== undefined) setEarlier(reason);
         setChoice((old) => ({
           ...old,
           department: old.department,
+          reason: old.reason || reason || "",
           slot: found.slots.includes(old.slot) ? old.slot : "",
         }));
       },
@@ -353,8 +442,12 @@ function Form({ data, answer, reload }: Props) {
       reload();
     });
   };
+  const gone =
+    taken && Date.parse(taken) <= session.now()
+      ? "has passed"
+      : "was just taken";
   const error = taken
-    ? `${time(taken)} was just taken. Choose another time.`
+    ? `${slotLong(taken)} ${gone}. Choose another time.`
     : missing && !choice.slot
       ? "Choose a time."
       : undefined;
@@ -446,6 +539,9 @@ function Form({ data, answer, reload }: Props) {
                 />
               )}
             </Field>
+            {earlier === null && (
+              <Note>Your earlier reason could not be loaded.</Note>
+            )}
             <Actions
               sending={answer.sending}
               yes={{ label: "Send to the hospital", type: "submit" }}
@@ -489,7 +585,7 @@ function Confirm({ data, answer, reload }: Props) {
   return (
     <Page
       title={title}
-      lead={desk ? `You have until ${until}.` : `Step 4 of 4. You have until ${until}.`}
+      lead={`Step 4 of 4. You have until ${until}.`}
     >
       <Panel>
         <Facts items={items} />
@@ -517,7 +613,8 @@ function Confirm({ data, answer, reload }: Props) {
           />
           <Note>
             If you say no, nothing is booked. Wrong day? Say no, then ask for a
-            new visit.
+            new visit. You answer the questions again
+            {desk && ", and the desk checks your ID again"}.
           </Note>
           {!desk && <Links items={[soFar(id)]} />}
         </PanelBody>
@@ -532,6 +629,7 @@ function Booked({ data }: { data: Owner }) {
   const name = visit ? shortDepartment(visit.name) : "Hospital visit";
   const ticket = data.workflow.desk_ticket;
   const along = companion(data.workflow);
+  const mayAdd = canInvite(data.workflow, session.now());
   const justBooked = bookedHere.has(id) && !ticket && along === "none";
   const add = {
     label: "Add someone coming with me",
@@ -544,11 +642,16 @@ function Booked({ data }: { data: Owner }) {
         icon="ok"
         title="Your visit is booked"
         text={`${name} at Demo Hospital, ${day(visit.slot)} at ${time(visit.slot)}.`}
-        note="When you arrive, say your name at the hospital desk. The AI agent can’t book again without asking you."
-        actions={{
-          no: add,
-          yes: { label: "See my visits", href: "#/visits" },
-        }}
+        note={
+          <>
+            {arrive} {change}
+            <span className="mt-2 block">
+              The AI agent can’t book again without asking you.
+            </span>
+          </>
+        }
+        actions={{ no: mayAdd ? add : undefined, ...myVisits }}
+        links={[soFar(id)]}
       />
     );
   return (
@@ -570,24 +673,17 @@ function Booked({ data }: { data: Owner }) {
         />
         <PanelBody className="flex flex-col gap-4 border-t">
           {along === "none" ? (
-            <Actions no={add} />
+            mayAdd && <Actions no={add} />
           ) : (
             <Companion data={data} inline />
           )}
-          {ticket ? (
-            <Note>
-              The hospital did not store your name, so it finds you by this
-              ticket.
-            </Note>
-          ) : (
-            <>
-              <Note>
-                To change or cancel this visit, go to the hospital desk, open{" "}
-                {deskHours}.
-              </Note>
-              <Links items={[soFar(id)]} />
-            </>
-          )}
+          <Note>
+            {ticket
+              ? "The hospital did not store your name, so it finds you by this ticket."
+              : arrive}{" "}
+            {change}
+          </Note>
+          <Links items={[soFar(id)]} />
         </PanelBody>
       </Panel>
     </Page>
@@ -602,7 +698,11 @@ function Ticket({ data }: { data: Owner }) {
   const code = data.workflow.desk_ticket!;
   const visit = data.visit;
   return (
-    <Page title={title} lead="Show this ticket there." back={toVisits}>
+    <Page
+      title={title}
+      lead="Show this ticket there. Your visit is not booked yet."
+      back={toVisits}
+    >
       <Panel>
         <p
           aria-label={`Ticket ${[...code].join(" ")}`}
@@ -617,7 +717,7 @@ function Ticket({ data }: { data: Owner }) {
             ...(visit
               ? [
                   {
-                    label: "Your visit, after this",
+                    label: "Time you asked for",
                     value: slotLong(visit.slot),
                   },
                 ]
@@ -673,25 +773,90 @@ function Stop({ data, answer }: Props) {
   );
 }
 
-function Agent({ data, answer, reload }: Props) {
+/** What the agent is doing once the booking is on its way. */
+export const sentNow = (screen: string) =>
+  screen === "unsure"
+    ? "We don’t know yet if it has booked."
+    : "It is booking one visit.";
+
+const mayTakeBack = (data: Owner) =>
+  data.grant?.status === "ACTIVE" &&
+  !ended(data.screen) &&
+  !atService(data.screen);
+
+function TakeBack({ data, answer, reload }: Props) {
+  const id = data.workflow.workflow_id;
+  const back = `#/visits/${id}/agent`;
+  return (
+    <Question
+      title="Take the permission back?"
+      lead="The AI agent can’t book this visit after that."
+      no={{ label: "Go back", href: back }}
+      yes={{
+        label: "Yes, take it back",
+        onClick: () =>
+          answer.run("yes", async () => {
+            await booking.gateway.revokeGrant(data.grant!.grant_id);
+            reload();
+            // Ends on the screen that says nothing was booked.
+            go(`#/visits/${id}`);
+          }),
+      }}
+      sending={answer.sending}
+      note={`Nothing is booked yet.${data.visit ? " The hospital keeps the details you already sent." : ""} You can ask for a new visit at any time.`}
+    />
+  );
+}
+
+function StopLink({ data, answer, reload }: Props) {
+  const id = data.workflow.workflow_id;
+  return (
+    <Question
+      title="Stop this link?"
+      lead="Nobody can use the link after that."
+      no={{ label: "Go back", href: `#/visits/${id}` }}
+      yes={{
+        label: "Yes, stop the link",
+        onClick: () =>
+          answer.run("yes", async () => {
+            const found = (await booking.gateway.invitations()).find(
+              (item) =>
+                item.workflow_id === id &&
+                item.role === "INVITER" &&
+                item.status === "APPROVED",
+            );
+            if (found)
+              await booking.gateway.stopInvitation(found.invitation_id);
+            reload();
+            go(`#/visits/${id}`);
+          }),
+      }}
+      sending={answer.sending}
+      note="Your visit stays booked."
+    />
+  );
+}
+
+function Agent({ data }: Props) {
   const id = data.workflow.workflow_id;
   const title = "What can the AI agent do?";
   useTitle(title);
   const grant = data.grant;
-  const active =
-    grant?.status === "ACTIVE" &&
-    !["booked", "stopped", "expired", "failed", "desk-no"].includes(data.screen);
+  const active = grant?.status === "ACTIVE" && !ended(data.screen);
   return (
     <Page
       title={title}
       lead={
-        active
-          ? `It can book one visit at Demo Hospital, until ${when(grant.expires_at, session.now())}.`
-          : "Nothing. It has no permission from you."
+        atService(data.screen)
+          ? sentNow(data.screen)
+          : active
+            ? `It can book one visit at Demo Hospital, until ${when(grant.expires_at, session.now())}.`
+            : "Nothing. It has no permission from you."
       }
       back={toVisits}
     >
-      {active && (
+      {/* Sent already: taking it back would stop nothing. */}
+      {active && !atService(data.screen) && (
         <Panel>
           <PanelBody className="flex flex-col gap-4">
             <p>It has not booked anything yet.</p>
@@ -700,16 +865,9 @@ function Agent({ data, answer, reload }: Props) {
               details you already sent.
             </Note>
             <Actions
-              sending={answer.sending}
               no={{
                 label: "Take it back",
-                onClick: () =>
-                  answer.run("no", async () => {
-                    await booking.gateway.revokeGrant(grant.grant_id);
-                    reload();
-                    // Ends on the screen that says nothing was booked.
-                    go(`#/visits/${id}`);
-                  }),
+                href: `#/visits/${id}/take-back`,
               }}
             />
           </PanelBody>

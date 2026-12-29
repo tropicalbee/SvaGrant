@@ -62,6 +62,7 @@ export const TOOLS: Record<string, string> = {
   cancel_pending_workflow: "Cancel pending activity in the caller's workflow.",
   get_private_input_link: "Read the reviewed public service input form URL.",
   request_operation_authorization: "Request citizen operation approval.",
+  reconcile_pending_operation: "Ask the service how an unanswered booking ended.",
 };
 /** The name a call has here, where the tool has another. */
 export const TOOL_OF: Record<string, string> = {
@@ -71,6 +72,7 @@ export const TOOL_OF: Record<string, string> = {
   get_workflow: "get_workflow_status",
   cancel_workflow: "cancel_pending_workflow",
   create_invitation: "invite_participant",
+  reconcile_pending: "reconcile_pending_operation",
 };
 
 const FIXES: Record<string, string> = {
@@ -136,6 +138,8 @@ export interface Run {
   started: string;
   lanes: Lane[];
   names: Record<Lane, string>;
+  /** Only the newest calls were kept. */
+  truncated?: boolean;
   calls: RunCall[];
   rows: ChainedRow[];
   receipts: { header?: object; claims: object }[];
@@ -159,6 +163,7 @@ export interface Trace {
   }[];
   audit: ChainedRow[];
   receipts: object[];
+  truncated: boolean;
 }
 
 const NAMES: Record<Lane, string> = {
@@ -175,9 +180,12 @@ export function startedAt(at: string, now: number) {
   return `${today ? "today" : date} at ${clock(at)}`;
 }
 
-const counted = (calls: RunCall[]) => {
+const counted = (calls: RunCall[], truncated = false) => {
   const refused = calls.filter((call) => call.refused).length;
-  return `${calls.length} calls, ${refused} refused.`;
+  // With older calls gone these are not totals.
+  return truncated
+    ? `Of the newest ${calls.length} calls, ${refused} refused.`
+    : `${calls.length} calls, ${refused} refused.`;
 };
 
 const fixFor = (refused: boolean, code?: string) =>
@@ -217,6 +225,8 @@ export async function sampleRun(now: number): Promise<Run> {
 
 const STATE_WORDS: Record<string, string> = {
   COMPLETED: "Booked",
+  // Booked, and the pass for someone coming along ended without one.
+  PARTIALLY_COMPLETED: "Booked",
   CANCELLED: "Stopped",
   EXPIRED: "Time ran out",
   FAILED: "Not booked",
@@ -264,7 +274,8 @@ export function liveRun(
   return {
     sample: false,
     title: `Book a visit, ${startedAt(createdAt, now)}`,
-    lead: `${stateWord(trace.state)}. ${counted(calls)}`,
+    lead: `${stateWord(trace.state)}. ${counted(calls, trace.truncated)}`,
+    truncated: trace.truncated,
     started: createdAt,
     lanes: ORDER.filter((lane) => used.has(lane)),
     names: { ...NAMES, wallet: `${person}’s wallet` },

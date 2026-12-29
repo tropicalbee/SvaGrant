@@ -94,10 +94,11 @@ export default function Join() {
         top={
           <p className="px-4 pt-5 min-[760px]:px-6 min-[760px]:pt-6">
             Are they using this phone too? Then they open their own wallet here.
-            Yours is locked first.
+            Yours is locked first. If they have their own phone, send them the
+            link.
           </p>
         }
-        no={{ label: "Go to my visit", href: "#/visits" }}
+        no={{ label: "Go to my visits", href: "#/visits" }}
         yes={{
           label: "Switch to another person",
           onClick: () =>

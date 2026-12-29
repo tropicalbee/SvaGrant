@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useSyncExternalStore } from "react";
 import { Moon, Sun } from "lucide-react";
 
 import { LogoMark } from "@/components/logo-mark";
@@ -26,13 +26,21 @@ export function Brand({
   );
 }
 
-export function ThemeToggle({ className }: { className?: string }) {
-  const [dark, setDark] = useState(() =>
-    document.documentElement.classList.contains("dark"),
+// The page's class is the one truth, so that every switch on screen agrees.
+const watch = (changed: () => void) => {
+  const observer = new MutationObserver(changed);
+  observer.observe(document.documentElement, { attributeFilter: ["class"] });
+  return () => observer.disconnect();
+};
+
+export function useTheme() {
+  const dark = useSyncExternalStore(
+    watch,
+    () => document.documentElement.classList.contains("dark"),
+    () => false,
   );
   const toggle = () => {
     const next = !dark;
-    setDark(next);
     document.documentElement.classList.toggle("dark", next);
     try {
       localStorage.setItem("svagrant-theme", next ? "dark" : "light");
@@ -40,6 +48,11 @@ export function ThemeToggle({ className }: { className?: string }) {
       /* storage unavailable: the choice lasts for this visit */
     }
   };
+  return { dark, toggle };
+}
+
+export function ThemeToggle({ className }: { className?: string }) {
+  const { dark, toggle } = useTheme();
   return (
     <Button
       variant="ghost"

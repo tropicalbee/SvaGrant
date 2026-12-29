@@ -1,7 +1,7 @@
 import { useEffect, useReducer, useRef } from "react";
-import { Menu, X } from "lucide-react";
+import { Menu, Moon, Sun, X } from "lucide-react";
 
-import { Brand, notice, ThemeToggle } from "@/components/app/brand";
+import { Brand, notice, ThemeToggle, useTheme } from "@/components/app/brand";
 import { isOutside, menuReducer } from "@/components/menu";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -25,6 +25,33 @@ const citizenLinks: Link[] = [
 const deskLink: Link = { href: "#/desk", label: "Front desk", screen: "desk" };
 
 export type Person = { name: string; face?: string };
+
+/** The drawn face, or the first letter for a person without one. */
+function Face({ person, className }: { person: Person; className?: string }) {
+  const round = "size-8 shrink-0 rounded-full border";
+  return person.face ? (
+    <img
+      src={person.face}
+      alt=""
+      width={32}
+      height={32}
+      className={cn(round, "bg-photo", className)}
+    />
+  ) : (
+    <span
+      aria-hidden="true"
+      className={cn(
+        round,
+        "flex items-center justify-center bg-muted",
+        className,
+      )}
+    >
+      {person.name.charAt(0)}
+    </span>
+  );
+}
+
+const menuRow = "flex min-h-12 items-center rounded-md px-2";
 
 const out =
   "min-h-11 cursor-pointer px-1 text-frame whitespace-nowrap underline underline-offset-4";
@@ -51,6 +78,7 @@ export function Frame({
   const name = desk ? "Demo Hospital" : "SvaGrant";
 
   const [open, send] = useReducer(menuReducer, false);
+  const { dark, toggle } = useTheme();
   const header = useRef<HTMLElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const main = useRef<HTMLElement>(null);
@@ -151,25 +179,35 @@ export function Frame({
             ))}
           </nav>
           <div className="ml-auto flex items-center gap-1 text-frame min-[760px]:gap-3">
-            <ThemeToggle />
-            {person &&
-              (person.face ? (
-                <img
-                  src={person.face}
-                  alt=""
-                  width={32}
-                  height={32}
-                  className="size-8 rounded-full border bg-photo max-[380px]:hidden"
-                />
-              ) : (
-                <span
-                  aria-hidden="true"
-                  className="flex size-8 shrink-0 items-center justify-center rounded-full border bg-muted max-[480px]:hidden"
-                >
-                  {person.name.charAt(0)}
-                </span>
-              ))}
-            {person && <span>{person.name}</span>}
+            {/* A phone row is full: there the moon and the name are in the
+                menu. The desk has no menu and keeps its row. */}
+            <ThemeToggle className={cn(!desk && "max-[759px]:hidden")} />
+            {person && !desk && (
+              <span
+                role="img"
+                aria-label={`Signed in as ${person.name}`}
+                className="flex size-11 items-center justify-center min-[760px]:hidden"
+              >
+                <Face person={person} />
+              </span>
+            )}
+            {person && (
+              <Face
+                person={person}
+                className={
+                  !desk
+                    ? "max-[759px]:hidden"
+                    : person.face
+                      ? "max-[380px]:hidden"
+                      : "max-[480px]:hidden"
+                }
+              />
+            )}
+            {person && (
+              <span className={cn(!desk && "max-[759px]:hidden")}>
+                {person.name}
+              </span>
+            )}
             {onSignOut && (
               <button
                 type="button"
@@ -204,21 +242,48 @@ export function Frame({
             hidden={!open}
             className="border-t px-4 py-2 min-[760px]:hidden"
           >
+            {person && (
+              <p className={cn(menuRow, "justify-between gap-4")}>
+                <span className="shrink-0 text-muted-foreground">
+                  Signed in as
+                </span>
+                <span className="min-w-0 text-right break-words">
+                  {person.name}
+                </span>
+              </p>
+            )}
             {[...citizenLinks, about].map((l) => (
               <a
                 key={l.href}
                 href={l.href}
                 aria-current={l.screen === current ? "page" : undefined}
-                className="flex min-h-12 items-center rounded-md px-2 aria-[current=page]:bg-muted aria-[current=page]:font-medium"
+                className={cn(
+                  menuRow,
+                  "aria-[current=page]:bg-muted aria-[current=page]:font-medium",
+                )}
               >
                 {l.label}
               </a>
             ))}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={dark}
+              onClick={toggle}
+              className={cn(menuRow, "w-full cursor-pointer justify-between")}
+            >
+              Dark mode
+              {dark ? (
+                <Sun aria-hidden="true" className="size-4.5" />
+              ) : (
+                <Moon aria-hidden="true" className="size-4.5" />
+              )}
+            </button>
             {onSignOut && (
               <button
                 type="button"
                 onClick={onSignOut}
-                className="flex min-h-12 w-full cursor-pointer items-center rounded-md px-2 text-left"
+                className={cn(menuRow, "w-full cursor-pointer text-left")}
               >
                 {signOutLabel}
               </button>

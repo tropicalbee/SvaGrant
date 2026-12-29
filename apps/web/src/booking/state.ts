@@ -38,29 +38,33 @@ export function visitScreen({
   grant,
   visit,
   deskTicket,
-  refused,
+  unanswered,
 }: {
   op: Operation;
   grant?: Grant;
   visit: Visit | null;
   deskTicket?: string | null;
-  /** The server says that the check of the ID was refused. */
-  refused?: boolean;
+  /** The service has not said whether it did it: the booking list knows. */
+  unanswered?: boolean;
 }): VisitScreen {
   switch (op.state) {
     case "COMPLETED":
       return "booked";
-    case "UNKNOWN":
-      return "unsure";
     case "EXECUTING":
+      return unanswered ? "unsure" : "booking";
     case "READY_FOR_EXECUTION":
-      return "booking";
+      // The gateway books nothing without the permission.
+      if (grant && REFUSED.includes(grant.status)) return "stopped";
+      // The hospital refused the time: it is the person's turn again.
+      if (visit?.status !== "NOT_BOOKED") return "booking";
+      return grant?.status === "EXPIRED" ? "expired" : "form";
     case "EXPIRED":
       return "expired";
     case "CANCELLED":
       return "stopped";
     case "FAILED":
-      return deskTicket && refused ? "desk-no" : "failed";
+      // Only a refused check of the ID fails a branch (citizen_branch).
+      return deskTicket ? "desk-no" : "failed";
   }
   if (grant && REFUSED.includes(grant.status)) return "stopped";
   if (op.state === "AWAITING_OPERATION_APPROVAL")
@@ -78,32 +82,33 @@ export function visitScreen({
 export function passScreen({
   op,
   grant,
+  unanswered,
 }: {
   op: Operation;
   grant?: Grant;
+  unanswered?: boolean;
 }): PassScreen {
   switch (op.state) {
     case "COMPLETED":
       return "pass";
-    case "UNKNOWN":
-      return "unsure";
     case "EXECUTING":
+      return unanswered ? "unsure" : "booking";
     case "READY_FOR_EXECUTION":
-      return "booking";
+      return grant && REFUSED.includes(grant.status) ? "said-no" : "booking";
     case "EXPIRED":
       return "link-ended";
     case "CANCELLED":
       return "said-no";
     case "FAILED":
       return "not-accepted";
-    case "AWAITING_OPERATION_APPROVAL":
-      return "confirm";
-    case "AWAITING_VERIFICATION":
-      return "working";
   }
+  // The same order as visitScreen: a taken-back permission ends the questions.
   if (grant && REFUSED.includes(grant.status)) return "said-no";
-  if (grant?.status === "EXPIRED") return "link-ended";
-  if (grant?.status === "PROPOSED") return "permission";
+  if (op.state === "AWAITING_OPERATION_APPROVAL") return "confirm";
+  if (op.state === "AWAITING_VERIFICATION") return "working";
+  if (!grant) return "working";
+  if (grant.status === "EXPIRED") return "link-ended";
+  if (grant.status === "PROPOSED") return "permission";
   return op.state === "AWAITING_CONSENT" ? "share" : "working";
 }
 
@@ -122,6 +127,14 @@ export const answerBy = ({
 export const asks = (screen: VisitScreen) =>
   ["permission", "form", "who", "confirm", "desk-yes"].includes(screen);
 
+/** Nothing is left to ask or to stop on the owner's visit. */
+export const ended = (screen: VisitScreen) =>
+  ["booked", "stopped", "expired", "failed", "desk-no"].includes(screen);
+
+/** Sent to the service: it can no longer be stopped. */
+export const atService = (screen: VisitScreen) =>
+  screen === "booking" || screen === "unsure";
+
 export type Companion =
   | "none"
   | "waiting"
@@ -129,6 +142,21 @@ export type Companion =
   | "said-no"
   | "no-pass"
   | "link-ended";
+
+/**
+ * The gateway takes a new link only after the booking, and while no pass is
+ * made or being made. A pass that failed or ran out still counts.
+ */
+export const canInvite = (workflow: Workflow, now: number) =>
+  Date.parse(workflow.expires_at) > now &&
+  workflow.operations.some(
+    (item) =>
+      item.operation === "book_appointment" && item.state === "COMPLETED",
+  ) &&
+  !workflow.operations.some(
+    (item) =>
+      item.operation === "issue_attendant_pass" && item.state !== "CANCELLED",
+  );
 
 /** What the owner is told about the person coming along. */
 export function companion(workflow: Workflow): Companion {

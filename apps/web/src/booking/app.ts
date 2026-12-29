@@ -4,6 +4,7 @@ import {
   BOOK,
   gatewayClient,
   PASS,
+  type Booking as Execution,
   type Grant,
   type Workflow,
 } from "@/api/gateway";
@@ -15,7 +16,7 @@ import { shown as pageShown } from "@/api/visible";
 import { walletClient, type Consent } from "@/api/wallet";
 import { codeOf, LiveError } from "@/live/http";
 
-import { delegation, passScreen, visitScreen } from "./state";
+import { delegation, ended, passScreen, visitScreen } from "./state";
 
 // Screens on which the next step is the AI agent's.
 const AGENTS_TURN = ["working", "booking", "unsure"];
@@ -40,6 +41,8 @@ export function createBooking(
   const finished = new Map<string, KnownVisit>();
   const looked = new Map<string, number>();
   const departments = new Map<string, string>();
+  // Workflows whose last booking read said that no answer came.
+  const unanswered = new Set<string>();
   let run: { id: string; token: string; workflow?: string } | null = null;
   function kept() {
     if (seen === session.epoch()) return;
@@ -47,6 +50,7 @@ export function createBooking(
     readTokens.clear();
     finished.clear();
     looked.clear();
+    unanswered.clear();
     run = null;
   }
 
@@ -96,47 +100,85 @@ export function createBooking(
       readTokens.delete(workflow);
       visit = await read();
     }
-    if (visit && visit.status !== "ASKED") finished.set(workflow, visit);
+    // NOT_BOOKED is not the end: a newer form replaces it.
+    if (visit?.status === "BOOKED") finished.set(workflow, visit);
     return visit;
   }
 
-  async function read(workflow: Workflow, grants: Grant[]) {
+  // The booking list, read at most once for a round of visits.
+  function bookingList() {
+    let list: Promise<Execution[]> | undefined;
+    return () => (list ??= gateway.bookings());
+  }
+
+  // The branch reads EXECUTING whether the service is working or never
+  // answered. Only the newest booking of it tells the two apart.
+  async function noAnswer(
+    workflow: string,
+    operation: string,
+    bookings: () => Promise<Execution[]>,
+  ) {
+    kept();
+    try {
+      const [newest] = (await bookings())
+        .filter(
+          (item) =>
+            item.workflow_id === workflow && item.operation === operation,
+        )
+        .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+      if (newest?.state === "UNKNOWN") unanswered.add(workflow);
+      else unanswered.delete(workflow);
+    } catch (error) {
+      // What was known before still stands.
+      if (codeOf(error) === "SWITCHED") throw error;
+    }
+    return unanswered.has(workflow);
+  }
+
+  async function read(
+    workflow: Workflow,
+    grants: Grant[],
+    bookings = bookingList(),
+  ) {
     const owner = workflow.subject_ref !== undefined;
     const operation = owner ? BOOK : PASS;
     const op = workflow.operations.find((o) => o.operation === operation);
     if (!op) return null;
     const grant = delegation(grants, workflow.workflow_id, operation);
+    const waiting =
+      op.state === "EXECUTING" &&
+      (await noAnswer(workflow.workflow_id, operation, bookings));
     if (!owner) {
-      const screen = passScreen({ op, grant });
-      const passCode =
+      const screen = passScreen({ op, grant, unanswered: waiting });
+      const made =
         screen === "pass"
-          ? (await gateway.bookings()).find(
+          ? (await bookings()).find(
               (item) =>
                 item.workflow_id === workflow.workflow_id && item.pass_code,
-            )?.pass_code
+            )
           : undefined;
-      return { owner: false as const, workflow, op, grant, screen, passCode };
+      return {
+        owner: false as const,
+        workflow,
+        op,
+        grant,
+        screen,
+        passCode: made?.pass_code,
+        // Never later than the pass itself.
+        passAt: made?.created_at,
+      };
     }
     // Before the permission there is nothing at the hospital to read.
     const visit =
       grant && grant.status !== "PROPOSED"
         ? await facts(workflow.workflow_id)
         : null;
-    // A booking can also fail after a good desk check.
-    const refused =
-      op.state === "FAILED" &&
-      Boolean(workflow.desk_ticket) &&
-      (await gateway.activity()).some(
-        (item) =>
-          item.workflow_id === workflow.workflow_id &&
-          item.event_type === "VERIFICATION_FAILED",
-      );
     const screen = visitScreen({
       op,
       grant,
       visit,
       deskTicket: workflow.desk_ticket,
-      refused,
+      unanswered: waiting,
     });
     return { owner: true as const, workflow, op, grant, visit, screen };
   }
@@ -149,7 +191,8 @@ export function createBooking(
 
   async function visit(id: string) {
     const workflow = await gateway.workflow(id);
-    const found = await read(workflow, await gateway.grants());
+    const grants = await gateway.grants();
+    const found = await read(workflow, grants);
     if (!found) throw new LiveError("NOT_FOUND");
     // Details that did not arrive are asked for again, not waited for.
     if (found.screen === "working" && wallet.unsent(id))
@@ -162,7 +205,22 @@ export function createBooking(
         ? await consentFor(id)
         : undefined;
     const stopped = consent ? await wallet.sharingStopped() : false;
-    return { ...found, consent, stopped };
+    // A new visit is offered only when no other one is open.
+    const another =
+      found.screen === "expired" && (await otherOpen(id, grants));
+    return { ...found, consent, stopped, another };
+  }
+
+  async function otherOpen(id: string, grants: Grant[]) {
+    return (await gateway.workflows()).some((workflow) => {
+      if (workflow.subject_ref === undefined || workflow.workflow_id === id)
+        return false;
+      const op = workflow.operations.find((o) => o.operation === BOOK);
+      if (!op) return false;
+      const grant = delegation(grants, workflow.workflow_id, BOOK);
+      const deskTicket = workflow.desk_ticket;
+      return !ended(visitScreen({ op, grant, visit: null, deskTicket }));
+    });
   }
 
   async function home() {
@@ -170,8 +228,9 @@ export function createBooking(
     const grants = await gateway.grants();
     const visits: NonNullable<Awaited<ReturnType<typeof read>>>[] = [];
     // One after the other: the hospital and gateway limit each address.
+    const bookings = bookingList();
     for (const workflow of workflows) {
-      const found = await read(workflow, grants);
+      const found = await read(workflow, grants, bookings);
       if (found) visits.push(found);
     }
     const waiting = visits.some((item) => item.owner && item.screen === "who")
@@ -256,7 +315,13 @@ export function createBooking(
       const open = (await gateway.workflows()).find(
         (item) =>
           item.subject_ref !== undefined &&
-          !["COMPLETED", "CANCELLED", "EXPIRED", "FAILED"].includes(item.state),
+          ![
+            "COMPLETED",
+            "PARTIALLY_COMPLETED",
+            "CANCELLED",
+            "EXPIRED",
+            "FAILED",
+          ].includes(item.state),
       );
       if (!open) throw error;
       return open.workflow_id;

@@ -41,12 +41,14 @@ export function hospitalClient(session: Session) {
         throw error;
       }
     },
+    // "" is no reason given; a failed read is thrown, never taken for that.
     reason: async (token: string) => {
       try {
         const answer = await call("/intents/current", token);
         return typeof answer.reason === "string" ? answer.reason : "";
-      } catch {
-        return "";
+      } catch (error) {
+        if (codeOf(error) === "NOT_FOUND") return "";
+        throw error;
       }
     },
   };

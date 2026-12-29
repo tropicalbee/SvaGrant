@@ -22,6 +22,7 @@ import {
   readPrefs,
   sampleRun,
   stateWord,
+  TOOLS,
   type Prefs,
   type Run,
 } from "./model";
@@ -212,7 +213,7 @@ export function DeveloperPage({ id }: { id?: string }) {
         refused: run.calls.filter((item) => item.refused).length,
         audit: run.rows.length,
         policy: "1.0.0",
-        tools: 13,
+        tools: Object.keys(TOOLS).length,
       }
     : {};
 
@@ -280,11 +281,22 @@ export function DeveloperPage({ id }: { id?: string }) {
     );
   else {
     const refused = run.calls.filter((item) => item.refused).length;
+    const show = !detailsOpen && (
+      <Button
+        size="app"
+        variant="outline"
+        className="ml-auto"
+        onClick={() => showDetails(true)}
+      >
+        <PanelRight aria-hidden="true" />
+        Show details
+      </Button>
+    );
     main = (
       <>
         {run.sample && (
           <p className="mb-2 text-frame font-medium text-muted-foreground">
-            Sample run. Ids and times are made up.
+            Sample run. IDs and times are made up.
           </p>
         )}
         <Heading title={run.title} lead={run.lead} />
@@ -299,13 +311,15 @@ export function DeveloperPage({ id }: { id?: string }) {
               Explorer
             </Button>
           )}
+          {/* On a phone the two panel buttons share the first row. */}
+          {phone && show}
           <Input
             type="search"
             aria-label="Filter calls"
             placeholder="Filter calls"
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
-            className="min-w-40 flex-1 min-[761px]:max-w-80"
+            className="min-w-40 flex-1 max-[760px]:basis-full min-[761px]:max-w-80"
           />
           {(
             [
@@ -324,17 +338,7 @@ export function DeveloperPage({ id }: { id?: string }) {
               {label}
             </Button>
           ))}
-          {!detailsOpen && (
-            <Button
-              size="app"
-              variant="outline"
-              className="ml-auto"
-              onClick={() => showDetails(true)}
-            >
-              <PanelRight aria-hidden="true" />
-              Show details
-            </Button>
-          )}
+          {!phone && show}
         </div>
         <Diagram
           run={run}
@@ -440,6 +444,7 @@ export function DeveloperPage({ id }: { id?: string }) {
           view={view}
           counts={counts}
           runs={data.data?.runs ?? []}
+          failed={!data.data && Boolean(data.error)}
           current={data.data?.current}
           onView={choose}
           onToggle={toggleSide}

@@ -2,7 +2,14 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 export type Route =
   | { page: "home" | "start" | "join" | "missing" }
-  | { page: "visits"; id?: string; part?: "agent" | "so-far" | "add" | "ticket" | "stop" }
+  | { page: "visits"; id?: string; part?:
+        | "agent"
+        | "so-far"
+        | "add"
+        | "ticket"
+        | "stop"
+        | "take-back"
+        | "stop-link" }
   | { page: "wallet"; part?: "who" | "log" | "stop" | "switch" }
   | { page: "desk"; part?: "visits" | "pass" | "practice"; id?: string }
   | { page: "developer"; id?: string };
@@ -12,7 +19,7 @@ const id = "[A-Za-z0-9_-]{1,64}";
 const table: [RegExp, Route["page"], ...("id" | "part")[]][] = [
   [/^#\/start$/, "start"],
   [
-    new RegExp(`^#/visits(?:/(${id})(?:/(agent|so-far|add|ticket|stop))?)?$`),
+    new RegExp(`^#/visits(?:/(${id})(?:/(agent|so-far|add|ticket|stop|take-back|stop-link))?)?$`),
     "visits",
     "id",
     "part",

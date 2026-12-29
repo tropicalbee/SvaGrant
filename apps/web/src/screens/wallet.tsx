@@ -187,7 +187,7 @@ export function Home({
           <div className="min-w-0 flex-1">
             <h2 className="text-head font-medium">Sharing is stopped</h2>
             <p>
-              No one new can get your details.
+              Nobody gets your details until you turn sharing on again.
               {kept > 0 && ` Demo Hospital keeps the ${kept} it has.`}
             </p>
           </div>

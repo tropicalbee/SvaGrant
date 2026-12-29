@@ -92,6 +92,11 @@ export function Diagram({
 }) {
   return (
     <div className="@container text-frame">
+      {run.truncated && (
+        <p className="mb-2">
+          Only the newest calls are kept. Older ones are gone.
+        </p>
+      )}
       <p className="mb-2 flex flex-wrap gap-x-6 gap-y-1 text-muted-foreground">
         {run.calls.some((call) => call.details) && (
           <span className="inline-flex items-center gap-2">

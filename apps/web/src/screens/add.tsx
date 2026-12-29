@@ -9,7 +9,7 @@ import { Field } from "@/components/app/field";
 import { Page, Panel, PanelBody } from "@/components/app/page";
 import { Input } from "@/components/ui/input";
 import type { VisitData } from "@/booking/app";
-import { companion } from "@/booking/state";
+import { canInvite, companion } from "@/booking/state";
 import { when } from "@/booking/words";
 import { openAsTara } from "@/route";
 
@@ -39,50 +39,46 @@ export function Companion({
     no: { label, href: `#/visits/${id}/add` },
   });
   const [asked, setAsked] = useState(false);
+  const may = canInvite(data.workflow, session.now());
+  const over = state !== "waiting" && state !== "has-pass";
 
-  if (!inline && (state === "none" || asked || state === "said-no" ||
-      state === "no-pass" || state === "link-ended"))
+  // `asked` keeps the new link on screen after the workflow shows it.
+  if (!inline && (asked || (may && over)))
     return <AddSomeone data={data} onAsk={() => setAsked(true)} />;
-  if (state === "none") return null;
+  if (state === "none" && inline) return null;
   if (answer.waiting)
     return <AskAgain answer={answer} name={names[session.who() ?? "meera"]} />;
   if (answer.failed) return <Failed answer={answer} />;
 
   const link = data.workflow.invitation;
+  // Only the branch's state is the owner's to know (story.md 25.14).
+  const pass = data.workflow.operations.find(
+    (item) => item.operation === "issue_attendant_pass",
+  );
   const [heading, text] = {
-    waiting: [
-      "Not answered yet.",
-      link
-        ? `Your link works until ${when(link.expires_at, session.now())}.`
-        : "",
-    ],
+    none: ["No link can be made now.", ""],
+    waiting:
+      link?.status === "APPROVED"
+        ? [
+            "Not answered yet.",
+            `Your link works until ${when(link.expires_at, session.now())}.`,
+          ]
+        : ["They opened your link.", "Their pass is not made yet."],
     "has-pass": ["They have their pass.", "They show it at the hospital."],
     "said-no": ["They said no.", "Your visit is still booked."],
     "no-pass": ["No pass was made.", "Your visit is still booked."],
-    "link-ended": ["Your link has ended.", "No one used it."],
+    "link-ended": pass
+      ? ["Time ran out before the pass was made.", ""]
+      : ["Your link has ended.", "No one used it."],
   }[state];
-  const actions =
-    state === "waiting" && link?.status === "APPROVED" ? (
+  const sent = state === "waiting" && link?.status === "APPROVED";
+  const actions = sent ? (
       <Actions
-        sending={answer.sending}
-        no={{
-          label: "Stop this link",
-          onClick: () =>
-            answer.run("no", async () => {
-              const found = (await booking.gateway.invitations()).find(
-                (item) =>
-                  item.workflow_id === id &&
-                  item.role === "INVITER" &&
-                  item.status === "APPROVED",
-              );
-              if (found)
-                await booking.gateway.stopInvitation(found.invitation_id);
-            }),
-        }}
+        no={{ label: "Stop this link", href: `#/visits/${id}/stop-link` }}
       />
-    ) : state === "said-no" || state === "no-pass" ? (
+    ) : may && state === "said-no" ? (
       <Actions {...again("Ask someone else")} />
-    ) : state === "link-ended" ? (
+    ) : may && state === "link-ended" ? (
       <Actions {...again("Make a new link")} />
     ) : null;
 
@@ -92,6 +88,10 @@ export function Companion({
       <p>
         <strong className="font-medium">{heading}</strong> {text}
       </p>
+      {sent && <p>Lost the link? Stop it, then make a new one.</p>}
+      {!may && over && (
+        <p>At the hospital, ask the desk if they may go in with you.</p>
+      )}
       {actions}
     </div>
   );
@@ -142,7 +142,7 @@ function AddSomeone({ data, onAsk }: { data: Owner; onAsk: () => void }) {
       title="Is someone coming with you?"
       lead={
         session.practice()
-          ? "They need their own pass for Demo Hospital. You are practising, so open the link here and be Tara."
+          ? "They need their own pass for Demo Hospital. You are practising: next you open the link here, as Tara."
           : "They need their own pass for Demo Hospital. You send them a link, and they do the rest on their phone."
       }
       back={{ href: visit, label: "Back to your visit" }}

@@ -81,6 +81,9 @@ function sentence(item: Activity): string | null {
       return `${who} asked for your ${what}.`;
     case "CONSENT_REJECTED":
       return `You did not share your ${what} with ${who}.`;
+    // By a service or by the desk, so "ID" and not "digital ID".
+    case "VERIFICATION_FAILED":
+      return `${who} could not accept your ID.`;
     case "DELEGATION_APPROVED":
       return pass
         ? "You let the AI agent get one pass."
@@ -91,7 +94,8 @@ function sentence(item: Activity): string | null {
       return "You stopped a visit.";
     case "OPERATION_AUTHORIZED":
       return pass ? "You said yes to the pass." : "You said yes to the booking.";
-    case "OPERATION_EXECUTED":
+    // Not OPERATION_EXECUTED: the gateway records that for a refusal too.
+    case "GRANT_CONSUMED":
       return pass ? `${who} made your pass.` : `${who} booked your visit.`;
     default:
       return null;

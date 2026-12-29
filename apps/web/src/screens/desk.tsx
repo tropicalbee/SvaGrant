@@ -804,7 +804,7 @@ function CheckPass() {
         icon="ok"
         title={`Pass ${answer.code} is good`}
         text="One person may go in with one patient."
-        note="Ask which patient they are with. The pass does not say, to keep the visit private."
+        note="Ask them to show the code on their own phone. Ask which patient they are with. The pass does not say, to keep the visit private."
         actions={{
           no: { label: "Back to the desk", href: "#/desk" },
           yes: { label: "Check another", onClick: again },

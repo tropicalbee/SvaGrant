@@ -159,14 +159,17 @@ export function Question({
 
 export function Result({
   actions,
+  links,
   ...props
 }: Omit<React.ComponentProps<typeof ResultPanel>, "children"> & {
   actions?: { no?: Answer; yes?: Answer };
+  links?: LinkItem[];
 }) {
   useTitle(props.title);
   return (
     <ResultPanel {...props}>
       {actions && <Actions {...actions} />}
+      {links && <Links items={links} />}
     </ResultPanel>
   );
 }
@@ -362,7 +365,7 @@ export function AskAgain({
       no={{ label: "Go back", onClick: answer.reset }}
       yes={{ label: goLabel, type: "submit" }}
       sending={busy ? "yes" : undefined}
-      note="We ask again when you typed it more than 5 minutes ago."
+      note="We ask again if you typed it more than 5 minutes ago."
     />
   );
 }
@@ -374,6 +377,7 @@ export function Loaded<T>({
   title,
   what,
   rows,
+  here,
   failure = ["We can’t load your visits", "Your visits have not changed."],
   children,
 }: {
@@ -383,6 +387,8 @@ export function Loaded<T>({
   title: string;
   what: string;
   rows?: number;
+  /** This is the visits page itself. */
+  here?: boolean;
   children: (data: T) => React.ReactNode;
 }) {
   useTitle(title);
@@ -412,11 +418,18 @@ export function Loaded<T>({
         actions={{ yes: { label: "Try again", onClick: load.reload } }}
       />
     );
-  if (slow) return <Slow />;
+  if (slow) return <Slow retry={here ? load.reload : undefined} />;
   return <LoadingPage title={title} what={what} rows={rows} />;
 }
 
-export function Slow({ answered }: { answered?: boolean }) {
+export function Slow({
+  answered,
+  retry,
+}: {
+  answered?: boolean;
+  /** Loads again, where a way to the visits would lead to this page. */
+  retry?: () => void;
+}) {
   return (
     <Result
       icon="busy"
@@ -425,14 +438,20 @@ export function Slow({ answered }: { answered?: boolean }) {
       text={
         answered
           ? "We are still waiting for the hospital."
-          : "We are still waiting for an answer from the server."
+          : retry
+            ? "We are still loading."
+            : "We are still waiting for an answer from the server."
       }
       note={
         answered
           ? "You can close this page. Your answer is saved, and you find the visit under Visits."
           : "You can close this page and come back later."
       }
-      actions={{ no: { label: "Go to my visits", href: "#/visits" } }}
+      actions={{
+        no: retry
+          ? { label: "Try again", onClick: retry }
+          : { label: "Go to my visits", href: "#/visits" },
+      }}
     />
   );
 }

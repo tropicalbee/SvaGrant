@@ -179,7 +179,7 @@ describe("what the desk shows", () => {
     expect(visitTitle(visit({ name: "Meera Raman" }))).toBe("Meera Raman");
     expect(visitTitle(visit({ ticket: "7A10" }))).toBe("Ticket 7A10");
     expect(visitTitle(visit({ status: "REFUSED", checked_with: null }))).toBe(
-      "Digital ID did not pass",
+      "Digital ID not accepted",
     );
     expect(visitTitle(visit({}))).toBe("No name stored");
     expect(visitLine(visit({ ticket: "7A10" }))).toMatch(
