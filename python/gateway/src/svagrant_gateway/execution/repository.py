@@ -197,6 +197,7 @@ class SqlExecutionTransaction(SqlConsentTransaction):
             row.state,
             row.updated_at,
             row.service_result_ref,
+            row.pass_code,
         )
 
     def execution(self, ref: UUID, *, lock: bool = False) -> ExecutionRecord | None:
@@ -244,6 +245,7 @@ class SqlExecutionTransaction(SqlConsentTransaction):
                 row.service_result_ref,
                 row.created_at,
                 row.updated_at,
+                row.pass_code,
             )
             for row, workflow_id, service_id, operation in self.db.execute(page)
         ]
@@ -271,6 +273,7 @@ class SqlExecutionTransaction(SqlConsentTransaction):
                 state=record.state,
                 updated_at=record.updated_at,
                 service_result_ref=record.service_result_ref,
+                pass_code=record.pass_code,
             )
         )
 

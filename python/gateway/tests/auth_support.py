@@ -33,6 +33,20 @@ class MemoryAuthRepository:
     def user_by_wallet(self, account_ref: UUID) -> Identity | None:
         return self.users.get(account_ref)
 
+    def user(self, ref: UUID) -> Identity | None:
+        return next((item for item in self.users.values() if item.ref == ref), None)
+
+    def ensure_guest(
+        self, account_ref: UUID, guest_expires_at: datetime
+    ) -> tuple[Identity, bool]:
+        with self.lock:
+            made = account_ref not in self.users
+            if made:
+                self.users[account_ref] = Identity(
+                    uuid4(), True, guest_expires_at, uuid4()
+                )
+            return self.users[account_ref], made
+
     def agent_by_principal(self, principal_ref: UUID) -> Identity | None:
         return self.agents.get(principal_ref)
 
@@ -50,11 +64,12 @@ class MemoryAuthRepository:
         session = self.sessions.get(token_sha256)
         if session is None:
             return None
-        active = any(
-            user.ref == session.user_id and user.is_active
-            for user in self.users.values()
+        user = self.user(session.user_id)
+        return replace(
+            session,
+            user_active=user is not None and user.is_active,
+            guest_expires_at=user.guest_expires_at if user else None,
         )
-        return replace(session, user_active=active)
 
     def revoke_session(self, token_sha256: str, now: datetime) -> None:
         self.sessions[token_sha256] = replace(

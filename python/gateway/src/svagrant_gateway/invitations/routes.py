@@ -103,6 +103,25 @@ def install_invitation_routes(app: FastAPI, paginator: Paginator | None = None) 
         )
 
     @app.post(
+        "/api/v1/citizen/workflows/{workflow_id}/invitations",
+        status_code=201,
+        response_model=DecisionResponse,
+    )
+    def create_and_approve(
+        workflow_id: UUID,
+        body: InvitationCreate,
+        request: Request,
+        response: Response,
+        citizen: Annotated[CitizenPrincipal, Depends(fresh_citizen_principal)],
+    ) -> DecisionResponse:
+        ctx = context(request)
+        invitation_id = create_invitation(ctx, citizen, workflow_id, body)
+        response.headers["Cache-Control"] = "no-store"
+        return decide_invitation(
+            ctx, request.app.state.link_client, citizen, invitation_id, "APPROVED"
+        )
+
+    @app.post(
         "/api/v1/citizen/invitations/{invitation_id}/decision",
         response_model=DecisionResponse,
         # A rejection has no token; the field must be absent, not null.
@@ -112,8 +131,10 @@ def install_invitation_routes(app: FastAPI, paginator: Paginator | None = None) 
         invitation_id: UUID,
         body: DecisionRequest,
         request: Request,
+        response: Response,
         citizen: Citizen,
     ) -> DecisionResponse:
+        response.headers["Cache-Control"] = "no-store"
         if body.decision == "APPROVED":
             fresh_citizen_principal(request)
         return decide_invitation(

@@ -8,6 +8,14 @@ from typing import Any
 from svagrant_agent.provider import Decision, ProviderError
 
 
+def _asked(messages: list[dict[str, Any]], tool: str) -> bool:
+    return any(
+        call["function"]["name"] == tool
+        for message in messages
+        for call in message.get("tool_calls", [])
+    )
+
+
 class ScriptedProvider:
     def __init__(self, decisions: Iterable[Decision | ProviderError]) -> None:
         self.decisions = iter(decisions)
@@ -32,6 +40,12 @@ class ScriptedProvider:
 
 
 class DemoScriptedProvider:
+    # Also the default for a subclass that does not call this constructor.
+    job = "book_appointment"
+
+    def __init__(self, job: str = "book_appointment") -> None:
+        self.job = job
+
     def decide(
         self,
         system: str,
@@ -45,12 +59,21 @@ class DemoScriptedProvider:
                 continue
             if not isinstance(result, dict) or "workflow_id" not in result:
                 continue
-            args = {
-                "workflow_id": result["workflow_id"],
-                "operation": "book_appointment",
-            }
+            args = {"workflow_id": result["workflow_id"], "operation": self.job}
             state = result.get("state")
-            if state == "DRAFT":
+            if state not in {None, "DRAFT", "AWAITING_DELEGATION", "UNKNOWN"}:
+                for branch in result.get("operations", []):
+                    if (
+                        branch.get("operation") == self.job
+                        and branch.get("state") != "CANCELLED"
+                    ):
+                        state = branch.get("state")
+            # An invited person's branch is active before it has any permission.
+            if state == "DRAFT" or (
+                state == "ACTIVE"
+                and self.job != "book_appointment"
+                and not _asked(messages, "request_delegation")
+            ):
                 return Decision("request_delegation", args)
             if state == "ACTIVE":
                 return Decision("request_consent", args)

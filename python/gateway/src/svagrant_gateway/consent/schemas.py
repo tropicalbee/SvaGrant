@@ -80,6 +80,12 @@ class ConsentView(AgentConsentView):
     verifier_challenge_ref: UUID
 
 
+class CitizenConsentView(ConsentView):
+    """The citizen's own read: the number to say at the hospital desk."""
+
+    desk_ticket: str | None = None
+
+
 class WalletConsentView(ConsentView):
     """Wallet service view; the nonce is only in the approval response."""
 

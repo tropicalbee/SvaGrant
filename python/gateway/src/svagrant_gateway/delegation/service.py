@@ -42,6 +42,8 @@ def request_delegation(
             service_id=planned.service_id,
         )
         denial.references = refs
+        if tx.user_ended(planned.subject_ref, ctx.now):
+            raise ApiError("GRANT_REQUIRED")
         decision = ctx.engine.check_delegation_request(
             planned.service_id, planned.operation, planned.participant_role
         )

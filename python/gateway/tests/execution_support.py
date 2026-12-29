@@ -104,6 +104,7 @@ class MemoryExecutionTransaction(MemoryConsentTransaction):
                     record.service_result_ref,
                     created.get(record.id, record.updated_at),
                     record.updated_at,
+                    record.pass_code,
                 )
             )
         return newest(

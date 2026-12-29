@@ -10,7 +10,12 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
-from svagrant_gateway.consent.verifier import CREDENTIAL, MAX_RESPONSE_BYTES, NoRedirect
+from svagrant_gateway.consent.verifier import (
+    CREDENTIAL,
+    MAX_RESPONSE_BYTES,
+    SHORT_CODE,
+    NoRedirect,
+)
 from svagrant_gateway.registry.models import ServiceRecord
 
 
@@ -18,6 +23,7 @@ class Success(BaseModel):
     model_config = ConfigDict(extra="forbid")
     status: Literal["SUCCEEDED"]
     service_result_ref: UUID
+    pass_code: str | None = Field(default=None, pattern=SHORT_CODE)
 
 
 class Failure(BaseModel):

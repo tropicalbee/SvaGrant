@@ -7,7 +7,7 @@ a grant, a consent request or a verification request.
 
 import secrets
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import datetime
 from uuid import UUID, uuid4
 
 from svagrant_gateway.audit import EventType, References
@@ -21,6 +21,7 @@ from svagrant_gateway.delegation.records import (
     InvitationRecord,
     WorkflowRecord,
 )
+from svagrant_gateway.policy.models import LONG_WAIT
 from svagrant_gateway.registry.errors import ApiError
 from svagrant_gateway.workflows.service import planned_operation
 
@@ -34,7 +35,8 @@ from .schemas import (
 )
 
 PENDING = "PENDING_OWNER_APPROVAL"
-LIVE_STATUSES = frozenset({PENDING, "APPROVED", "ACCEPTED"})
+# An accepted invitation is judged by its branch, which its person may decline.
+LIVE_STATUSES = frozenset({PENDING, "APPROVED"})
 
 
 def is_open(workflow: WorkflowRecord, now: datetime) -> bool:
@@ -43,12 +45,22 @@ def is_open(workflow: WorkflowRecord, now: datetime) -> bool:
 
 
 def create_invitation(
-    ctx: Context, agent: AgentPrincipal, workflow_id: UUID, body: InvitationCreate
+    ctx: Context,
+    principal: AgentPrincipal | CitizenPrincipal,
+    workflow_id: UUID,
+    body: InvitationCreate,
 ) -> UUID:
+    """By the workflow's agent, or by its owner, who also approves it."""
+    by_owner = isinstance(principal, CitizenPrincipal)
     with denials(ctx.repository) as denial, ctx.repository.transaction() as tx:
         workflow = tx.workflow(workflow_id, lock=True)
-        if workflow is None or workflow.agent_ref != agent.ref:
+        if workflow is None or principal.ref != (
+            workflow.owner_ref if by_owner else workflow.agent_ref
+        ):
             raise ApiError("NOT_FOUND")
+        agent_ref = None if by_owner else principal.ref
+        if tx.user_ended(workflow.owner_ref, ctx.now):
+            raise ApiError("GRANT_REQUIRED")
         try:
             service = ctx.registry.public(body.service_id)
         except KeyError:
@@ -57,7 +69,7 @@ def create_invitation(
             raise ApiError("NOT_FOUND")
         denial.references = References(
             subject_ref=workflow.owner_ref,
-            agent_ref=agent.ref,
+            agent_ref=agent_ref,
             workflow_id=workflow.id,
             service_id=body.service_id,
         )
@@ -80,21 +92,24 @@ def create_invitation(
             or not tx.has_succeeded_execution(owner_branch.id)
         ):
             raise ApiError("CONFLICT")
-        # One invitation per workflow, service and operation: a second would mint a
-        # second appointment reference the attendant refuses, and the invited branch
-        # is picked by operation name.
+        # One live invitation or branch per operation; the branch is picked by name.
         if any(
-            item.service_id == body.service_id
-            and item.operation == body.operation
+            item.operation == body.operation
             and item.participant_role == INVITED_ROLE
+            and item.state != "CANCELLED"
             for item in branches
-        ) or any(
-            item.service_id == body.service_id
-            and item.operation == body.operation
-            and item.status(ctx.now) in LIVE_STATUSES
-            for item in tx.invitations_for(workflow.id)
         ):
             raise ApiError("CONFLICT")
+        for item in tx.invitations_for(workflow.id):
+            if (
+                item.service_id == body.service_id
+                and item.operation == body.operation
+                and item.status(ctx.now) in LIVE_STATUSES
+            ):
+                # The owner approves the one that is waiting instead of a second.
+                if by_owner and item.status(ctx.now) == PENDING:
+                    return item.id
+                raise ApiError("CONFLICT")
         invitation = InvitationRecord(
             id=uuid4(),
             workflow_id=workflow.id,
@@ -102,17 +117,14 @@ def create_invitation(
             service_id=body.service_id,
             operation=body.operation,
             issued_at=ctx.now,
-            expires_at=min(
-                ctx.now + timedelta(seconds=policy.delegation.ttl_seconds),
-                workflow.expires_at,
-            ),
+            expires_at=min(ctx.now + LONG_WAIT, workflow.expires_at),
         )
         tx.add_invitation(invitation)
         tx.audit(
             EventType.INVITATION_CREATED,
             References(
                 subject_ref=workflow.owner_ref,
-                agent_ref=agent.ref,
+                agent_ref=agent_ref,
                 workflow_id=workflow.id,
                 service_id=body.service_id,
             ),
@@ -147,7 +159,9 @@ def decide_invitation(
         invitation = tx.invitation(invitation_id, lock=True)
         if invitation is None or invitation.inviter_ref != citizen.ref:
             raise ApiError("NOT_FOUND")
-        if invitation.status(ctx.now) != PENDING:
+        # The owner can also stop a sent link that nobody has accepted yet.
+        allowed = LIVE_STATUSES if decision == "REJECTED" else {PENDING}
+        if invitation.status(ctx.now) not in allowed:
             raise ApiError("CONFLICT")
         if decision == "REJECTED":
             invitation = replace(invitation, revoked_at=ctx.now)
@@ -170,7 +184,18 @@ def decide_invitation(
             raise ApiError("CONFLICT")
         # The reference is reserved before the call so a retry after a lost reply sends
         # the same pair; the attendant rejects a second reference for the workflow.
-        reference = invitation.appointment_ref or uuid4()
+        # The attendant keeps one reference per workflow, so later invitations reuse it.
+        reference = (
+            next(
+                (
+                    item.appointment_ref
+                    for item in (invitation, *tx.invitations_for(workflow.id))
+                    if item.service_id == invitation.service_id and item.appointment_ref
+                ),
+                None,
+            )
+            or uuid4()
+        )
         if invitation.appointment_ref is None:
             invitation = replace(invitation, appointment_ref=reference)
             tx.save_invitation(invitation)
@@ -227,11 +252,14 @@ def accept_invitation(
             raise ApiError("NOT_FOUND")
         if invitation.inviter_ref == citizen.ref:
             raise ApiError("SUBJECT_MISMATCH")
-        if citizen.ref in tx.participant_refs(workflow.id):
+        branches = tx.operations(workflow.id)
+        own = [item for item in branches if item.subject_ref == citizen.ref]
+        # Someone who said no may be asked again; anyone else already in may not.
+        if any(item.state != "CANCELLED" for item in own):
             raise ApiError("CONFLICT")
         if any(
-            item.operation == invitation.operation
-            for item in tx.operations(workflow.id)
+            item.operation == invitation.operation and item.state != "CANCELLED"
+            for item in branches
         ):
             raise ApiError("CONFLICT")
         try:
@@ -248,8 +276,10 @@ def accept_invitation(
             service_id=invitation.service_id,
             operation=invitation.operation,
             policy_version=policy.version,
-            expires_at=invitation.expires_at,
+            expires_at=workflow.expires_at,
         )
+        if own:
+            branch = replace(branch, participant_id=own[0].participant_id)
         tx.add_branch(branch)
         tx.save_invitation(
             replace(

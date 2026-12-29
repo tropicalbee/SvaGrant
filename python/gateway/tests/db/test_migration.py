@@ -32,6 +32,8 @@ EXPECTED = {
     "idempotency_keys",
     "invitations",
     "audit_events",
+    "call_records",
+    "call_record_fields",
 }
 
 

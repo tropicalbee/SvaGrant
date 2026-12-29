@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 import jwt
 from fastapi import Depends, FastAPI, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from svagrant_gateway.registry.errors import ApiError
 
@@ -15,10 +15,12 @@ from .principals import (
     COOKIE,
     AgentPrincipal,
     CitizenPrincipal,
+    WalletServicePrincipal,
     agent_principal,
     citizen_principal,
     current_session,
     digest,
+    wallet_service_principal,
 )
 from .repository import AuthRepository, SessionRecord
 
@@ -36,6 +38,24 @@ class LoginResult(BaseModel):
 class AgentIdentity(BaseModel):
     principal_ref: str
     kind: Literal["agent"] = "agent"
+
+
+class AccountBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    account_ref: UUID
+    guest_expires_at: AwareDatetime
+
+
+class AccountResult(BaseModel):
+    status: Literal["READY"] = "READY"
+
+
+# A practice copy lasts 24 hours; the hour is for the wallet service's clock.
+GUEST_LONGEST = timedelta(hours=25)
+
+
+# Seconds the wallet service's clock may be ahead of ours (ISSUE-064). Expiry is strict.
+CLOCK_DIFFERENCE = 5
 
 
 def install_auth_routes(app: FastAPI) -> None:
@@ -66,7 +86,7 @@ def install_auth_routes(app: FastAPI) -> None:
                 type(issued) is not int
                 or type(expires) is not int
                 or not 0 < expires - issued <= 60
-                or issued > now.timestamp()
+                or issued > now.timestamp() + CLOCK_DIFFERENCE
                 or expires <= now.timestamp()
                 or not isinstance(claims["jti"], str)
                 or not 1 <= len(claims["jti"]) <= 255
@@ -78,7 +98,7 @@ def install_auth_routes(app: FastAPI) -> None:
             raise ApiError("UNAUTHENTICATED") from None
         repository: AuthRepository = request.app.state.auth_repository
         user = repository.user_by_wallet(account_ref)
-        if user is None or not user.is_active:
+        if user is None or not user.is_active or user.ended(now):
             raise ApiError("UNAUTHENTICATED")
         token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         session = SessionRecord(
@@ -90,7 +110,10 @@ def install_auth_routes(app: FastAPI) -> None:
             now + timedelta(minutes=30),
             None,
             True,
-            datetime.fromtimestamp(auth_time, UTC) if auth_time is not None else None,
+            # The wallet's clock may run ahead; the sign-in is never in our future.
+            min(datetime.fromtimestamp(auth_time, UTC), now)
+            if auth_time is not None
+            else None,
         )
         if not repository.issue_session(
             session, digest(claims["jti"]), assertion_expiry
@@ -107,6 +130,25 @@ def install_auth_routes(app: FastAPI) -> None:
         )
         response.headers["Cache-Control"] = "no-store"
         return LoginResult(csrf_token=csrf, expires_at=session.expires_at)
+
+    @app.post("/api/v1/wallet/accounts", response_model=AccountResult)
+    def account(
+        body: AccountBody,
+        request: Request,
+        response: Response,
+        _wallet: Annotated[WalletServicePrincipal, Depends(wallet_service_principal)],
+    ) -> AccountResult:
+        now = request.app.state.auth_clock()
+        if not now < body.guest_expires_at <= now + GUEST_LONGEST:
+            raise ApiError("VALIDATION_ERROR")
+        repository: AuthRepository = request.app.state.auth_repository
+        user, made = repository.ensure_guest(body.account_ref, body.guest_expires_at)
+        # A repeat is fine; it never turns a real account into a guest or moves its end.
+        if not user.is_active or user.guest_expires_at != body.guest_expires_at:
+            raise ApiError("CONFLICT")
+        response.status_code = 201 if made else 200
+        response.headers["Cache-Control"] = "no-store"
+        return AccountResult()
 
     @app.get("/api/v1/agent/whoami", response_model=AgentIdentity)
     def whoami(

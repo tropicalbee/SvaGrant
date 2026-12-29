@@ -11,7 +11,7 @@ from .config import ConfigurationError, load_providers, number
 from .providers.openai_compatible import OpenAICompatible
 from .providers.scripted import DemoScriptedProvider
 from .runner import Agent, Transcript
-from .tools import Gateway
+from .tools import JOBS, OPERATION, Gateway
 
 
 def environment(root: Path) -> dict[str, str]:
@@ -56,7 +56,12 @@ def main(argv: list[str] | None = None) -> int:
             raise ConfigurationError()
         env = environment(root)
         subject = UUID(args.subject_ref or env.get("SVAGRANT_AGENT_SUBJECT_REF", ""))
-        workflow = UUID(args.workflow) if args.workflow else None
+        named = args.workflow or env.get("SVAGRANT_AGENT_WORKFLOW_ID")
+        workflow = UUID(named) if named else None
+        job = env.get("SVAGRANT_AGENT_PURPOSE") or OPERATION
+        # A pass is only ever added to a visit that exists.
+        if job not in JOBS or (job != OPERATION and workflow is None):
+            raise ConfigurationError()
         timeout = number(
             env.get("SVAGRANT_AGENT_HUMAN_TIMEOUT_SECONDS") or "300", positive=True
         )
@@ -64,10 +69,11 @@ def main(argv: list[str] | None = None) -> int:
             env.get("SVAGRANT_GATEWAY_URL", ""),
             env.get("SVAGRANT_AGENT_TOKEN", ""),
             subject,
+            jobs=(job,),
         )
         selection = env.get("SVAGRANT_AGENT_PROVIDER", "")
         if selection == "scripted":
-            provider = DemoScriptedProvider()
+            provider = DemoScriptedProvider(job)
         elif selection in {"", "openai_compatible"}:
             provider = OpenAICompatible(load_providers(env))
         else:
@@ -79,6 +85,7 @@ def main(argv: list[str] | None = None) -> int:
             transcript=transcript,
             human_timeout=timeout,
             events=emit if events else None,
+            job=job,
         ).run(workflow)
         if events:
             emit({"type": "end", "result": state})

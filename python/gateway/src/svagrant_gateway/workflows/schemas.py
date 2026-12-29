@@ -32,6 +32,8 @@ class OperationResponse(BaseModel):
     operation: str
     policy_version: str
     state: str
+    # For the agent only: its own request for this branch that waits for an answer.
+    pending_grant_id: UUID | None = None
 
 
 class WorkflowResponse(BaseModel):
@@ -43,6 +45,20 @@ class WorkflowResponse(BaseModel):
     created_at: datetime
     expires_at: datetime
     operations: list[OperationResponse]
+
+
+class InvitationSummary(BaseModel):
+    status: str
+    expires_at: datetime
+
+
+class CitizenWorkflowResponse(WorkflowResponse):
+    """Set for the owner only, and left unset for anyone else (PRIV-08)."""
+
+    desk_ticket: str | None = None
+    # The caller's own branch: when an operation approval stops working.
+    answer_by: datetime | None = None
+    invitation: InvitationSummary | None = None
 
 
 def workflow_response(

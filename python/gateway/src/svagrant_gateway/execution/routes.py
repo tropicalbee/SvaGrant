@@ -65,6 +65,7 @@ class BookingView(BaseModel):
     service_result_ref: UUID | None
     created_at: datetime
     updated_at: datetime
+    pass_code: str | None = None
 
 
 def context(request: Request) -> ExecutionContext:

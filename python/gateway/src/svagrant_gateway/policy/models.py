@@ -1,5 +1,6 @@
 """Immutable reviewed policy configuration, containing claim names only."""
 
+from datetime import timedelta
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
@@ -12,6 +13,11 @@ Version = Annotated[
     str,
     StringConstraints(strict=True, pattern=r"^[0-9]+\.[0-9]+\.[0-9]+$", max_length=32),
 ]
+
+
+# How long a visit can wait for people: the workflow itself, an invitation link and
+# the hospital desk. Permissions, consents and approvals keep the policy's ttl_seconds.
+LONG_WAIT = timedelta(hours=24)
 
 
 class Configuration(BaseModel):

@@ -83,6 +83,13 @@ def displayed_workflow_state(
             return move("workflow", workflow.state, "EXPIRED")
         return workflow.state
     shown = displayed_operations(workflow, operations, now)
+    # A declined branch that was replaced is history and no longer decides the state.
+    live = {item.operation for item in shown if item.state != "CANCELLED"}
+    shown = [
+        item
+        for item in shown
+        if item.state != "CANCELLED" or item.operation not in live
+    ]
     return str(
         derive_workflow_state(workflow.state, [item.state for item in shown]).value
     )

@@ -17,14 +17,20 @@ from svagrant_gateway.delegation.idempotency import run_idempotent
 from svagrant_gateway.execution.routes import context as execution_context
 from svagrant_gateway.registry.pagination import Page, Paginator
 
-from .schemas import CancelBody, InputLinkResponse, WorkflowCreate, WorkflowResponse
+from .schemas import (
+    CancelBody,
+    CitizenWorkflowResponse,
+    InputLinkResponse,
+    WorkflowCreate,
+    WorkflowResponse,
+)
 from .service import (
     cancel_workflow,
+    citizen_view,
     citizen_workflows,
     create_workflow,
     private_input_link,
     read_workflow,
-    workflow_view,
 )
 
 Agent = Annotated[AgentPrincipal, Depends(agent_principal)]
@@ -36,7 +42,7 @@ def install_workflow_routes(app: FastAPI, paginator: Paginator | None = None) ->
 
     @app.get(
         "/api/v1/citizen/workflows",
-        response_model=Page[WorkflowResponse],
+        response_model=Page[CitizenWorkflowResponse],
         # A participant's absent references stay absent; next_cursor is always set.
         response_model_exclude_unset=True,
     )
@@ -46,8 +52,13 @@ def install_workflow_routes(app: FastAPI, paginator: Paginator | None = None) ->
         citizen: Citizen,
         limit: Limit = 20,
         cursor: Cursor = None,
-    ) -> Page[WorkflowResponse]:
+    ) -> Page[CitizenWorkflowResponse]:
         ctx = context(request)
+
+        def public(row: tuple) -> CitizenWorkflowResponse:
+            with ctx.repository.transaction() as tx:
+                return citizen_view(ctx, tx, citizen, *row)
+
         return keyset_page(
             response,
             sealer,
@@ -56,21 +67,25 @@ def install_workflow_routes(app: FastAPI, paginator: Paginator | None = None) ->
             cursor,
             fetch=lambda after: citizen_workflows(ctx, citizen, after, limit),
             position=lambda row: (row[0].created_at, row[0].id),
-            public=lambda row: workflow_view(ctx, citizen, *row),
+            public=public,
         )
 
     @app.post(
         "/api/v1/citizen/workflows/{workflow_id}/cancel",
-        response_model=WorkflowResponse,
-        response_model_exclude_none=True,
+        response_model=CitizenWorkflowResponse,
+        response_model_exclude_unset=True,
     )
     def citizen_cancel(
         workflow_id: UUID, body: CancelBody, request: Request, citizen: Citizen
-    ) -> WorkflowResponse:
+    ) -> CitizenWorkflowResponse:
         cancel_workflow(execution_context(request), citizen, workflow_id)
         return read_workflow(context(request), citizen, workflow_id)
 
-    @app.post("/api/v1/workflows/{workflow_id}/cancel", response_model=WorkflowResponse)
+    @app.post(
+        "/api/v1/workflows/{workflow_id}/cancel",
+        response_model=WorkflowResponse,
+        response_model_exclude_unset=True,
+    )
     def cancel(
         workflow_id: UUID,
         body: CancelBody,
@@ -100,7 +115,12 @@ def install_workflow_routes(app: FastAPI, paginator: Paginator | None = None) ->
             execution_context(request), agent, workflow_id, operation
         )
 
-    @app.post("/api/v1/workflows", status_code=201, response_model=WorkflowResponse)
+    @app.post(
+        "/api/v1/workflows",
+        status_code=201,
+        response_model=WorkflowResponse,
+        response_model_exclude_unset=True,
+    )
     def create(
         body: WorkflowCreate,
         request: Request,
@@ -118,7 +138,11 @@ def install_workflow_routes(app: FastAPI, paginator: Paginator | None = None) ->
             lambda workflow_id: read_workflow(ctx, agent, workflow_id),
         )
 
-    @app.get("/api/v1/workflows/{workflow_id}", response_model=WorkflowResponse)
+    @app.get(
+        "/api/v1/workflows/{workflow_id}",
+        response_model=WorkflowResponse,
+        response_model_exclude_unset=True,
+    )
     def agent_workflow(
         workflow_id: UUID, request: Request, agent: Agent
     ) -> WorkflowResponse:
@@ -126,10 +150,10 @@ def install_workflow_routes(app: FastAPI, paginator: Paginator | None = None) ->
 
     @app.get(
         "/api/v1/citizen/workflows/{workflow_id}",
-        response_model=WorkflowResponse,
-        response_model_exclude_none=True,
+        response_model=CitizenWorkflowResponse,
+        response_model_exclude_unset=True,
     )
     def citizen_workflow(
         workflow_id: UUID, request: Request, citizen: Citizen
-    ) -> WorkflowResponse:
+    ) -> CitizenWorkflowResponse:
         return read_workflow(context(request), citizen, workflow_id)

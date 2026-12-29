@@ -3,6 +3,7 @@
 import json
 from datetime import datetime
 from pathlib import Path
+from uuid import UUID, uuid4
 
 import jwt
 
@@ -36,6 +37,37 @@ class Signer:
         except (OSError, ValueError, TypeError, AttributeError, jwt.PyJWTError):
             raise SigningConfigurationError from None
 
+    def run_ticket(
+        self,
+        subject_ref: UUID,
+        purpose: str,
+        workflow_id: UUID | None,
+        now: datetime,
+    ) -> tuple[str, int]:
+        """For the agent runner only. Its audience and claims are not those of an
+        operation authorization, so neither is accepted as the other."""
+        issued = int(now.timestamp())
+        claims = {
+            "iss": "svagrant-gateway",
+            "aud": "agent-runner",
+            "sub": str(subject_ref),
+            "jti": str(uuid4()),
+            "purpose": purpose,
+            "iat": issued,
+            "exp": issued + 60,
+        }
+        if workflow_id is not None:
+            claims["workflow_id"] = str(workflow_id)
+        return self._encode(claims, typ="run-ticket+jwt"), claims["exp"]
+
+    def _encode(self, claims: dict, typ: str = "JWT") -> str:
+        return jwt.encode(
+            claims,
+            self._key,
+            algorithm="ES256",
+            headers={"kid": self.public.get("kid", "gateway"), "typ": typ},
+        )
+
     def sign(
         self,
         execution: ExecutionRecord,
@@ -45,7 +77,7 @@ class Signer:
     ) -> str:
         r = record.receipt
         issued = int(now.timestamp())
-        return jwt.encode(
+        return self._encode(
             {
                 "iss": "svagrant-gateway",
                 "aud": r.iss,
@@ -59,8 +91,5 @@ class Signer:
                 "service_subject_ref": str(r.service_subject_ref),
                 "intent_ref": str(intent.ref) if intent.ref else None,
                 "intent_version": intent.version,
-            },
-            self._key,
-            algorithm="ES256",
-            headers={"kid": self.public.get("kid", "gateway")},
+            }
         )

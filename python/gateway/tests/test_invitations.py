@@ -218,7 +218,7 @@ def test_P3_INVITE_create_returns_only_a_pending_invitation_and_no_token(env):
     assert stored.subject_ref is None and stored.participant_id is None
     assert env.data.links.calls == []
     expires = datetime.fromisoformat(body["expires_at"])
-    assert expires == env.data.now + timedelta(seconds=900)
+    assert expires == env.data.now + timedelta(hours=24)
     assert expires <= env.repo.workflows[stored.workflow_id].expires_at
     created = [e for e in env.repo.audit_events if e.event_type == "INVITATION_CREATED"]
     assert len(created) == 1
@@ -232,7 +232,7 @@ def test_P3_INVITE_create_expiry_never_outlives_the_workflow(env):
     body = env.invite(workflow).json()
     expires = datetime.fromisoformat(body["expires_at"])
     assert expires == env.repo.workflows[env.invitation().workflow_id].expires_at
-    assert expires < env.data.now + timedelta(seconds=900)
+    assert expires < env.data.now + timedelta(hours=24)
 
 
 def test_P3_INVITE_create_refused_leaves_no_row_and_no_attendant_call(env):
@@ -281,7 +281,7 @@ def test_P3_INVITE_create_refused_leaves_no_row_and_no_attendant_call(env):
             status,
             code,
         )
-    env.data.advance(timedelta(seconds=901))
+    env.data.advance(timedelta(hours=24, seconds=1))
     late = env.invite(expired)
     assert (late.status_code, late.json()["error"]["code"]) == (409, "CONFLICT")
     assert env.repo.invitations == {}
@@ -367,9 +367,9 @@ def test_P3_INVITE_approval_is_refused_while_the_workflow_is_not_open(env):
     env.repo.workflows[stored.id] = stored
     # Outlive the workflow so only the workflow's own expiry can refuse the approval.
     env.repo.invitations[UUID(cancelled_id)] = replace(
-        env.invitation(), expires_at=env.data.now + timedelta(seconds=3600)
+        env.invitation(), expires_at=env.data.now + timedelta(hours=48)
     )
-    env.data.advance(timedelta(seconds=901))
+    env.data.advance(timedelta(hours=24, seconds=1))
     env.owner_headers = env.data.login(env.client, env.data.owner)
     expired = env.decide_invite(cancelled_id)
     assert (expired.status_code, expired.json()["error"]["code"]) == (409, "CONFLICT")
@@ -455,10 +455,9 @@ def test_P3_INVITE_second_decision_is_409_and_changes_nothing(env):
     workflow = env.executed()
     invitation_id, token = env.approved(workflow)
     before = env.invitation()
-    for decision in ("APPROVED", "REJECTED"):
-        again = env.decide_invite(invitation_id, decision)
-        assert again.status_code == 409
-        assert again.json()["error"]["code"] == "CONFLICT"
+    again = env.decide_invite(invitation_id, "APPROVED")
+    assert again.status_code == 409
+    assert again.json()["error"]["code"] == "CONFLICT"
     assert env.invitation() == before
     assert len(env.data.links.calls) == 1
     assert token not in again.text
@@ -553,7 +552,9 @@ def test_P3_INVITE_every_bad_token_gets_the_same_404(env):
         env.accept(token, client=env.third_client, headers=env.third_headers)
         for token in attempts
     ]
-    env.data.advance(timedelta(seconds=901))
+    env.data.advance(timedelta(hours=24, seconds=1))
+    env.third_headers = env.data.login(env.third_client, env.data.third)
+    env.other_headers = env.data.login(env.other_client, env.data.other)
     replies.append(
         env.accept(soon_expired, client=env.third_client, headers=env.third_headers)
     )
@@ -840,7 +841,7 @@ def test_P3_INVITE_AUTH_09_an_active_workflow_still_refuses_every_other_delegati
     assert refused.status_code == 409
     assert env.repo.grants[grant_id].state == "PROPOSED"
     env.repo.operations[branch_id] = branch
-    env.data.advance(timedelta(seconds=901))
+    env.data.advance(timedelta(hours=24, seconds=1))
     assert delegation(env, workflow).status_code == 409
     env.other_headers = env.data.login(env.other_client, env.data.other)
     expired = env.other_client.post(
@@ -1033,3 +1034,106 @@ def test_RACE_07_AUTH_12_invitation_insert_conflict_keeps_token_unconsumed(
     assert env.invitation().accepted_at is None
     assert env.accept(token).status_code == 200
     assert env.invitation().accepted_at == env.data.now
+
+
+# ISSUE-066: a visit is not limited to one link.
+
+
+def test_CONS_09_a_new_invitation_works_after_a_link_ran_out(env):
+    workflow = env.executed()
+    _, old = env.approved(workflow)
+    env.data.advance(timedelta(hours=23))
+    env.repo.invitations = {
+        key: replace(item, expires_at=env.data.now)
+        for key, item in env.repo.invitations.items()
+    }
+    env.owner_headers = env.data.login(env.client, env.data.owner)
+    env.other_headers = env.data.login(env.other_client, env.data.other)
+    _, token = env.approved(workflow)
+    # The attendant keeps one reference per workflow and refuses any other.
+    assert len({reference for _, _, reference in env.data.links.calls}) == 1
+    assert env.accept(old).status_code == 404
+    assert env.accept(token).status_code == 200
+
+
+def test_CONS_09_a_new_invitation_works_after_the_person_said_no(env):
+    workflow = env.executed()
+    _, token = env.approved(workflow)
+    first = env.accept(token).json()["operation_ref"]
+    declined = env.other_client.post(
+        f"/api/v1/citizen/operations/{first}/decline", headers=env.other_headers
+    )
+    assert declined.status_code == 200, declined.text
+    _, again = env.approved(workflow)
+    second = env.accept(again)
+    assert second.status_code == 200, second.text
+    assert len({reference for _, _, reference in env.data.links.calls}) == 1
+    live = env.repo.operations[UUID(second.json()["operation_ref"])]
+    assert live.state == "ACTIVE"
+    # The declined branch stays in the history and is not the one that is picked.
+    view = env.client.get(f"/api/v1/citizen/workflows/{workflow['workflow_id']}")
+    passes = [
+        item
+        for item in view.json()["operations"]
+        if item["operation"] == ATTENDANT["operation"]
+    ]
+    assert [item["state"] for item in passes] == ["ACTIVE", "CANCELLED"]
+    assert view.json()["state"] == "ACTIVE"
+    assert env.invite(workflow).status_code == 409
+
+
+# The owner's own route and stopping a sent link.
+
+
+def create_own(env, workflow, *, client=None, headers=None, **changes):
+    return (client or env.client).post(
+        f"/api/v1/citizen/workflows/{workflow['workflow_id']}/invitations",
+        json={**ATTENDANT, **changes},
+        headers=headers or env.owner_headers,
+    )
+
+
+def test_CONS_09_the_owner_makes_an_approved_link_in_one_step(env):
+    workflow = env.executed()
+    made = create_own(env, workflow)
+    assert made.status_code == 201, made.text
+    assert made.json()["status"] == "APPROVED"
+    assert made.headers["cache-control"] == "no-store"
+    assert env.accept(made.json()["token"]).status_code == 200
+
+
+def test_CONS_09_the_owners_link_is_refused_to_others_and_without_a_fresh_password(
+    env,
+):
+    workflow = env.executed()
+    other = create_own(
+        env, workflow, client=env.other_client, headers=env.other_headers
+    )
+    assert other.status_code == 404
+    agent = create_own(env, workflow, headers=env.data.agent_headers())
+    assert agent.status_code == 401
+    no_csrf = create_own(env, workflow, headers={"X-Other": "1"})
+    assert no_csrf.status_code == 403
+    env.data.advance(timedelta(minutes=6))
+    stale = create_own(env, workflow)
+    assert stale.json()["error"]["code"] == "REAUTH_REQUIRED"
+    assert not env.repo.invitations and not env.data.links.calls
+
+
+def test_CONS_09_the_owner_stops_a_sent_link_but_not_an_accepted_one(env):
+    workflow = env.executed()
+    invitation_id, token = env.approved(workflow)
+    by_other = env.decide_invite(
+        invitation_id,
+        "REJECTED",
+        client=env.other_client,
+        headers=env.other_headers,
+    )
+    assert by_other.status_code == 404
+    stopped = env.decide_invite(invitation_id, "REJECTED")
+    assert stopped.status_code == 200 and stopped.json()["status"] == "REJECTED"
+    refused, unknown = env.accept(token), env.accept("x" * 43)
+    assert (refused.status_code, refused.json()) == (404, unknown.json())
+    second_id, second = env.approved(workflow)
+    assert env.accept(second).status_code == 200
+    assert env.decide_invite(second_id, "REJECTED").status_code == 409

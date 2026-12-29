@@ -9,7 +9,7 @@ import anyio
 import httpx
 from mcp.server.stdio import stdio_server
 from svagrant_agent.config import ConfigurationError
-from svagrant_agent.tools import Gateway
+from svagrant_agent.tools import JOBS, Gateway
 
 from .auth import StartupRefused, agent_token, expected_agent, verify_agent
 from .server import build_server
@@ -28,6 +28,8 @@ def configured_gateway(
         token,
         subject,
         transport=transport,
+        # The same tools finish a booking and an attendant pass.
+        jobs=tuple(JOBS),
     )
 
 

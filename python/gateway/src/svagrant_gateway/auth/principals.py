@@ -60,6 +60,12 @@ def bearer(request: Request, prefix: str) -> str:
     return digest(value[len("Bearer ") :])
 
 
+def _named(request: Request, principal: "Principal") -> "Principal":
+    """Lets the call recorder see who was authenticated."""
+    request.state.principal = principal
+    return principal
+
+
 def current_session(request: Request) -> SessionRecord:
     token = request.cookies.get(COOKIE, "")
     if not OPAQUE.fullmatch(token) or request.headers.get("authorization"):
@@ -73,6 +79,7 @@ def current_session(request: Request) -> SessionRecord:
         or session.revoked_at is not None
         or session.expires_at <= now
         or session.issued_at > now
+        or (session.guest_expires_at is not None and session.guest_expires_at <= now)
     ):
         raise ApiError("UNAUTHENTICATED")
     return session
@@ -86,7 +93,7 @@ def citizen_principal(request: Request) -> CitizenPrincipal:
             digest(csrf), session.csrf_sha256
         ):
             raise ApiError("FORBIDDEN")
-    return CitizenPrincipal(session.user_id)
+    return _named(request, CitizenPrincipal(session.user_id))
 
 
 def fresh_citizen_principal(request: Request) -> CitizenPrincipal:
@@ -109,7 +116,10 @@ def agent_principal(request: Request) -> AgentPrincipal:
             repository: AuthRepository = request.app.state.auth_repository
             identity = repository.agent_by_principal(agent.principal_ref)
             if identity is not None and identity.is_active:
-                return AgentPrincipal(identity.ref, registered_ref=agent.principal_ref)
+                return _named(
+                    request,
+                    AgentPrincipal(identity.ref, registered_ref=agent.principal_ref),
+                )
     raise ApiError("UNAUTHENTICATED")
 
 
@@ -119,12 +129,12 @@ def wallet_service_principal(request: Request) -> WalletServicePrincipal:
         token_hash, request.app.state.auth_config.wallet_service_sha256
     ):
         raise ApiError("UNAUTHENTICATED")
-    return WalletServicePrincipal()
+    return _named(request, WalletServicePrincipal())
 
 
 def service_principal(request: Request) -> ServicePrincipal:
     token_hash = bearer(request, "sgs_")
     for service_id, expected in request.app.state.auth_config.services.items():
         if hmac.compare_digest(token_hash, expected):
-            return ServicePrincipal(service_id)
+            return _named(request, ServicePrincipal(service_id))
     raise ApiError("UNAUTHENTICATED")

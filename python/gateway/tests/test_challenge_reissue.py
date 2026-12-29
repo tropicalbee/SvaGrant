@@ -499,7 +499,12 @@ def test_ISSUE_046_CONS_03_late_in_the_consent_the_challenge_ends_with_it(env, p
     }[path]
     response = send(consent["request_id"])
     assert response.status_code == 200, response.text
-    assert verification_of(env, consent).expires_at == stored.expires_at
+    expected = stored.expires_at
+    if path == "choose_method":
+        # The desk choice moves the consent's end, so the verifier's own five
+        # minutes are no longer cut at the old one.
+        expected = env.data.auth.now + timedelta(minutes=5)
+    assert verification_of(env, consent).expires_at == expected
 
 
 PATHS = ["decide", "choose_method", "reissue"]

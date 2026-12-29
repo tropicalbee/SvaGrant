@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 
 from svagrant_gateway.audit import EventType, References
 from svagrant_gateway.audit.transactions import denials
+from svagrant_gateway.consent.records import ConsentRecord
 from svagrant_gateway.consent.service import policy_consent_view
 from svagrant_gateway.delegation.authorize import authorize_operation
 from svagrant_gateway.delegation.records import GrantRecord
@@ -137,6 +138,21 @@ def accept_receipt(ctx: ExecutionContext, service: str, token: str) -> dict:
         if workflow is None:
             raise ApiError("VERIFIER_MISMATCH")
         branch = tx.operation(consent.operation_ref, lock=True)
+        desk_refusal = (
+            receipt.verification_method == "assisted_manual"
+            and receipt.result == "REJECTED"
+        )
+        # Only a refusal writes the grant; locked before the consent, as elsewhere.
+        delegation = next(
+            (
+                tx.grant(g.id, lock=True)
+                for g in tx.grants(consent.operation_ref)
+                if desk_refusal
+                and g.grant_type == "WORKFLOW_DELEGATION"
+                and g.state == "ACTIVE"
+            ),
+            None,
+        )
         consent = tx.consent(consent.id, lock=True)
         verification = tx.verification(verification.id, lock=True)
         if consent is None or verification is None:
@@ -225,7 +241,54 @@ def accept_receipt(ctx: ExecutionContext, service: str, token: str) -> dict:
                 move("branch", branch.state, "AWAITING_OPERATION_APPROVAL"),
             ):
                 raise ApiError("CONFLICT")
+        elif desk_refusal and delegation:
+            _end_desk_wait(ctx, tx, consent, delegation, verification.id)
     return {"receipt_ref": str(receipt.jti), "status": receipt.result}
+
+
+def _end_desk_wait(
+    ctx: ExecutionContext,
+    tx: ExecutionTransaction,
+    consent: ConsentRecord,
+    grant: GrantRecord,
+    verification_id: UUID,
+) -> None:
+    """Staff refused the ID, so nothing is left to wait for: the ends the desk
+    choice moved go back to the policy's times from issue, or to now if past."""
+    policy = ctx.policies[
+        (consent.service_id, consent.operation, consent.policy_version)
+    ]
+    grant_end = max(
+        ctx.now,
+        min(
+            grant.expires_at,
+            grant.issued_at + timedelta(seconds=policy.delegation.ttl_seconds),
+        ),
+    )
+    consent_end = max(
+        ctx.now,
+        min(
+            grant_end,
+            consent.expires_at,
+            consent.issued_at + timedelta(seconds=policy.consent.ttl_seconds),
+        ),
+    )
+    if grant_end == grant.expires_at and consent_end == consent.expires_at:
+        return
+    tx.set_ends(consent.id, consent_end, grant.id, grant_end)
+    tx.audit(
+        EventType.DESK_WAIT_ENDED,
+        References(
+            subject_ref=consent.subject_ref,
+            agent_ref=grant.agent_ref,
+            workflow_id=consent.workflow_id,
+            operation_ref=consent.operation_ref,
+            service_id=consent.service_id,
+            grant_id=grant.id,
+            consent_request_id=consent.id,
+            verification_request_id=verification_id,
+        ),
+    )
 
 
 def grant_view(grant: GrantRecord) -> GrantView:
@@ -345,6 +408,8 @@ def reserve(
         )
         if existing is not None:
             return existing
+        if tx.user_ended(branch.subject_ref, ctx.now):
+            raise ApiError("GRANT_REQUIRED")
         operation_grant = next(
             (
                 g
@@ -521,6 +586,7 @@ def apply_result(
                 service_result_ref=result.service_result_ref
                 if isinstance(result, Success)
                 else None,
+                pass_code=result.pass_code if isinstance(result, Success) else None,
             )
         )
         if state == "UNKNOWN":

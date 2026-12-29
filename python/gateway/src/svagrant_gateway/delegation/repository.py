@@ -10,7 +10,7 @@ from sqlalchemy import Engine, Select, and_, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
-from svagrant_gateway.audit import EventType, References, record
+from svagrant_gateway.audit import EventType, References, chain, record
 from svagrant_gateway.audit.activity import CATEGORY_EVENTS, Activity, utc
 from svagrant_gateway.audit.transactions import AuditTransaction
 from svagrant_gateway.db.models import (
@@ -23,6 +23,7 @@ from svagrant_gateway.db.models import (
     Participant,
     Service,
     User,
+    VerificationReceipt,
     Workflow,
     WorkflowOperation,
 )
@@ -49,6 +50,14 @@ def newest_first(
 
 class Transaction(AuditTransaction, Protocol):
     def user_exists(self, ref: UUID) -> bool: ...
+    def user_ended(self, ref: UUID, now: datetime) -> bool:
+        """A practice copy whose day is over."""
+        ...
+
+    def verified_end(self, operation_ref: UUID) -> datetime | None:
+        """Until when the newest good receipt of a branch, and its consent, last."""
+        ...
+
     def workflow(
         self, workflow_id: UUID, *, lock: bool = False
     ) -> WorkflowRecord | None: ...
@@ -73,6 +82,11 @@ class Transaction(AuditTransaction, Protocol):
         ...
 
     def participant_refs(self, workflow_id: UUID) -> frozenset[UUID]: ...
+    def audit_rows(self, workflow_id: UUID) -> list[dict]: ...
+    def desk_tickets(self, operation_refs: list[UUID]) -> dict[UUID, str | None]:
+        """The ticket of each branch's newest consent."""
+        ...
+
     def grant(self, grant_id: UUID, *, lock: bool = False) -> GrantRecord | None: ...
     def open_grants(self, workflow_id: UUID, operation: str) -> list[GrantRecord]: ...
     def add_workflow(
@@ -115,6 +129,14 @@ class SqlTransaction:
     def audit(self, event_type: EventType, refs: References) -> None:
         service_ref = self._service_ref(refs.service_id) if refs.service_id else None
         record(self.db, event_type, **refs.database_refs(service_ref))
+
+    def audit_rows(self, workflow_id: UUID) -> list[dict]:
+        rows = self.db.scalars(
+            select(AuditEvent)
+            .where(AuditEvent.workflow_id == workflow_id)
+            .order_by(AuditEvent.chain_seq)
+        )
+        return [chain.public_row(row) for row in rows]
 
     def activity(
         self,
@@ -223,6 +245,28 @@ class SqlTransaction:
             is not None
         )
 
+    def user_ended(self, ref: UUID, now: datetime) -> bool:
+        return (
+            self.db.scalar(
+                select(User.id).where(User.id == ref, User.guest_expires_at <= now)
+            )
+            is not None
+        )
+
+    def verified_end(self, operation_ref: UUID) -> datetime | None:
+        rows = self.db.execute(
+            select(VerificationReceipt.expires_at, ConsentRequest.expires_at)
+            .join(
+                ConsentRequest,
+                VerificationReceipt.consent_request_id == ConsentRequest.id,
+            )
+            .where(
+                ConsentRequest.operation_ref == operation_ref,
+                VerificationReceipt.result == "VERIFIED",
+            )
+        )
+        return max((min(receipt, consent) for receipt, consent in rows), default=None)
+
     def workflow(
         self, workflow_id: UUID, *, lock: bool = False
     ) -> WorkflowRecord | None:
@@ -260,7 +304,12 @@ class SqlTransaction:
             select(WorkflowOperation, Participant.participant_role)
             .join(Participant, WorkflowOperation.participant_id == Participant.id)
             .where(WorkflowOperation.workflow_id.in_(workflow_ids))
-            .order_by(WorkflowOperation.created_at, WorkflowOperation.id)
+            # Live branches first, so a lookup by operation name picks the live one.
+            .order_by(
+                WorkflowOperation.state == "CANCELLED",
+                WorkflowOperation.created_at,
+                WorkflowOperation.id,
+            )
         ).all()
         return [
             OperationRecord(
@@ -277,6 +326,14 @@ class SqlTransaction:
             )
             for row, role in rows
         ]
+
+    def desk_tickets(self, operation_refs: list[UUID]) -> dict[UUID, str | None]:
+        rows = self.db.execute(
+            select(ConsentRequest.operation_ref, ConsentRequest.desk_ticket)
+            .where(ConsentRequest.operation_ref.in_(operation_refs))
+            .order_by(ConsentRequest.issued_at, ConsentRequest.id)
+        )
+        return {operation_ref: ticket for operation_ref, ticket in rows}
 
     def participant_refs(self, workflow_id: UUID) -> frozenset[UUID]:
         return frozenset(
@@ -388,18 +445,19 @@ class SqlTransaction:
         self.db.flush()
 
     def add_branch(self, operation: OperationRecord) -> None:
-        """A participant and its planned branch in an existing workflow."""
+        """A planned branch in an existing workflow, with its participant if new."""
         service_ref = self._service_ref(operation.service_id)
-        self.db.add(
-            Participant(
-                id=operation.participant_id,
-                workflow_id=operation.workflow_id,
-                subject_ref=operation.subject_ref,
-                participant_role=operation.participant_role,
-                state="ACTIVE",
+        if self.db.get(Participant, operation.participant_id) is None:
+            self.db.add(
+                Participant(
+                    id=operation.participant_id,
+                    workflow_id=operation.workflow_id,
+                    subject_ref=operation.subject_ref,
+                    participant_role=operation.participant_role,
+                    state="ACTIVE",
+                )
             )
-        )
-        self.db.flush()
+            self.db.flush()
         self.db.add(
             WorkflowOperation(
                 id=operation.id,

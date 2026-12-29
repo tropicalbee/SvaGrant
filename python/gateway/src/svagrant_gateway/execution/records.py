@@ -25,6 +25,8 @@ class ExecutionRecord:
     state: str
     updated_at: datetime
     service_result_ref: UUID | None = None
+    # For the pass holder's own bookings only.
+    pass_code: str | None = None
 
 
 @dataclass(frozen=True)
@@ -39,6 +41,7 @@ class BookingRecord:
     service_result_ref: UUID | None
     created_at: datetime
     updated_at: datetime
+    pass_code: str | None = None
 
 
 @dataclass(frozen=True)

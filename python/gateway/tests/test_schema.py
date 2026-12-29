@@ -14,7 +14,6 @@ from sqlalchemy import (
     DateTime,
     Integer,
     String,
-    UniqueConstraint,
     Uuid,
 )
 
@@ -23,15 +22,12 @@ from svagrant_gateway.db.models import Base
 
 def test_AUTH_07_FIX_MINOR_operation_unique_in_model_and_migration():
     table = Base.metadata.tables["workflow_operations"]
-    constraints = [
-        tuple(c.columns.keys())
-        for c in table.constraints
-        if isinstance(c, UniqueConstraint)
-    ]
-    assert ("workflow_id", "operation") in constraints
+    (index,) = [i for i in table.indexes if i.unique]
+    assert tuple(index.columns.keys()) == ("workflow_id", "operation")
+    assert str(index.dialect_options["postgresql"]["where"]) == "state <> 'CANCELLED'"
     assert (
-        "ADD CONSTRAINT uq_workflow_operations_workflow_operation "
-        "UNIQUE (workflow_id, operation)"
+        "CREATE UNIQUE INDEX uq_workflow_operations_workflow_operation "
+        "ON workflow_operations (workflow_id, operation) WHERE state <> 'CANCELLED'"
     ) in offline_sql()
 
 
@@ -55,6 +51,8 @@ TABLES = {
     "operation_executions",
     "invitations",
     "audit_events",
+    "call_records",
+    "call_record_fields",
 }
 WORKFLOW = (
     "DRAFT",
@@ -128,6 +126,9 @@ FORBIDDEN = re.compile(
 ALLOWED_NAMES = {"token_sha256", "idempotency_key"}
 # Columns added to an existing table by a later migration (ADR-030).
 ALTERED = {
+    "users": {"guest_expires_at", "calendar_ref"},
+    "consent_requests": {"desk_ticket"},
+    "operation_executions": {"pass_code"},
     "citizen_sessions": {"reauthenticated_at"},
     "audit_events": {"chain_seq", "prev_sha256", "row_sha256"},
     "invitations": {"service_ref", "operation", "appointment_ref"},
