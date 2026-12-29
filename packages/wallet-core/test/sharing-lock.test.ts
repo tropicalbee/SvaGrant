@@ -190,14 +190,14 @@ describe("U6 sharing lock", () => {
     await issue();
     await store.lockSharing("meera");
     await store.unlock("meera", password);
-    expect(store.isSharingLocked("meera")).toBe(true);
+    expect(await store.isSharingLocked("meera")).toBe(true);
     await expect(store.unlockSharing("meera", otherPassword)).rejects.toThrow(
       "Unable to unlock sharing",
     );
-    expect(store.isSharingLocked("meera")).toBe(true);
+    expect(await store.isSharingLocked("meera")).toBe(true);
     await expectLocked(present());
     await store.unlockSharing("meera", password);
-    expect(store.isSharingLocked("meera")).toBe(false);
+    expect(await store.isSharingLocked("meera")).toBe(false);
     expect(await present()).toContain("~");
   });
 
@@ -205,10 +205,10 @@ describe("U6 sharing lock", () => {
     await store.lockSharing("meera");
     store.lock();
     await store.unlock("meera", password);
-    expect(store.isSharingLocked("meera")).toBe(true);
+    expect(await store.isSharingLocked("meera")).toBe(true);
     const fresh = await reopen();
     await fresh.unlock("meera", password);
-    expect(fresh.isSharingLocked("meera")).toBe(true);
+    expect(await fresh.isSharingLocked("meera")).toBe(true);
   });
 
   test("U6 sharing lock: locking is idempotent and keeps the key and salt", async () => {
@@ -256,7 +256,7 @@ describe("U6 sharing lock", () => {
     database.close();
     const fresh = await reopen();
     await fresh.unlock("meera", password);
-    expect(fresh.isSharingLocked("meera")).toBe(true);
+    expect(await fresh.isSharingLocked("meera")).toBe(true);
   });
 
   test("U6 sharing lock: only the locked profile refuses, and it stays locked after a switch", async () => {
@@ -267,9 +267,11 @@ describe("U6 sharing lock", () => {
     await issue();
     await store.lockSharing("meera");
     await store.unlock("tara", otherPassword);
-    expect(store.isSharingLocked("tara")).toBe(false);
+    expect(await store.isSharingLocked("tara")).toBe(false);
     expect(await present(store, "tara")).toContain("~");
-    expect(() => store.isSharingLocked("meera")).toThrow("Wallet locked");
+    await expect(store.isSharingLocked("meera")).rejects.toThrow(
+      "Wallet locked",
+    );
     await store.unlock("meera", password);
     await expectLocked(present());
   });
@@ -279,7 +281,7 @@ describe("U6 sharing lock", () => {
     await store.unlockSharing("meera", password);
     const fresh = await reopen();
     await fresh.unlock("meera", password);
-    expect(fresh.isSharingLocked("meera")).toBe(false);
+    expect(await fresh.isSharingLocked("meera")).toBe(false);
   });
 
   test("U6 sharing lock: lock() while unlockSharing is deriving its key changes nothing", async () => {
@@ -319,16 +321,135 @@ describe("U6 sharing lock", () => {
     }
     const fresh = await reopen();
     await fresh.unlock("meera", password);
-    expect(fresh.isSharingLocked("meera")).toBe(true);
+    expect(await fresh.isSharingLocked("meera")).toBe(true);
   });
 
   test("U6 sharing lock: sharing state needs the unlocked profile", async () => {
     store.lock();
-    expect(() => store.isSharingLocked("meera")).toThrow("Wallet locked");
+    await expect(store.isSharingLocked("meera")).rejects.toThrow(
+      "Wallet locked",
+    );
     await expect(store.lockSharing("meera")).rejects.toThrow("Wallet locked");
     await expect(store.unlockSharing("meera", password)).rejects.toThrow(
       "Wallet locked",
     );
+  });
+
+  async function secondTab(): Promise<WalletStore> {
+    const other = new WalletStore({ indexedDB: factory, databaseName });
+    await other.unlock("meera", password);
+    return other;
+  }
+
+  test("ISSUE-070: stopping sharing in one tab stops an already unlocked second tab", async () => {
+    await issue();
+    const other = await secondTab();
+    await store.lockSharing("meera");
+    const list = vi.spyOn(other, "listCredentials");
+    const signature = vi.spyOn(crypto.subtle, "sign");
+    await expectLocked(present(other));
+    await expectLocked(
+      other.sign("meera", new TextEncoder().encode("TEST_PRIV_SHARING_DATA")),
+    );
+    expect(await other.isSharingLocked("meera")).toBe(true);
+    expect(list).not.toHaveBeenCalled();
+    expect(signature).not.toHaveBeenCalled();
+    await other.close();
+  });
+
+  test("ISSUE-070: stop, start in another tab, then stop again in the first ends stopped", async () => {
+    const other = await secondTab();
+    await store.lockSharing("meera");
+    await other.unlockSharing("meera", password);
+    await store.lockSharing("meera");
+    await other.close();
+    const third = await secondTab();
+    expect(await third.isSharingLocked("meera")).toBe(true);
+    await third.close();
+  });
+
+  test.each(["gone", "unreadable"])(
+    "ISSUE-070: a stored profile that is %s signs and presents nothing",
+    async (damage) => {
+      await issue();
+      const record = await profileRecord();
+      const open = factory.open(databaseName, 1);
+      const database = await new Promise<IDBDatabase>((resolveOpen) => {
+        open.onsuccess = () => resolveOpen(open.result);
+      });
+      await new Promise<void>((done) => {
+        const transaction = database.transaction("profiles", "readwrite");
+        const profiles = transaction.objectStore("profiles");
+        if (damage === "gone") profiles.delete("meera");
+        else
+          profiles.put({
+            ...record,
+            privateKey: {
+              iv: record.privateKey.iv,
+              ciphertext: new ArrayBuffer(48),
+            },
+          });
+        transaction.oncomplete = () => done();
+      });
+      database.close();
+      const signature = vi.spyOn(crypto.subtle, "sign");
+      const data = new TextEncoder().encode("TEST_PRIV_SHARING_DATA");
+      for (const refused of [store.sign("meera", data), present()])
+        await expect(refused).rejects.toThrow(/^Unable to read sharing state$/);
+      expect(signature).not.toHaveBeenCalled();
+    },
+  );
+
+  test("ISSUE-070: lock() while the stored flag is being read signs nothing", async () => {
+    const realDecrypt = crypto.subtle.decrypt.bind(crypto.subtle);
+    let release!: () => void;
+    const gate = new Promise<void>((open) => {
+      release = open;
+    });
+    let readStarted!: () => void;
+    const started = new Promise<void>((entered) => {
+      readStarted = entered;
+    });
+    vi.spyOn(crypto.subtle, "decrypt").mockImplementation(async (...args) => {
+      readStarted();
+      await gate;
+      return realDecrypt(...args);
+    });
+    const signature = vi.spyOn(crypto.subtle, "sign");
+    const outcome = store
+      .sign("meera", new TextEncoder().encode("TEST_PRIV_SHARING_DATA"))
+      .then(
+        () => "signed",
+        (error: unknown) => (error as Error).message,
+      );
+    // Without a stored read there is no decrypt: do not hang on it.
+    await Promise.race([started, outcome]);
+    store.lock();
+    release();
+    expect(await outcome).toBe("Wallet locked");
+    expect(signature).not.toHaveBeenCalled();
+  });
+
+  test("ISSUE-070: the bytes signed are the ones passed in, not a later change", async () => {
+    const data = new TextEncoder().encode("TEST_PRIV_SHARING_DATA");
+    const original = data.slice();
+    const pending = store.sign("meera", data);
+    data.fill(0);
+    const key = await crypto.subtle.importKey(
+      "jwk",
+      (await profileRecord()).publicJwk,
+      { name: "ECDSA", namedCurve: "P-256" },
+      false,
+      ["verify"],
+    );
+    expect(
+      await crypto.subtle.verify(
+        { name: "ECDSA", hash: "SHA-256" },
+        key,
+        await pending,
+        original,
+      ),
+    ).toBe(true);
   });
 
   test("U6 sharing lock: errors carry no profile, claim, audience or nonce", async () => {
@@ -396,7 +517,7 @@ describe("U6 sharing lock", () => {
     });
     database.close();
     await store.unlock("legacy", otherPassword);
-    expect(store.isSharingLocked("legacy")).toBe(false);
+    expect(await store.isSharingLocked("legacy")).toBe(false);
     await issue(store, "legacy");
     expect(await present(store, "legacy")).toContain("~");
     await store.lockSharing("legacy");

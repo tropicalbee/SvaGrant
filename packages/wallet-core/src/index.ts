@@ -35,7 +35,6 @@ interface ActiveProfile {
   encryptionKey: CryptoKey;
   signingKey: CryptoKey;
   publicJwk: JsonWebKey;
-  sharingLocked: boolean;
 }
 
 interface OpenedProfile {
@@ -254,8 +253,10 @@ export class WalletStore {
     const epoch = this.epoch;
     try {
       const profile = await this.loadProfile(profileId);
-      const { encryptionKey, privateJwk, sharingLocked } =
-        await this.openProfile(profile, password);
+      const { encryptionKey, privateJwk } = await this.openProfile(
+        profile,
+        password,
+      );
       const signingKey = await crypto.subtle.importKey(
         "jwk",
         privateJwk,
@@ -274,7 +275,6 @@ export class WalletStore {
           x: privateJwk.x,
           y: privateJwk.y,
         },
-        sharingLocked,
       };
     } catch {
       if (this.epoch === epoch) this.lock();
@@ -378,24 +378,19 @@ export class WalletStore {
       () => this.ensureCurrent(session, epoch),
     );
     this.ensureCurrent(session, epoch);
-    session.sharingLocked = locked;
   }
 
   async lockSharing(profileId: string): Promise<void> {
     const session = this.requireActive(profileId);
     const epoch = this.epoch;
     try {
-      if (session.sharingLocked) return;
       const profile = await this.loadProfile(profileId);
       const { privateJwk, sharingLocked } = await this.readPayload(
         profile,
         session.encryptionKey,
       );
       this.ensureCurrent(session, epoch);
-      if (sharingLocked) {
-        session.sharingLocked = true;
-        return;
-      }
+      if (sharingLocked) return;
       await this.writeSharingLocked(
         session,
         epoch,
@@ -420,10 +415,7 @@ export class WalletStore {
       const { encryptionKey, privateJwk, sharingLocked } =
         await this.openProfile(profile, password);
       this.ensureCurrent(session, epoch);
-      if (!sharingLocked) {
-        session.sharingLocked = false;
-        return;
-      }
+      if (!sharingLocked) return;
       await this.writeSharingLocked(
         session,
         epoch,
@@ -438,8 +430,23 @@ export class WalletStore {
     }
   }
 
-  isSharingLocked(profileId: string): boolean {
-    return this.requireActive(profileId).sharingLocked;
+  // Read from storage every time: another tab may have stopped sharing since
+  // this one unlocked. A record that cannot be read allows nothing.
+  async isSharingLocked(profileId: string): Promise<boolean> {
+    const session = this.requireActive(profileId);
+    const epoch = this.epoch;
+    try {
+      const profile = await this.loadProfile(profileId);
+      const { sharingLocked } = await this.readPayload(
+        profile,
+        session.encryptionKey,
+      );
+      this.ensureCurrent(session, epoch);
+      return sharingLocked;
+    } catch {
+      this.ensureCurrent(session, epoch);
+      throw new Error("Unable to read sharing state");
+    }
   }
 
   lock(): void {
@@ -519,13 +526,17 @@ export class WalletStore {
     data: Uint8Array<ArrayBuffer>,
   ): Promise<ArrayBuffer> {
     const session = this.requireActive(profileId);
-    if (session.sharingLocked) throw new SharingLockedError();
     const epoch = this.epoch;
+    // Copied before the first wait, so the caller cannot change what is signed.
+    const bytes = new Uint8Array(data);
+    const stopped = await this.isSharingLocked(profileId);
+    this.ensureCurrent(session, epoch);
+    if (stopped) throw new SharingLockedError();
     try {
       const signature = await crypto.subtle.sign(
         { name: "ECDSA", hash: "SHA-256" },
         session.signingKey,
-        data,
+        bytes,
       );
       this.ensureCurrent(session, epoch);
       return signature;

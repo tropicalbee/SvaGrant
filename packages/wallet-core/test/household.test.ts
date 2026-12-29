@@ -52,8 +52,10 @@ function settle(promise: Promise<unknown>): Promise<Error | undefined> {
     (caught: unknown) => caught as Error,
   );
 }
-function expectWalletLocked(profileId: string) {
-  expect(() => store.isSharingLocked(profileId)).toThrow("Wallet locked");
+async function expectWalletLocked(profileId: string) {
+  await expect(store.isSharingLocked(profileId)).rejects.toThrow(
+    "Wallet locked",
+  );
 }
 
 describe("U4 household", () => {
@@ -130,16 +132,16 @@ describe("CONS-05 wallet side", () => {
     async () => {
       await create("a", "b");
       await store.unlock("a", passwordFor("a"));
-      store.isSharingLocked("a");
+      await store.isSharingLocked("a");
       await expect(store.unlock("b", passwordFor("a"))).rejects.toThrow(
         "Unable to unlock wallet",
       );
-      expectWalletLocked("a");
-      expectWalletLocked("b");
+      await expectWalletLocked("a");
+      await expectWalletLocked("b");
       await store.unlock("a", passwordFor("a"));
       await store.unlock("b", passwordFor("b"));
-      expectWalletLocked("a");
-      expect(store.isSharingLocked("b")).toBe(false);
+      await expectWalletLocked("a");
+      expect(await store.isSharingLocked("b")).toBe(false);
     },
     slow,
   );
@@ -169,12 +171,12 @@ describe("CONS-05 wallet side", () => {
       await create("a");
       await store.unlock("a", passwordFor("a"));
       await store.createProfile("b", passwordFor("b"));
-      expectWalletLocked("a");
+      await expectWalletLocked("a");
       await store.unlock("a", passwordFor("a"));
       await expect(store.unlock("a", passwordFor("b"))).rejects.toThrow(
         "Unable to unlock wallet",
       );
-      expectWalletLocked("a");
+      await expectWalletLocked("a");
     },
     slow,
   );
@@ -235,7 +237,7 @@ describe("CONS-05 wallet side", () => {
       const error = await stale;
       expect(error).toBeInstanceOf(Error);
       expect(error?.message).toBe("Wallet locked");
-      expectWalletLocked("a");
+      await expectWalletLocked("a");
     },
     slow,
   );

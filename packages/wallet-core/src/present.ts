@@ -123,18 +123,20 @@ export async function buildPresentation(
   profileId: string,
   request: { approvedClaims: string[]; audience: string; nonce: string },
 ): Promise<string> {
+  // Copied before the first wait, so the caller cannot widen what was approved.
+  const audience = request?.audience;
+  const nonce = request?.nonce;
+  const approvedClaims = Array.isArray(request?.approvedClaims)
+    ? [...request.approvedClaims]
+    : [];
   return store.withUnlockedProfile(
     profileId,
     async (_publicJwk, ensureCurrent) => {
       // First, and outside the try below: the caller must see SHARING_LOCKED.
-      if (store.isSharingLocked(profileId)) throw new SharingLockedError();
+      if (await store.isSharingLocked(profileId))
+        throw new SharingLockedError();
       try {
-        const { audience, nonce } = request;
-        const approvedClaims = Array.isArray(request.approvedClaims)
-          ? [...request.approvedClaims]
-          : [];
         if (
-          !Array.isArray(approvedClaims) ||
           !approvedClaims.length ||
           approvedClaims.some(
             (claim) => typeof claim !== "string" || !claim.trim(),
