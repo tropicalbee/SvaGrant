@@ -26,6 +26,7 @@ test("ISS-AUTH-32_PRIV-01 setup emits complete private configuration without pri
     ["SVAGRANT_WALLET_SERVICE_TOKEN", "sgw_"],
     ["SVAGRANT_HOSPITAL_SERVICE_TOKEN", "sgs_"],
     ["SVAGRANT_GATEWAY_HOSPITAL_TOKEN", "sgg_"],
+    ["SVAGRANT_ATTENDANT_CHECK_TOKEN", "sgc_"],
   ]) {
     const token = env[name!]!;
     expect(new RegExp(`^${prefix}[A-Za-z0-9_-]{43}$`).test(token)).toBe(true);

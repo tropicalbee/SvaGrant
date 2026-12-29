@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
-import { readEnv } from "./setup.mts";
+import { readEnv, runnerUrl } from "./setup.mts";
 import { childEnvironment } from "./environment.mts";
 import { venvPython } from "./python-path.mts";
 
@@ -29,6 +29,8 @@ export function serviceDefinitions(root: string, env: NodeJS.ProcessEnv) {
           "--port",
           new URL(env.SVAGRANT_GATEWAY_URL!).port,
           "--no-access-log",
+          // The gateway reads the address header itself, from a named proxy only.
+          "--no-proxy-headers",
           "--log-level",
           "error",
         ],
@@ -79,6 +81,26 @@ export function bridgeDefinition(root: string, env: NodeJS.ProcessEnv) {
   };
 }
 
+export function runnerDefinition(root: string, env: NodeJS.ProcessEnv) {
+  return {
+    name: "agent-runner" as const,
+    url: env.SVAGRANT_RUNNER_URL!,
+    executable: process.execPath,
+    args: [".scratch/dev/build/services/agent-runner/src/server.js"],
+    options: {
+      cwd: root,
+      env: childEnvironment("agent-runner", env),
+      stdio: "ignore" as const,
+      windowsHide: true,
+    },
+  };
+}
+
+// A setup file from before these settings existed is left as it is.
+export function withDefaults(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return { SVAGRANT_RUNNER_URL: runnerUrl, SVAGRANT_GUESTS: "on", ...env };
+}
+
 async function main(): Promise<void> {
   const children: ChildProcess[] = [];
   let stopping = false;
@@ -108,13 +130,14 @@ async function main(): Promise<void> {
 
   try {
     const root = process.cwd();
-    const env = {
+    const env = withDefaults({
       ...process.env,
       ...(await readEnv(resolve(root, ".scratch/dev/dev.env"))),
-    };
+    });
     const definitions = [
       ...serviceDefinitions(root, env),
       bridgeDefinition(root, env),
+      runnerDefinition(root, env),
     ];
     for (const definition of definitions) {
       if (stopping) break;
@@ -184,7 +207,7 @@ async function main(): Promise<void> {
   } catch (error) {
     console.error(
       error instanceof Error &&
-        /^(issuer|gateway|wallet-auth|hospital|attendant|agent-bridge) did not become healthy$/.test(
+        /^(issuer|gateway|wallet-auth|hospital|attendant|agent-bridge|agent-runner) did not become healthy$/.test(
           error.message,
         )
         ? error.message

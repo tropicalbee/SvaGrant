@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { childEnvironment } from "../environment.mts";
-import { serviceDefinitions } from "../up.mts";
+import { runnerDefinition, serviceDefinitions, withDefaults } from "../up.mts";
 import { seedGateway } from "../seed.mts";
 
 const source = {
@@ -119,6 +119,14 @@ test("PRIV-01 real service spawn definitions carry filtered environments", () =>
   }
 });
 
+test("AUTH-05 the gateway reads no address header before its own check", () => {
+  const env = { ...source, SVAGRANT_GATEWAY_URL: "http://localhost:3000" };
+  const gateway = serviceDefinitions(process.cwd(), env).find(
+    (definition) => definition.name === "gateway",
+  );
+  expect(gateway?.args).toContain("--no-proxy-headers");
+});
+
 test("PRIV-01 actual seed spawn passes only gateway seed configuration", () => {
   const spawn = vi.fn<NonNullable<Parameters<typeof seedGateway>[3]>>(() => ({
     pid: 1,
@@ -152,4 +160,64 @@ test("PRIV-01 wallet and gateway environments exclude other domain credentials",
   expect(gateway.DATABASE_URL_GATEWAY).toBe("TEST_PRIVATE_gateway");
   expect("DATABASE_URL_HOSPITAL" in gateway).toBe(false);
   expect("SVAGRANT_MEERA_PASSWORD" in gateway).toBe(false);
+});
+
+test("H3-RUNS the runner gets the gateway's public key and the agent token, and no other secret", () => {
+  const env = withDefaults({
+    ...source,
+    SVAGRANT_GATEWAY_URL: "http://localhost:3000",
+    SVAGRANT_GATEWAY_PUBLIC_JWK_FILE: "public-key",
+    SVAGRANT_RATE_LIMITS: "off",
+  });
+  const runner = runnerDefinition(process.cwd(), env);
+  expect(runner.url).toBe("http://agent-runner.svagrant.localhost:3006");
+  expect(runner.options.env).toEqual({
+    PATH: "runtime-path",
+    SystemRoot: "runtime-root",
+    TEMP: "runtime-temp",
+    TMP: "runtime-tmp",
+    SVAGRANT_GATEWAY_URL: "http://localhost:3000",
+    SVAGRANT_AGENT_TOKEN: source.SVAGRANT_AGENT_TOKEN,
+    SVAGRANT_GATEWAY_PUBLIC_JWK_FILE: "public-key",
+    SVAGRANT_RUNNER_URL: runner.url,
+    SVAGRANT_RATE_LIMITS: "off",
+  });
+  expect(childEnvironment("wallet-auth", env).SVAGRANT_GUESTS).toBe("on");
+  expect(childEnvironment("hospital", env)).not.toHaveProperty(
+    "SVAGRANT_GUESTS",
+  );
+  expect(withDefaults({ SVAGRANT_GUESTS: "off" }).SVAGRANT_GUESTS).toBe("off");
+});
+
+test("H4-PASS the check token reaches only the hospital, and its hash only the attendant", () => {
+  const env = {
+    ...source,
+    SVAGRANT_ATTENDANT_CHECK_TOKEN: "TEST_PRIVATE_check_token",
+    SVAGRANT_ATTENDANT_CHECK_TOKEN_SHA256: "check-hash",
+  };
+  for (const service of [
+    "issuer",
+    "gateway",
+    "wallet-auth",
+    "hospital",
+    "attendant",
+    "agent-runner",
+    "agent",
+  ] as const) {
+    const child = childEnvironment(service, env);
+    expect("SVAGRANT_ATTENDANT_CHECK_TOKEN" in child).toBe(
+      service === "hospital",
+    );
+    expect("SVAGRANT_ATTENDANT_CHECK_TOKEN_SHA256" in child).toBe(
+      service === "attendant",
+    );
+  }
+});
+
+test("H3-LIMITS the gateway gets the same limit settings as the Node services", () => {
+  const limits = {
+    SVAGRANT_RATE_LIMITS: "off",
+    SVAGRANT_TRUSTED_PROXY: "192.0.2.1",
+  };
+  expect(childEnvironment("gateway", limits)).toEqual(limits);
 });

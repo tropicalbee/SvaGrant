@@ -40,6 +40,9 @@ beforeEach(async () => {
     repository: memory.repository,
     sourceKey,
     now: () => now,
+    // These tests drive the login backoff far past the per-address limit,
+    // which has its own tests.
+    rateLimit: false,
     logStream: new Writable({
       write(chunk: Buffer, _encoding, callback) {
         logs.push(chunk.toString());
@@ -863,4 +866,23 @@ test("CONS-05: seed refuses duplicate and non-demo profiles; request creation ne
   const account = await seedAccount(fresh.repository, "tara", passwords.tara);
   expect(account.profileId).toBe("tara");
   expect(account.passwordHash.includes(passwords.tara)).toBe(false);
+});
+
+test("H3-LIMITS reauth has its own limit of 10 a minute, apart from sign-in", async () => {
+  const limited = buildWalletAuthApp({
+    repository: memory.repository,
+    sourceKey,
+    now: () => now,
+  });
+  const send = (url: string, payload: object) =>
+    limited.inject({ method: "POST", url, payload });
+  const signIn = () =>
+    send("/v1/sessions", { profileId: "nobody", password: "x" });
+  const again = () => send("/v1/sessions/reauth", { password: "x" });
+  // A reload signs a practice copy in again, so this is not the desk's 5.
+  for (let i = 0; i < 10; i++) expect((await signIn()).statusCode).toBe(401);
+  expect((await signIn()).statusCode).toBe(429);
+  for (let i = 0; i < 10; i++) expect((await again()).statusCode).toBe(401);
+  expect((await again()).statusCode).toBe(429);
+  await limited.close();
 });

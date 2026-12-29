@@ -2,6 +2,7 @@ import type { Writable } from "node:stream";
 
 import Fastify from "fastify";
 
+import { limitRequests } from "../../../packages/service-kit/src/rate-limit.js";
 import { loadIssuerKey } from "./keys.js";
 import { registerIssuance } from "./issuance.js";
 import { StatusStore, registerStatus } from "./status.js";
@@ -16,6 +17,9 @@ export interface IssuerAppOptions {
   statusFile?: string;
   adminSecret?: string;
   offerSecret?: string;
+  // Per-address limits on the public routes; on unless switched off.
+  rateLimit?: boolean;
+  trustedProxy?: string;
 }
 
 export async function buildIssuerApp(options: IssuerAppOptions) {
@@ -33,6 +37,7 @@ export async function buildIssuerApp(options: IssuerAppOptions) {
     use: "sig",
   };
   const app = Fastify({
+    ...(options.trustedProxy ? { trustProxy: options.trustedProxy } : {}),
     ajv: {
       customOptions: {
         removeAdditional: false,
@@ -72,6 +77,11 @@ export async function buildIssuerApp(options: IssuerAppOptions) {
   app.setNotFoundHandler((_request, reply) =>
     reply.code(404).send({ error: "Not found" }),
   );
+  if (options.rateLimit !== false)
+    limitRequests(app, {
+      now: options.clock ?? (() => new Date()),
+      refuse: (reply) => reply.code(429).send({ error: "RATE_LIMITED" }),
+    });
   app.get(
     "/.well-known/jwks.json",
     {

@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+import { shortCode } from "../../../packages/service-kit/src/codes.js";
+
 import {
   ExpiredAuthorizationError,
   type ChallengeBinding,
@@ -17,6 +19,7 @@ export function memoryRepository() {
   const links = new Map<string, string>();
   const passes = new Map<string, PassRecord>();
   const operations = new Map<string, OperationRecord>();
+  const passTimes = new Map<string, Date>();
   const repository: Repository = {
     migrate: () => Promise.resolve(),
     saveBinding(binding) {
@@ -74,15 +77,24 @@ export function memoryRepository() {
           status: "ISSUED",
         };
         passes.set(input.idempotencyKey, pass);
+        const taken = new Set([...operations.values()].map((o) => o.passCode));
+        let passCode = shortCode();
+        while (taken.has(passCode)) passCode = shortCode();
+        passTimes.set(passCode, input.now());
         record = {
           idempotencyKey: input.idempotencyKey,
           status: "SUCCEEDED",
           code: null,
           serviceResultRef: pass.passRef,
+          passCode,
         };
       }
       operations.set(input.idempotencyKey, record);
       return structuredClone(record);
+    },
+    passIsLive(passCode, issuedAfter) {
+      const issued = passTimes.get(passCode);
+      return Promise.resolve(issued !== undefined && issued > issuedAfter);
     },
     findOperation(idempotencyKey) {
       return Promise.resolve(structuredClone(operations.get(idempotencyKey)));

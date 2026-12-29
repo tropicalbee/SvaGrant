@@ -155,3 +155,21 @@ test("H2-START unusable key, subject and issuer files are refused without naming
     expect(await refusal({ [name]: path }), `${name} ${index}`).toBe(message);
   }
 });
+
+test("H4-PASS the check token is kept as a hash, and anything else is refused", async () => {
+  expect(await loadConfig(env)).not.toHaveProperty("checkTokenSha256");
+  const hash = "b".repeat(64);
+  expect(
+    (
+      await loadConfig({
+        ...env,
+        SVAGRANT_ATTENDANT_CHECK_TOKEN_SHA256: hash,
+      })
+    ).checkTokenSha256,
+  ).toBe(hash);
+  expect(
+    await refusal({
+      SVAGRANT_ATTENDANT_CHECK_TOKEN_SHA256: "sgc_" + "A".repeat(43),
+    }),
+  ).toBe("Invalid attendant check token");
+});

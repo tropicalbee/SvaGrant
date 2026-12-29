@@ -6,6 +6,8 @@ import {
   sha256,
   type ChallengeIssuer,
 } from "../../../packages/service-kit/src/index.js";
+import { shortCode } from "../../../packages/service-kit/src/codes.js";
+import { limitRequests } from "../../../packages/service-kit/src/rate-limit.js";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Writable } from "node:stream";
 
@@ -13,12 +15,19 @@ import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 
 import type { HospitalConfig } from "./config.js";
 
-import type { InputBinding, PrivateIntent, Repository } from "./repository.js";
+import type {
+  ChallengeBinding,
+  InputBinding,
+  PrivateIntent,
+  Repository,
+} from "./repository.js";
 import {
   ExpiredAuthorizationError,
   InvalidIntentError,
   ReplayConflictError,
+  TicketTakenError,
 } from "./repository.js";
+import { registerStaffRoutes } from "./staff.js";
 
 import {
   createRequestIssuer,
@@ -27,6 +36,7 @@ import {
   requestObjectPlugin,
   type RequestStore,
 } from "./oid4vp.js";
+import { departments, sharedCalendar, upcomingSlots } from "./visits.js";
 
 export type { HospitalConfig } from "./config.js";
 
@@ -38,6 +48,9 @@ export interface HospitalAppOptions {
   fetchImpl?: typeof fetch;
   logStream?: Writable;
   requestStore?: RequestStore;
+  // Per-address limits on the public routes; on unless switched off.
+  rateLimit?: boolean;
+  trustedProxy?: string;
 }
 
 const operation = "book_appointment";
@@ -99,6 +112,12 @@ const messages: Record<string, string> = {
   STATE_MISMATCH: "Presentation state does not match.",
   GATEWAY_UNAVAILABLE: "Request service is unavailable.",
   STATUS_UNAVAILABLE: "Credential status is unavailable.",
+  RATE_LIMITED: "Too many requests.",
+  FORBIDDEN: "Not allowed.",
+  AUTHENTICATION_FAILED: "Sign-in failed.",
+  SESSION_ENDED: "The desk session ended.",
+  TICKET_ENDED: "The ticket has ended.",
+  PASS_CHECK_UNAVAILABLE: "The pass could not be checked.",
 };
 
 function fail(reply: FastifyReply, status: number, code: string) {
@@ -111,6 +130,7 @@ export function buildHospitalApp(options: HospitalAppOptions) {
   const expectedTokenHash = Buffer.from(config.gatewayTokenSha256, "hex");
   const requiredClaims = new Set(config.requiredClaims);
   const app = Fastify({
+    ...(options.trustedProxy ? { trustProxy: options.trustedProxy } : {}),
     bodyLimit: 8192,
     ajv: {
       customOptions: {
@@ -134,6 +154,19 @@ export function buildHospitalApp(options: HospitalAppOptions) {
     if (!Number.isFinite(value.getTime()))
       throw new Error("Invalid hospital clock");
     return new Date(value);
+  };
+  if (options.rateLimit !== false)
+    limitRequests(app, {
+      now: clock,
+      refuse: (reply) => fail(reply, 429, "RATE_LIMITED"),
+    });
+  // Listed times that have passed are gone; with none left, make our own.
+  const slotList = () => {
+    const now = clock();
+    const listed = config.slots.filter(
+      (slot) => Date.parse(slot) > now.getTime(),
+    );
+    return listed.length ? listed : upcomingSlots(now);
   };
   const requestStore = options.requestStore ?? new MemoryRequestStore();
   const requestIssuer = createRequestIssuer(config, requestStore, clock);
@@ -237,9 +270,23 @@ export function buildHospitalApp(options: HospitalAppOptions) {
     }
   }
 
-  app.post<{ Body: { workflow_id: string; operation: string } }>(
+  async function requireWrite(request: FastifyRequest, reply: FastifyReply) {
+    if (inputBindings.get(request)!.mode === "read")
+      return fail(reply, 403, "FORBIDDEN");
+    return undefined;
+  }
+
+  app.post<{
+    Body: {
+      workflow_id: string;
+      operation: string;
+      calendar_ref?: string;
+      mode?: "write" | "read";
+    };
+  }>(
     "/intents/inputs",
     {
+      config: { rateLimit: false },
       onRequest: requireGateway,
       schema: {
         querystring: emptyQuery,
@@ -250,6 +297,8 @@ export function buildHospitalApp(options: HospitalAppOptions) {
           properties: {
             workflow_id: uuidSchema,
             operation: { const: operation },
+            calendar_ref: uuidSchema,
+            mode: { enum: ["write", "read"] },
           },
         },
         response: {
@@ -277,6 +326,8 @@ export function buildHospitalApp(options: HospitalAppOptions) {
         workflowId: request.body.workflow_id,
         operation: request.body.operation,
         expiresAt,
+        calendarRef: request.body.calendar_ref ?? sharedCalendar,
+        mode: request.body.mode ?? "write",
       });
       reply.header("Cache-Control", "no-store");
       return { input_token: token, expires_at: expiresAt.toISOString() };
@@ -293,15 +344,73 @@ export function buildHospitalApp(options: HospitalAppOptions) {
           200: {
             type: "object",
             additionalProperties: false,
-            required: ["slots"],
-            properties: { slots: { type: "array", items: { type: "string" } } },
+            required: ["slots", "departments"],
+            properties: {
+              slots: { type: "array", items: { type: "string" } },
+              departments: {
+                type: "array",
+                items: {
+                  type: "object",
+                  additionalProperties: false,
+                  required: ["id", "name"],
+                  properties: {
+                    id: { type: "string" },
+                    name: { type: "string" },
+                  },
+                },
+              },
+            },
           },
         },
       },
     },
-    async (_request, reply) => {
+    async (request, reply) => {
       reply.header("Cache-Control", "no-store");
-      return { slots: await repository.availableSlots(config.slots) };
+      return {
+        slots: await repository.availableSlots(
+          slotList(),
+          inputBindings.get(request)!.calendarRef,
+        ),
+        departments,
+      };
+    },
+  );
+  app.get(
+    "/visits/current",
+    {
+      onRequest: requireInput,
+      schema: {
+        querystring: emptyQuery,
+        response: {
+          ...errors,
+          200: {
+            type: "object",
+            additionalProperties: false,
+            required: ["department", "slot", "status"],
+            properties: {
+              department: { type: "string" },
+              slot: { type: "string" },
+              status: { enum: ["ASKED", "BOOKED", "NOT_BOOKED"] },
+            },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const [visit] = await repository.visitFacts({
+        workflowId: inputBindings.get(request)!.workflowId,
+      });
+      if (!visit) return fail(reply, 404, "NOT_FOUND");
+      reply.header("Cache-Control", "no-store");
+      return {
+        department: visit.department,
+        slot: visit.slot,
+        status: visit.booked
+          ? "BOOKED"
+          : visit.refused
+            ? "NOT_BOOKED"
+            : "ASKED",
+      };
     },
   );
   app.get(
@@ -325,7 +434,7 @@ export function buildHospitalApp(options: HospitalAppOptions) {
   app.post<{ Body: { department: string; slot: string; reason?: string } }>(
     "/intents",
     {
-      onRequest: requireInput,
+      onRequest: [requireInput, requireWrite],
       schema: {
         querystring: emptyQuery,
         body: {
@@ -333,7 +442,7 @@ export function buildHospitalApp(options: HospitalAppOptions) {
           additionalProperties: false,
           required: ["department", "slot"],
           properties: {
-            department: { type: "string", minLength: 1, maxLength: 64 },
+            department: { enum: departments.map(({ id }) => id) },
             slot: { type: "string", minLength: 1, maxLength: 128 },
             reason: { type: "string", maxLength: 256 },
           },
@@ -342,18 +451,19 @@ export function buildHospitalApp(options: HospitalAppOptions) {
       },
     },
     async (request, reply) => {
-      if (!config.slots.includes(request.body.slot))
+      if (!slotList().includes(request.body.slot))
         return fail(reply, 422, "VALIDATION_ERROR");
-      const workflowId = inputBindings.get(request)!.workflowId;
+      const { workflowId, calendarRef } = inputBindings.get(request)!;
       // Contending submissions retry pending syncs, without editing immutable rows.
       for (let attempt = 0; attempt < 3; attempt++) {
         const pending = await repository.latestIntent(workflowId, false);
         if (pending && !pending.syncedAt && !(await syncIntent(pending)))
           return fail(reply, 502, "INTENT_SYNC_FAILED");
-        const written = await repository.saveIntent(workflowId, {
-          ...request.body,
-          reason: request.body.reason ?? null,
-        });
+        const written = await repository.saveIntent(
+          workflowId,
+          { ...request.body, reason: request.body.reason ?? null },
+          calendarRef,
+        );
         if (
           written.status === "CONFLICT" ||
           written.status === "SLOT_UNAVAILABLE"
@@ -385,6 +495,7 @@ export function buildHospitalApp(options: HospitalAppOptions) {
   }>(
     "/verifications/challenges",
     {
+      config: { rateLimit: false },
       onRequest: requireGateway,
       bodyLimit: 4096,
       schema: {
@@ -401,6 +512,7 @@ export function buildHospitalApp(options: HospitalAppOptions) {
               request_uri: { type: "string" },
               openid4vp_uri: { type: "string" },
               state: { type: "string", pattern: "^[A-Za-z0-9_-]{43}$" },
+              ticket: { type: "string" },
             },
           },
         },
@@ -455,13 +567,19 @@ export function buildHospitalApp(options: HospitalAppOptions) {
       if (notAfter && !(notAfter > clock()))
         return fail(reply, 422, "VALIDATION_ERROR");
       const challengeRef = body.challenge_ref;
-      const issued = await challenges.issue(challengeRef, notAfter);
+      // A ticket waits for a person at the desk, up to the consent's end.
+      const assisted = body.verification_method === "assisted_manual";
+      const issued = await challenges.issue(
+        challengeRef,
+        notAfter,
+        assisted && notAfter ? 86_400 : undefined,
+      );
       const cross = body.cross_device
         ? await requestIssuer.issue(issued.nonce, issued.expiresAt)
         : undefined;
       if (body.cross_device && !cross)
         return fail(reply, 503, "GATEWAY_UNAVAILABLE");
-      const saved = await repository.saveBinding({
+      const binding: ChallengeBinding = {
         challengeRef,
         nonceSha256: sha256(issued.nonce),
         consentRequestId: body.consent_request_id,
@@ -472,7 +590,31 @@ export function buildHospitalApp(options: HospitalAppOptions) {
         requiredClaims: [...config.requiredClaims],
         verificationMethod: body.verification_method ?? "sd_jwt_demo",
         ...(cross ? { stateSha256: cross.stateSha256 } : {}),
-      });
+      };
+      let ticket: string | undefined;
+      let saved: boolean;
+      if (!assisted) saved = await repository.saveBinding(binding);
+      else {
+        const calendar = await repository.calendarOf(body.workflow_id);
+        const used = new Set(
+          (await repository.samples(calendar)).map((sample) => sample.ticket),
+        );
+        for (let attempt = 0; ; attempt++) {
+          ticket = shortCode();
+          if (used.has(ticket)) continue;
+          try {
+            saved = await repository.saveBinding({
+              ...binding,
+              ticket,
+              ticketExpiresAt: issued.expiresAt,
+            });
+            break;
+          } catch (error) {
+            if (!(error instanceof TicketTakenError) || attempt >= 9)
+              throw error;
+          }
+        }
+      }
       if (!saved) {
         if (cross) requestStore.remove(cross.requestId);
         return fail(reply, 409, "NONCE_REPLAY");
@@ -488,6 +630,7 @@ export function buildHospitalApp(options: HospitalAppOptions) {
               state: cross.state,
             }
           : {}),
+        ...(ticket ? { ticket } : {}),
       };
     },
   );
@@ -561,6 +704,85 @@ export function buildHospitalApp(options: HospitalAppOptions) {
     },
   );
 
+  // One completion for the officer route and the desk. No identity claim is
+  // entered: the receipt says only that a person completed the request.
+  async function completeAssisted(
+    binding: ChallengeBinding,
+    outcome: "VERIFIED" | "REJECTED",
+  ) {
+    const now = clock();
+    const consumed = await challenges.consumeHash(
+      config.verifierId,
+      binding.nonceSha256,
+      now,
+    );
+    if (!consumed.ok || consumed.requestRef !== binding.challengeRef)
+      return "CONFLICT";
+    await repository.markBindingConsumed(binding.challengeRef);
+    const serviceSubjectRef = randomUUID();
+    const { receiptRef, token } = await signReceipt(
+      config.receiptJwk,
+      {
+        serviceId: config.serviceId,
+        workflowId: binding.workflowId,
+        consentRequestId: binding.consentRequestId,
+        verificationRequestId: binding.verificationRequestId,
+        challengeRef: binding.challengeRef,
+        operation: binding.operation,
+        serviceSubjectRef,
+        policyVersion: binding.policyVersion,
+        result: outcome,
+        verificationMethod: "assisted_manual",
+      },
+      now,
+    );
+    await repository.recordReceipt({
+      receiptRef,
+      serviceSubjectRef,
+      workflowId: binding.workflowId,
+      operation: binding.operation,
+      result: outcome,
+      verificationMethod: "assisted_manual",
+    });
+    if (!(await deliverReceipt(token, config, fetchImpl)))
+      return "RECEIPT_DELIVERY_FAILED";
+    return "OK";
+  }
+  // undefined: the attendant gave no usable answer.
+  async function checkPass(passCode: string): Promise<boolean | undefined> {
+    if (!config.passCheck) return undefined;
+    try {
+      const response = await fetchImpl(
+        new URL("/passes/check", config.passCheck.url),
+        {
+          method: "POST",
+          redirect: "error",
+          credentials: "omit",
+          headers: {
+            authorization: `Bearer ${config.passCheck.token}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ pass_code: passCode }),
+          signal: AbortSignal.timeout(10000),
+        },
+      );
+      if (!response.ok) return undefined;
+      const { valid } = (await response.json()) as { valid?: unknown };
+      return typeof valid === "boolean" ? valid : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  registerStaffRoutes(app, {
+    checkPass,
+    repository,
+    clock,
+    sourceKey: config.subjectKey,
+    requireGateway,
+    complete: completeAssisted,
+    fail,
+  });
+
   // Assisted manual registration (ADR-034). The officer route is registered only
   // when an officer secret is configured, and no citizen, agent or gateway token
   // matches it. It enters no identity claim anywhere: the receipt says only that
@@ -584,6 +806,7 @@ export function buildHospitalApp(options: HospitalAppOptions) {
     }>(
       "/officer/registrations/complete",
       {
+        config: { rateLimit: false },
         onRequest: requireOfficer,
         bodyLimit: 1024,
         schema: {
@@ -617,41 +840,9 @@ export function buildHospitalApp(options: HospitalAppOptions) {
         const binding = await repository.findBinding(challengeRef);
         if (!binding || binding.verificationMethod !== "assisted_manual")
           return fail(reply, 404, "NOT_FOUND");
-        const now = clock();
-        const consumed = await challenges.consumeHash(
-          config.verifierId,
-          binding.nonceSha256,
-          now,
-        );
-        if (!consumed.ok || consumed.requestRef !== binding.challengeRef)
-          return fail(reply, 409, "CONFLICT");
-        await repository.markBindingConsumed(binding.challengeRef);
-        const serviceSubjectRef = randomUUID();
-        const { receiptRef, token } = await signReceipt(
-          config.receiptJwk,
-          {
-            serviceId: config.serviceId,
-            workflowId: binding.workflowId,
-            consentRequestId: binding.consentRequestId,
-            verificationRequestId: binding.verificationRequestId,
-            challengeRef: binding.challengeRef,
-            operation: binding.operation,
-            serviceSubjectRef,
-            policyVersion: binding.policyVersion,
-            result: outcome,
-            verificationMethod: "assisted_manual",
-          },
-          now,
-        );
-        await repository.recordReceipt({
-          receiptRef,
-          serviceSubjectRef,
-          workflowId: binding.workflowId,
-          operation: binding.operation,
-          result: outcome,
-        });
-        if (!(await deliverReceipt(token, config, fetchImpl)))
-          return fail(reply, 502, "RECEIPT_DELIVERY_FAILED");
+        const done = await completeAssisted(binding, outcome);
+        if (done === "CONFLICT") return fail(reply, 409, done);
+        if (done !== "OK") return fail(reply, 502, done);
         return {
           result: outcome,
           verification_method: "assisted_manual" as const,
@@ -664,6 +855,7 @@ export function buildHospitalApp(options: HospitalAppOptions) {
   app.post<{ Body: { authorization: string } }>(
     "/operations/execute",
     {
+      config: { rateLimit: false },
       onRequest: requireGateway,
       schema: {
         response: {
@@ -772,6 +964,7 @@ export function buildHospitalApp(options: HospitalAppOptions) {
   app.get<{ Querystring: { idempotency_key: string } }>(
     "/operations/status",
     {
+      config: { rateLimit: false },
       onRequest: requireGateway,
       schema: {
         response: {

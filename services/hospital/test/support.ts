@@ -160,9 +160,9 @@ export function memoryChallenges(clock: () => Date = () => now) {
     isConsumed(nonce: string) {
       return rows.get(sha256(nonce))?.used === true;
     },
-    issue(requestRef: string, notAfter?: Date) {
+    issue(requestRef: string, notAfter?: Date, maxSeconds = 300) {
       const nonce = randomBytes(32).toString("base64url");
-      const limit = clock().getTime() + 300000;
+      const limit = clock().getTime() + maxSeconds * 1000;
       const expiresAt = new Date(Math.min(limit, notAfter?.getTime() ?? limit));
       rows.set(sha256(nonce), {
         ref: requestRef,
@@ -210,7 +210,9 @@ export async function makeHarness(
     slots?: string[];
     issuer?: Credential;
     officer?: boolean;
+    passCheck?: boolean;
     now?: () => Date;
+    rateLimit?: boolean;
   } = {},
 ) {
   const memory = memoryRepository();
@@ -221,6 +223,7 @@ export async function makeHarness(
   const token = `sgg_${randomBytes(32).toString("base64url")}`;
   const serviceToken = `sgs_${randomBytes(32).toString("base64url")}`;
   const officerToken = `sgo_${randomBytes(32).toString("base64url")}`;
+  const checkToken = `sgc_${randomBytes(32).toString("base64url")}`;
   const sent: { url: string; init: RequestInit }[] = [];
   const logs: string[] = [];
   let gatewayStatus = 201;
@@ -253,6 +256,14 @@ export async function makeHarness(
     ...(options.officer === false
       ? {}
       : { officerTokenSha256: sha256(officerToken) }),
+    ...(options.passCheck === false
+      ? {}
+      : {
+          passCheck: {
+            url: "http://attendant.svagrant.localhost",
+            token: checkToken,
+          },
+        }),
     slots: options.slots ?? slots,
   };
   const app = buildHospitalApp({
@@ -260,6 +271,7 @@ export async function makeHarness(
     repository,
     challenges,
     now: options.now ?? (() => now),
+    rateLimit: options.rateLimit ?? true,
     fetchImpl: (url, init) => {
       const requested =
         typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
@@ -345,7 +357,7 @@ export async function makeHarness(
     };
     await repository.recordReceipt(receipt);
     const seeded = await repository.saveIntent(receipt.workflowId, {
-      department: "TEST_PRIVATE_DEPARTMENT_SEED",
+      department: "general",
       slot: config.slots[0]!,
       reason: null,
     });
@@ -433,6 +445,7 @@ export async function makeHarness(
     token,
     serviceToken,
     officerToken,
+    checkToken,
     officerComplete,
     bearer,
     gatewayKey,

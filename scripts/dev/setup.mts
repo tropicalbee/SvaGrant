@@ -8,6 +8,7 @@ import { issuerIdentity, publicStatusUrl } from "./status-list.mts";
 import { venvPython } from "./python-path.mts";
 
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+export const runnerUrl = "http://agent-runner.svagrant.localhost:3006";
 export const digest = (value: string): string =>
   createHash("sha256").update(value).digest("hex");
 
@@ -91,6 +92,12 @@ export async function setup(
       `SVAGRANT_${service}_GATEWAY_TOKEN_SHA256`,
     );
   }
+  // The hospital desk asks the attendant about a pass with a token of its own.
+  token(
+    "SVAGRANT_ATTENDANT_CHECK_TOKEN",
+    "sgc_",
+    "SVAGRANT_ATTENDANT_CHECK_TOKEN_SHA256",
+  );
   env.POSTGRES_PASSWORD = randomBytes(24).toString("base64url");
   env.SVAGRANT_DB_PORT = "5432";
   for (const domain of [
@@ -251,6 +258,7 @@ export async function setup(
   env.SVAGRANT_HOSPITAL_REQUEST_TTL_SECONDS = "300";
   env.SVAGRANT_ATTENDANT_URL = "http://attendant.svagrant.localhost:3004";
   env.SVAGRANT_DEMO_AGENT_URL = "http://agent.svagrant.localhost:3005";
+  env.SVAGRANT_RUNNER_URL = runnerUrl;
   env.SVAGRANT_WALLET_GATEWAY_URL = env.SVAGRANT_GATEWAY_URL;
   env.SVAGRANT_HOSPITAL_GATEWAY_RECEIPT_URL = `${env.SVAGRANT_GATEWAY_URL}/api/v1/verifications/receipt`;
   env.SVAGRANT_ATTENDANT_GATEWAY_RECEIPT_URL =

@@ -1,5 +1,9 @@
+// Per-address limits, read by every service with public routes.
+const limits = ["SVAGRANT_TRUSTED_PROXY", "SVAGRANT_RATE_LIMITS"] as const;
+
 const settings = {
   issuer: [
+    ...limits,
     "SVAGRANT_ISSUER_KEY_DIRECTORY",
     "SVAGRANT_ISSUER_PROFILES_FILE",
     "SVAGRANT_ISSUER_URL",
@@ -7,6 +11,7 @@ const settings = {
     "SVAGRANT_ISSUER_STATUS_FILE",
   ],
   gateway: [
+    ...limits,
     "DATABASE_URL_GATEWAY",
     "SVAGRANT_REGISTRY_DIR",
     "SVAGRANT_AGENTS_DIR",
@@ -19,6 +24,9 @@ const settings = {
     "SVAGRANT_GATEWAY_SIGNING_JWK_FILE",
   ],
   "wallet-auth": [
+    ...limits,
+    "SVAGRANT_GUESTS",
+    "SVAGRANT_GUEST_LIMIT",
     "SVAGRANT_WALLET_SOURCE_KEY",
     "SVAGRANT_ISSUER_URL",
     "SVAGRANT_ISSUER_OFFER_SECRET",
@@ -29,6 +37,7 @@ const settings = {
     "SVAGRANT_WALLET_AUTH_URL",
   ],
   hospital: [
+    ...limits,
     "DATABASE_URL_HOSPITAL",
     "SVAGRANT_HOSPITAL_SERVICE_TOKEN",
     "SVAGRANT_HOSPITAL_GATEWAY_TOKEN_SHA256",
@@ -43,14 +52,18 @@ const settings = {
     "SVAGRANT_GATEWAY_PUBLIC_JWK_FILE",
     "SVAGRANT_HOSPITAL_URL",
     "SVAGRANT_HOSPITAL_PUBLIC_BASE_URL",
+    "SVAGRANT_ATTENDANT_CHECK_TOKEN",
+    "SVAGRANT_ATTENDANT_URL",
     "SVAGRANT_HOSPITAL_REQUEST_TTL_SECONDS",
     "SVAGRANT_HOSPITAL_STATUS_LISTS",
     "SVAGRANT_ISSUER_URL",
   ],
   attendant: [
+    ...limits,
     "DATABASE_URL_ATTENDANT",
     "SVAGRANT_ATTENDANT_SERVICE_TOKEN",
     "SVAGRANT_ATTENDANT_GATEWAY_TOKEN_SHA256",
+    "SVAGRANT_ATTENDANT_CHECK_TOKEN_SHA256",
     "SVAGRANT_ATTENDANT_POLICY_FILE",
     "SVAGRANT_ATTENDANT_RECEIPT_JWK_FILE",
     "SVAGRANT_ATTENDANT_SUBJECT_KEY_FILE",
@@ -64,6 +77,19 @@ const settings = {
     "SVAGRANT_GATEWAY_PUBLIC_JWK_FILE",
   ],
   "gateway-seed": ["DATABASE_URL_GATEWAY"],
+  "agent-runner": [
+    ...limits,
+    "SVAGRANT_GATEWAY_URL",
+    "SVAGRANT_AGENT_TOKEN",
+    "SVAGRANT_AGENT_PROVIDER",
+    "SVAGRANT_AGENT_PYTHON",
+    "SVAGRANT_AGENT_PYTHONPATH",
+    "SVAGRANT_GATEWAY_PUBLIC_JWK_FILE",
+    "SVAGRANT_RUNNER_URL",
+    "SVAGRANT_RUNNER_PORT",
+    "SVAGRANT_RUN_LIMIT",
+    "SVAGRANT_RUNS_PER_DAY",
+  ],
   "agent-bridge": [
     "SVAGRANT_DEMO_AGENT_URL",
     "SVAGRANT_GATEWAY_URL",
@@ -87,7 +113,9 @@ export function childEnvironment(
   const runtime = new Set(["PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP"]);
   // Model keys go only to the agent's side, and only when a model is selected.
   const model =
-    (service === "agent" || service === "agent-bridge") &&
+    (service === "agent" ||
+      service === "agent-bridge" ||
+      service === "agent-runner") &&
     source.SVAGRANT_AGENT_PROVIDER === "openai_compatible";
   return Object.fromEntries(
     Object.entries(source).filter(

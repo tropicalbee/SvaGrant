@@ -208,6 +208,19 @@ export function createGatewayClient(config: GatewayConfig) {
   }
 
   return {
+    // Repeatable. A practice person gets a gateway user that ends with them.
+    async register(accountRef: string, expiresAt: Date): Promise<void> {
+      const result = await call("POST", "/api/v1/wallet/accounts", {
+        account_ref: accountRef,
+        guest_expires_at: expiresAt.toISOString(),
+      });
+      if (
+        (result.status !== 200 && result.status !== 201) ||
+        !record(result.body) ||
+        result.body.status !== "READY"
+      )
+        throw new UpstreamError();
+    },
     async pending(accountRef: string): Promise<PendingPage> {
       const result = await call(
         "GET",

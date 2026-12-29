@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { Writable } from "node:stream";
 
 import Fastify, {
@@ -10,6 +10,15 @@ import Fastify, {
 import { SignJWT } from "jose";
 
 import {
+  createLoginGuard,
+  hashSource,
+  tokenHash,
+} from "../../../packages/service-kit/src/login.js";
+import {
+  createCounter,
+  limitRequests,
+} from "../../../packages/service-kit/src/rate-limit.js";
+import {
   loadSourceKey,
   type GatewayConfig,
   type IssuerConfig,
@@ -20,16 +29,14 @@ import {
   GatewayRefusal,
   UpstreamError,
 } from "./gateway.js";
+import { newGuest, personas, type GuestConfig } from "./guests.js";
 import { hashPassword, verifyPassword } from "./passwords.js";
 import { activeSession, freshReauth } from "./policy.js";
 import type { Repository } from "./repository.js";
 
 export type { GatewayConfig } from "./config.js";
 
-export const tokenHash = (token: string): string =>
-  createHash("sha256").update(token).digest("hex");
-const hashSource = (key: string, source: string): string =>
-  createHmac("sha256", key).update(source).digest("hex");
+export { tokenHash };
 const emptyObject = {
   type: "object",
   additionalProperties: false,
@@ -75,9 +82,7 @@ const string = { type: "string" };
 const structured = (url: string) =>
   /^\/v1\/(gateway-assertions|consents\/)/.test(url.split("?")[0]!);
 const password = { type: "string", minLength: 1, maxLength: 256 };
-// One process-local dummy hash uses the same parameters as real account hashes.
-// Admitted logins and reauthentications perform one real password check.
-const dummyPasswordHash = hashPassword("wallet-auth-timing-dummy");
+const guestLifetimeMs = 24 * 60 * 60 * 1000;
 
 function optionalEmptyBody(
   request: FastifyRequest,
@@ -129,13 +134,23 @@ export function buildWalletAuthApp(options: {
   logStream?: Writable;
   gateway?: GatewayConfig;
   issuer?: IssuerConfig;
+  // Practice copies; needs the gateway too.
+  guests?: GuestConfig;
+  // Per-address limits on the public routes; on unless switched off.
+  rateLimit?: boolean;
+  trustedProxy?: string;
 }) {
   const { repository } = options;
   const sourceKey = loadSourceKey({
     SVAGRANT_WALLET_SOURCE_KEY: options.sourceKey,
   });
-  const passwordChecks = new Map<string, true>();
+  // ADR-040. The lambda keeps the verifier replaceable through ./passwords.js.
+  const attempt = createLoginGuard(repository, (value, hash) =>
+    verifyPassword(value, hash),
+  );
+  const offers = createCounter(5, 60 * 60 * 1000);
   const app = Fastify({
+    ...(options.trustedProxy ? { trustProxy: options.trustedProxy } : {}),
     bodyLimit: 1024,
     ajv: {
       customOptions: {
@@ -166,6 +181,20 @@ export function buildWalletAuthApp(options: {
     );
     return match ? tokenHash(match[1]!) : undefined;
   }
+  // The account comes only from the bearer session, never from the request.
+  // GUEST_ENDED is told only to the holder of a real session.
+  async function liveSession(request: FastifyRequest) {
+    const hash = bearer(request);
+    const session = hash ? await repository.findSession(hash) : undefined;
+    const now = clock();
+    if (!activeSession(session, now)) return undefined;
+    const account = await repository.findAccountById(session.accountId);
+    if (!account) return undefined;
+    if (account.expiresAt && account.expiresAt <= now) return "GUEST_ENDED";
+    return { hash: hash!, session, account, now };
+  }
+  const ended = (reply: FastifyReply, code: string) =>
+    reply.code(401).send({ error: code });
   app.setErrorHandler((error, request, reply) => {
     const code =
       error instanceof Error && "statusCode" in error
@@ -186,10 +215,23 @@ export function buildWalletAuthApp(options: {
   app.setNotFoundHandler((_request, reply) =>
     reply.code(404).send({ error: "NOT_FOUND" }),
   );
+  if (options.rateLimit !== false)
+    limitRequests(app, {
+      now: clock,
+      refuse: (reply, request) => tooMany(reply, request.url),
+    });
+  function tooMany(reply: FastifyReply, url: string) {
+    return reply.code(429).send({
+      error: structured(url)
+        ? { code: "RATE_LIMITED", message: "Too many requests" }
+        : "RATE_LIMITED",
+    });
+  }
 
   app.post<{ Body: { profileId: string; password: string } }>(
     "/v1/sessions",
     {
+      config: { rateLimit: "session" },
       schema: {
         querystring: emptyObject,
         body: {
@@ -216,52 +258,35 @@ export function buildWalletAuthApp(options: {
       const now = clock();
       const account = await repository.findAccount(request.body.profileId);
       const sourceHash = hashSource(sourceKey, request.ip);
-      const pair = account ? `${account.id}:${sourceHash}` : undefined;
-      if (pair && passwordChecks.has(pair)) {
-        await repository.recordPairFailure(account!.id, sourceHash, now);
-        await verifyPassword(request.body.password, await dummyPasswordHash);
-        return reply.code(401).send({ error: "AUTHENTICATION_FAILED" });
-      }
-      if (pair) passwordChecks.set(pair, true);
-      try {
-        const sourceAllowed = account
-          ? await repository.sourceAllowed(account.id, sourceHash, now)
-          : false;
-        const locked = account?.lockedUntil ? account.lockedUntil > now : false;
-        const dummyHash = await dummyPasswordHash;
-        const passwordMatches = await verifyPassword(
-          request.body.password,
-          account && !locked && sourceAllowed
-            ? account.passwordHash
-            : dummyHash,
-        );
-        if (!account || locked || !sourceAllowed)
-          return reply.code(401).send({ error: "AUTHENTICATION_FAILED" });
-        if (!passwordMatches) {
-          await repository.recordFailure(account.id, sourceHash, now);
-          return reply.code(401).send({ error: "AUTHENTICATION_FAILED" });
-        }
-        const token = randomBytes(32).toString("base64url");
-        const session = await repository.createSession(
-          account.id,
-          tokenHash(token),
-          now,
-        );
-        if (!session)
-          return reply.code(401).send({ error: "AUTHENTICATION_FAILED" });
-        await repository.clearSource(account.id, sourceHash);
-        return reply
-          .code(201)
-          .send({ token, expiresAt: session.expiresAt.toISOString() });
-      } finally {
-        if (pair) passwordChecks.delete(pair);
-      }
+      const answer = await attempt(
+        account,
+        sourceHash,
+        request.body.password,
+        now,
+        async () => {
+          if (account!.expiresAt && account!.expiresAt <= now)
+            return "GUEST_ENDED" as const;
+          const token = randomBytes(32).toString("base64url");
+          const session = await repository.createSession(
+            account!.id,
+            tokenHash(token),
+            now,
+          );
+          if (!session) return undefined;
+          await repository.clearSource(account!.id, sourceHash);
+          return { token, expiresAt: session.expiresAt.toISOString() };
+        },
+      );
+      if (answer === "GUEST_ENDED") return ended(reply, answer);
+      if (!answer) return ended(reply, "AUTHENTICATION_FAILED");
+      return reply.code(201).send(answer);
     },
   );
 
   app.post<{ Body: { password: string } }>(
     "/v1/sessions/reauth",
     {
+      config: { rateLimit: "reauth" },
       schema: {
         querystring: emptyObject,
         body: {
@@ -274,45 +299,25 @@ export function buildWalletAuthApp(options: {
       },
     },
     async (request, reply) => {
-      const now = clock();
-      const hash = bearer(request);
-      const session = hash ? await repository.findSession(hash) : undefined;
-      if (!activeSession(session, now))
-        return reply.code(401).send({ error: "SESSION_INVALID" });
-      const account = await repository.findAccountById(session.accountId);
+      const context = await liveSession(request);
+      if (context === "GUEST_ENDED") return ended(reply, context);
+      if (!context) return ended(reply, "SESSION_INVALID");
+      const { hash, account, now } = context;
       const sourceHash = hashSource(sourceKey, request.ip);
-      const pair = account ? `${account.id}:${sourceHash}` : undefined;
-      if (pair && passwordChecks.has(pair)) {
-        await repository.recordPairFailure(account!.id, sourceHash, now);
-        await verifyPassword(request.body.password, await dummyPasswordHash);
-        return reply.code(401).send({ error: "AUTHENTICATION_FAILED" });
-      }
-      if (pair) passwordChecks.set(pair, true);
-      try {
-        const sourceAllowed = account
-          ? await repository.sourceAllowed(account.id, sourceHash, now)
-          : false;
-        const locked = account?.lockedUntil ? account.lockedUntil > now : false;
-        const dummyHash = await dummyPasswordHash;
-        const passwordMatches = await verifyPassword(
-          request.body.password,
-          account && !locked && sourceAllowed
-            ? account.passwordHash
-            : dummyHash,
-        );
-        if (!account || locked || !sourceAllowed)
-          return reply.code(401).send({ error: "AUTHENTICATION_FAILED" });
-        if (!passwordMatches) {
-          await repository.recordFailure(account.id, sourceHash, now);
-          return reply.code(401).send({ error: "AUTHENTICATION_FAILED" });
-        }
-        if (!(await repository.reauthenticate(hash!, now)))
-          return reply.code(401).send({ error: "SESSION_INVALID" });
-        await repository.clearSource(account.id, sourceHash);
-        return reply.code(204).send();
-      } finally {
-        if (pair) passwordChecks.delete(pair);
-      }
+      const done = await attempt(
+        account,
+        sourceHash,
+        request.body.password,
+        now,
+        async () => {
+          if (!(await repository.reauthenticate(hash, now)))
+            return "SESSION_INVALID" as const;
+          await repository.clearSource(account.id, sourceHash);
+          return "OK" as const;
+        },
+      );
+      if (done !== "OK") return ended(reply, done ?? "AUTHENTICATION_FAILED");
+      return reply.code(204).send();
     },
   );
 
@@ -337,12 +342,10 @@ export function buildWalletAuthApp(options: {
       },
     },
     async (request, reply) => {
-      const hash = bearer(request);
-      const session = hash ? await repository.findSession(hash) : undefined;
-      if (!activeSession(session, clock()))
-        return reply.code(401).send({ error: "SESSION_INVALID" });
-      const account = await repository.findAccountById(session.accountId);
-      if (!account) return reply.code(401).send({ error: "SESSION_INVALID" });
+      const context = await liveSession(request);
+      if (context === "GUEST_ENDED") return ended(reply, context);
+      if (!context) return ended(reply, "SESSION_INVALID");
+      const { account, session } = context;
       return {
         profileId: account.profileId,
         expiresAt: session.expiresAt.toISOString(),
@@ -362,12 +365,10 @@ export function buildWalletAuthApp(options: {
       },
     },
     async (request, reply) => {
-      const now = clock();
-      const hash = bearer(request);
-      const session = hash ? await repository.findSession(hash) : undefined;
-      if (!activeSession(session, now))
-        return reply.code(401).send({ error: "SESSION_INVALID" });
-      await repository.revokeSession(hash!, now);
+      const context = await liveSession(request);
+      if (context === "GUEST_ENDED") return ended(reply, context);
+      if (!context) return ended(reply, "SESSION_INVALID");
+      await repository.revokeSession(context.hash, context.now);
       return reply.code(204).send();
     },
   );
@@ -405,6 +406,8 @@ export function buildWalletAuthApp(options: {
     async (request, reply) => {
       const hash = bearer(request);
       if (!hash) return reply.code(401).send({ error: "SESSION_INVALID" });
+      if ((await liveSession(request)) === "GUEST_ENDED")
+        return ended(reply, "GUEST_ENDED");
       const result = await repository.approve(
         hash,
         request.params.requestId,
@@ -449,19 +452,20 @@ export function buildWalletAuthApp(options: {
       },
     },
     async (request, reply) => {
-      const hash = bearer(request);
-      const session = hash ? await repository.findSession(hash) : undefined;
-      const now = clock();
-      if (!activeSession(session, now))
-        return reply.code(401).send({ error: "AUTHENTICATION_FAILED" });
-      const account = await repository.findAccountById(session.accountId);
-      if (!account)
-        return reply.code(401).send({ error: "AUTHENTICATION_FAILED" });
+      const context = await liveSession(request);
+      if (context === "GUEST_ENDED") return ended(reply, context);
+      if (!context) return ended(reply, "AUTHENTICATION_FAILED");
+      const { account, session, now } = context;
       if (!freshReauth(session, now))
         return reply.code(403).send({ error: "REAUTH_REQUIRED" });
+      const wait = offers.take(account.id, now);
+      if (wait) {
+        reply.header("Retry-After", String(wait));
+        return tooMany(reply, request.url);
+      }
       try {
-        if (!issuer) throw new Error("Issuer unavailable");
-        const offer = await issuer.offer(account.profileId);
+        if (!issuer || !account.persona) throw new Error("Issuer unavailable");
+        const offer = await issuer.offer(account.persona);
         return reply.code(201).send(offer);
       } catch {
         return reply.code(502).send({ error: "ISSUER_UNAVAILABLE" });
@@ -469,7 +473,85 @@ export function buildWalletAuthApp(options: {
     },
   );
   if (options.gateway) registerGatewayRoutes(options.gateway);
+  if (options.gateway && options.guests)
+    registerGuestRoute(options.gateway, options.guests);
   return app;
+
+  function registerGuestRoute(config: GatewayConfig, guests: GuestConfig) {
+    const gateway = createGatewayClient(config);
+    app.post(
+      "/v1/guests",
+      {
+        config: { rateLimit: "guest" },
+        schema: {
+          querystring: emptyObject,
+          body: emptyObject,
+          response: {
+            ...errors,
+            201: {
+              type: "object",
+              additionalProperties: false,
+              required: ["expires_at", "people"],
+              properties: {
+                expires_at: string,
+                people: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    additionalProperties: false,
+                    required: ["persona", "profile_id", "password"],
+                    properties: {
+                      persona: { type: "string", enum: [...personas] },
+                      profile_id: string,
+                      password: string,
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      async (_request, reply) => {
+        reply.header("Cache-Control", "no-store");
+        const now = clock();
+        const expiresAt = new Date(now.getTime() + guestLifetimeMs);
+        const people = personas.map(newGuest);
+        const accounts = await repository.createGuests(
+          await Promise.all(
+            people.map(async ({ profileId, password, persona }) => ({
+              profileId,
+              persona,
+              passwordHash: await hashPassword(password),
+            })),
+          ),
+          expiresAt,
+          now,
+          guests.limit,
+        );
+        if (!accounts) return reply.code(503).send({ error: "DEMO_BUSY" });
+        try {
+          for (const account of accounts)
+            await gateway.register(account.id, expiresAt);
+        } catch {
+          // No guest is returned, so these no longer count against the cap.
+          await repository.expireAccounts(
+            accounts.map((account) => account.id),
+            now,
+          );
+          return reply.code(502).send({ error: "UPSTREAM_ERROR" });
+        }
+        return reply.code(201).send({
+          expires_at: expiresAt.toISOString(),
+          people: people.map(({ persona, profileId, password }) => ({
+            persona,
+            profile_id: profileId,
+            password,
+          })),
+        });
+      },
+    );
+  }
 
   function registerGatewayRoutes(config: GatewayConfig) {
     const gateway = createGatewayClient(config);
@@ -481,8 +563,10 @@ export function buildWalletAuthApp(options: {
     ) => reply.code(status).send({ error: { code, message } });
     const upstream = (reply: FastifyReply) =>
       fail(reply, 502, "UPSTREAM_ERROR", "Upstream request failed");
-    const invalidSession = (reply: FastifyReply) =>
-      fail(reply, 401, "SESSION_INVALID", "Session invalid");
+    const invalidSession = (reply: FastifyReply, context?: "GUEST_ENDED") =>
+      context
+        ? fail(reply, 401, context, "Practice copy ended")
+        : fail(reply, 401, "SESSION_INVALID", "Session invalid");
     const stale = (reply: FastifyReply) =>
       fail(reply, 403, "REAUTH_REQUIRED", "Reauthentication required");
     const refused = (reply: FastifyReply, error: unknown) => {
@@ -491,15 +575,6 @@ export function buildWalletAuthApp(options: {
       if (error instanceof UpstreamError) return upstream(reply);
       throw error;
     };
-    // The account comes only from the bearer session, never from the request.
-    async function sessionAccount(request: FastifyRequest) {
-      const hash = bearer(request);
-      const session = hash ? await repository.findSession(hash) : undefined;
-      const now = clock();
-      if (!activeSession(session, now)) return undefined;
-      return { accountId: session.accountId, session, now };
-    }
-
     app.post(
       "/v1/gateway-assertions",
       {
@@ -519,8 +594,9 @@ export function buildWalletAuthApp(options: {
         },
       },
       async (request, reply) => {
-        const context = await sessionAccount(request);
-        if (!context) return invalidSession(reply);
+        const context = await liveSession(request);
+        if (!context || context === "GUEST_ENDED")
+          return invalidSession(reply, context);
         const iat = Math.floor(context.now.getTime() / 1000);
         const assertion = await new SignJWT(
           context.session.reauthenticatedAt &&
@@ -535,7 +611,7 @@ export function buildWalletAuthApp(options: {
           .setProtectedHeader({ alg: "ES256", kid: config.kid })
           .setIssuer("wallet-auth")
           .setAudience("svagrant-gateway")
-          .setSubject(context.accountId)
+          .setSubject(context.account.id)
           .setJti(randomUUID())
           .setIssuedAt(iat)
           .setExpirationTime(iat + 60)
@@ -594,10 +670,11 @@ export function buildWalletAuthApp(options: {
         },
       },
       async (request, reply) => {
-        const context = await sessionAccount(request);
-        if (!context) return invalidSession(reply);
+        const context = await liveSession(request);
+        if (!context || context === "GUEST_ENDED")
+          return invalidSession(reply, context);
         try {
-          return await gateway.pending(context.accountId);
+          return await gateway.pending(context.account.id);
         } catch {
           return upstream(reply);
         }
@@ -635,8 +712,9 @@ export function buildWalletAuthApp(options: {
         },
       },
       async (request, reply) => {
-        const context = await sessionAccount(request);
-        if (!context) return invalidSession(reply);
+        const context = await liveSession(request);
+        if (!context || context === "GUEST_ENDED")
+          return invalidSession(reply, context);
         if (
           request.body.decision === "APPROVED" &&
           !freshReauth(context.session, context.now)
@@ -644,7 +722,7 @@ export function buildWalletAuthApp(options: {
           return stale(reply);
         try {
           return await gateway.decide(request.params.requestId, {
-            wallet_account_ref: context.accountId,
+            wallet_account_ref: context.account.id,
             wallet_event_ref: randomUUID(),
             decision: request.body.decision,
             approved_claims: request.body.approved_claims,
@@ -678,12 +756,13 @@ export function buildWalletAuthApp(options: {
         },
       },
       async (request, reply) => {
-        const context = await sessionAccount(request);
-        if (!context) return invalidSession(reply);
+        const context = await liveSession(request);
+        if (!context || context === "GUEST_ENDED")
+          return invalidSession(reply, context);
         if (!freshReauth(context.session, context.now)) return stale(reply);
         try {
           return await gateway.reissue(request.params.requestId, {
-            wallet_account_ref: context.accountId,
+            wallet_account_ref: context.account.id,
             ...(request.body.cross_device === true
               ? { cross_device: true as const }
               : {}),

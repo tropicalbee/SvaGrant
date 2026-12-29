@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Pool, QueryResultRow } from "pg";
+import { shortCode } from "../../../packages/service-kit/src/codes.js";
 import {
   ExpiredAuthorizationError,
   type ChallengeBinding,
@@ -12,7 +13,7 @@ import {
 // contract names: references, never a claim value and never booking detail (PRIV-10).
 const bindingColumns = `challenge_ref AS "challengeRef", nonce_sha256 AS "nonceSha256", consent_request_id AS "consentRequestId", verification_request_id AS "verificationRequestId", workflow_id AS "workflowId", operation, policy_version AS "policyVersion", required_claims AS "requiredClaims"`;
 const receiptColumns = `receipt_ref AS "receiptRef", service_subject_ref AS "serviceSubjectRef", workflow_id AS "workflowId", operation, result`;
-const operationColumns = `idempotency_key AS "idempotencyKey", status, code, service_result_ref AS "serviceResultRef"`;
+const operationColumns = `idempotency_key AS "idempotencyKey", status, code, service_result_ref AS "serviceResultRef", pass_code AS "passCode"`;
 
 export function createPgRepository(pool: Pool): Repository {
   async function query<T extends QueryResultRow>(
@@ -58,7 +59,9 @@ export function createPgRepository(pool: Pool): Repository {
         receipt_ref uuid NOT NULL REFERENCES attendant_receipts(receipt_ref),
         service_subject_ref uuid NOT NULL, appointment_ref uuid NOT NULL,
         created_at timestamptz NOT NULL DEFAULT now()
-      )`);
+      );
+      ALTER TABLE attendant_operations ADD COLUMN IF NOT EXISTS pass_code text;
+      CREATE UNIQUE INDEX IF NOT EXISTS attendant_pass_code ON attendant_operations (pass_code)`);
     },
     async saveBinding(binding) {
       const result = await query(
@@ -161,6 +164,21 @@ export function createPgRepository(pool: Pool): Repository {
           throw new ExpiredAuthorizationError();
         }
         const passRef = randomUUID();
+        let passCode: string | null = null;
+        if (input.appointmentRef !== undefined) {
+          await client.query(
+            "SELECT pg_advisory_xact_lock(hashtext('attendant-codes'))",
+          );
+          do passCode = shortCode();
+          while (
+            (
+              await client.query(
+                "SELECT 1 FROM attendant_operations WHERE pass_code = $1",
+                [passCode],
+              )
+            ).rowCount
+          );
+        }
         const record: OperationRecord =
           input.appointmentRef === undefined
             ? {
@@ -174,15 +192,17 @@ export function createPgRepository(pool: Pool): Repository {
                 status: "SUCCEEDED",
                 code: null,
                 serviceResultRef: passRef,
+                passCode,
               };
         await client.query(
-          `INSERT INTO attendant_operations (idempotency_key, status, code, service_result_ref)
-           VALUES ($1, $2, $3, $4)`,
+          `INSERT INTO attendant_operations (idempotency_key, status, code, service_result_ref, pass_code)
+           VALUES ($1, $2, $3, $4, $5)`,
           [
             record.idempotencyKey,
             record.status,
             record.code,
             record.serviceResultRef,
+            passCode,
           ],
         );
         if (input.appointmentRef !== undefined)
@@ -207,6 +227,16 @@ export function createPgRepository(pool: Pool): Repository {
       } finally {
         client.release();
       }
+    },
+    async passIsLive(passCode, issuedAfter) {
+      return (
+        (
+          await query(
+            "SELECT 1 FROM attendant_operations WHERE pass_code = $1 AND created_at > $2",
+            [passCode, issuedAfter],
+          )
+        ).rowCount === 1
+      );
     },
     async findOperation(idempotencyKey) {
       const client = await pool.connect();

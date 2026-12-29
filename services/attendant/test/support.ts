@@ -215,6 +215,7 @@ export async function makeHarness(
   const receiptKey = await exportedKeyPair("dev-attendant-test");
   const token = `sgg_${randomBytes(32).toString("base64url")}`;
   const serviceToken = `sgs_${randomBytes(32).toString("base64url")}`;
+  const checkToken = `sgc_${randomBytes(32).toString("base64url")}`;
   const sent: { url: string; init: RequestInit }[] = [];
   const logs: string[] = [];
   let gatewayStatus = 201;
@@ -234,6 +235,7 @@ export async function makeHarness(
     policyVersion,
     requiredClaims: [...requiredClaims],
     gatewayTokenSha256: sha256(token),
+    checkTokenSha256: sha256(checkToken),
     serviceToken,
     gatewayReceiptUrl:
       "http://gateway.svagrant.localhost/api/v1/verifications/receipt",
@@ -398,6 +400,7 @@ export async function makeHarness(
     memory,
     token,
     serviceToken,
+    checkToken,
     bearer,
     gatewayKey,
     receiptKey,

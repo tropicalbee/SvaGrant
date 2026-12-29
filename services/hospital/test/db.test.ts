@@ -7,9 +7,11 @@ import {
   createPgRepository,
   ExpiredAuthorizationError,
   ReplayConflictError,
+  TicketTakenError,
   type IssuedReceipt,
   type Repository,
 } from "../src/repository.js";
+import { sampleVisits } from "../src/staff.js";
 import { buildHospitalApp } from "../src/app.js";
 import { makeHarness, now, requiredClaims, sha256 } from "./support.js";
 
@@ -515,4 +517,298 @@ test("VC-12_U3_cross_device_state_binding_survives_a_new_app_instance", async ()
     await first.close();
     await h.app.close();
   }
+});
+
+test("H3-GUEST a database from before calendars migrates without losing a booking", async () => {
+  const schema = `hospital_old_${randomBytes(12).toString("hex")}`;
+  await pool.query(`CREATE SCHEMA ${schema}`);
+  const old = new pg.Pool({
+    connectionString: process.env.SVAGRANT_TEST_DATABASE_URL,
+    options: `-c search_path=${schema}`,
+  });
+  try {
+    await old.query(`CREATE TABLE hospital_receipts (
+        receipt_ref uuid PRIMARY KEY, service_subject_ref uuid NOT NULL,
+        workflow_id uuid NOT NULL, operation text NOT NULL,
+        result text NOT NULL, issued_at timestamptz NOT NULL DEFAULT now());
+      CREATE TABLE hospital_bookings (
+        idempotency_key uuid PRIMARY KEY,
+        receipt_ref uuid NOT NULL REFERENCES hospital_receipts(receipt_ref),
+        service_subject_ref uuid NOT NULL, workflow_id uuid NOT NULL,
+        slot text UNIQUE, status text NOT NULL, code text,
+        service_result_ref uuid UNIQUE, created_at timestamptz NOT NULL DEFAULT now())`);
+    const ref = randomUUID();
+    await old.query(
+      "INSERT INTO hospital_receipts VALUES ($1, $1, $1, 'book_appointment', 'VERIFIED')",
+      [ref],
+    );
+    await old.query(
+      "INSERT INTO hospital_bookings (idempotency_key, receipt_ref, service_subject_ref, workflow_id, slot, status) VALUES ($1, $1, $1, $1, 'kept', 'SUCCEEDED')",
+      [ref],
+    );
+    const migrated = createPgRepository(old);
+    await migrated.migrate();
+    await migrated.migrate();
+    expect(await migrated.availableSlots(["kept", "free"])).toEqual(["free"]);
+    expect(await migrated.availableSlots(["kept"], randomUUID())).toEqual([
+      "kept",
+    ]);
+    expect((await old.query("SELECT 1 FROM hospital_bookings")).rowCount).toBe(
+      1,
+    );
+  } finally {
+    await old.end();
+  }
+});
+
+test("H4-STAFF one open ticket per code, and the desk reads one calendar", async () => {
+  const calendar = randomUUID();
+  const binding = (ticket: string) => ({
+    challengeRef: randomUUID(),
+    nonceSha256: sha256(randomUUID()),
+    consentRequestId: randomUUID(),
+    verificationRequestId: randomUUID(),
+    workflowId: randomUUID(),
+    operation: "book_appointment",
+    policyVersion: "1.0.0",
+    requiredClaims,
+    verificationMethod: "assisted_manual" as const,
+    ticket,
+    ticketExpiresAt: new Date(Date.now() + 60_000),
+  });
+  const first = binding("T7T7");
+  expect(await repository.saveBinding(first)).toBe(true);
+  await expect(repository.saveBinding(binding("T7T7"))).rejects.toBeInstanceOf(
+    TicketTakenError,
+  );
+  const saved = await repository.saveIntent(
+    first.workflowId,
+    { department: "general", slot: freshSlots(1)[0]!, reason: null },
+    calendar,
+  );
+  if (!("intent" in saved)) throw new Error("Intent seed failed");
+  await repository.markIntentSynced(saved.intent.intentRef, 1, new Date());
+  expect(await repository.calendarOf(first.workflowId)).toBe(calendar);
+  expect(await repository.visitFacts({ calendarRef: calendar })).toMatchObject([
+    { ticket: "T7T7", decided: false, booked: false, refused: false },
+  ]);
+  expect((await repository.findByTicket("T7T7"))[0]).toMatchObject({
+    workflowId: first.workflowId,
+    consumed: false,
+  });
+  await repository.markBindingConsumed(first.challengeRef);
+  expect(await repository.saveBinding(binding("T7T7"))).toBe(true);
+
+  const empty = randomUUID();
+  await repository.seedSamples(empty, sampleVisits(now));
+  await repository.seedSamples(empty, sampleVisits(now));
+  await repository.seedSamples(calendar, sampleVisits(now));
+  const samples = await repository.samples(empty);
+  expect(samples).toHaveLength(4);
+  expect(await repository.samples(calendar)).toEqual([]);
+  const waiting = samples.find((sample) => !sample.decided)!;
+  expect(await repository.decideSample(waiting.visitId, true)).toBe(true);
+  expect(await repository.decideSample(waiting.visitId, false)).toBe(false);
+});
+
+test("H4-STAFF staff accounts back off per source and keep only token hashes", async () => {
+  const name = `desk-${randomUUID()}`;
+  expect(await repository.createStaff(name, "hash")).toBe(true);
+  expect(await repository.createStaff(name, "other")).toBe(false);
+  const { id } = (await repository.findStaff(name))!;
+  for (let i = 0; i < 3; i++) await repository.recordFailure(id, "s", now);
+  expect(await repository.sourceAllowed(id, "s", now)).toBe(false);
+  expect(await repository.sourceAllowed(id, "t", now)).toBe(true);
+  await repository.clearSource(id, "s");
+  expect(await repository.sourceAllowed(id, "s", now)).toBe(true);
+  const tokenHash = sha256(randomUUID());
+  await repository.saveStaffSession({
+    tokenHash,
+    name,
+    calendarRef: randomUUID(),
+    createdAt: now,
+    lastSeenAt: now,
+    revokedAt: null,
+  });
+  const later = new Date(now.getTime() + 1000);
+  await repository.touchStaffSession(tokenHash, later);
+  await repository.revokeStaffSession(tokenHash, later);
+  expect(await repository.findStaffSession(tokenHash)).toMatchObject({
+    lastSeenAt: later,
+    revokedAt: later,
+  });
+});
+
+// A synced form in one calendar, and what can happen to it after that.
+async function visit(calendarRef: string, slot = freshSlots(1)[0]!) {
+  const workflowId = randomUUID();
+  const form = async (next: string) => {
+    const saved = await repository.saveIntent(
+      workflowId,
+      { department: "general", slot: next, reason: null },
+      calendarRef,
+    );
+    if (!("intent" in saved)) throw new Error("Intent seed failed");
+    await repository.markIntentSynced(
+      saved.intent.intentRef,
+      saved.intent.version,
+      new Date(),
+    );
+  };
+  await form(slot);
+  const receipt = async (
+    result: IssuedReceipt["result"],
+    extra: Partial<IssuedReceipt> = {},
+    claims?: Record<string, unknown>,
+  ) => {
+    const issued: IssuedReceipt = {
+      receiptRef: randomUUID(),
+      serviceSubjectRef: randomUUID(),
+      workflowId,
+      operation: "book_appointment",
+      result,
+      ...extra,
+    };
+    await repository.recordReceipt(
+      issued,
+      claims && { serviceSubjectRef: issued.serviceSubjectRef, claims },
+    );
+    return issued;
+  };
+  const ticket = async (expiresAt: Date, consumed = false) => {
+    const binding = {
+      challengeRef: randomUUID(),
+      nonceSha256: sha256(randomUUID()),
+      consentRequestId: randomUUID(),
+      verificationRequestId: randomUUID(),
+      workflowId,
+      operation: "book_appointment",
+      policyVersion: "1.0.0",
+      requiredClaims,
+      verificationMethod: "assisted_manual" as const,
+      ticket: randomBytes(6).toString("hex"),
+      ticketExpiresAt: expiresAt,
+    };
+    await repository.saveBinding(binding);
+    if (consumed) await repository.markBindingConsumed(binding.challengeRef);
+    return binding.ticket;
+  };
+  const book = async (issued: IssuedReceipt) =>
+    (await repository.book(await input(issued, slot))).status;
+  const facts = async () =>
+    (await repository.visitFacts({ calendarRef, workflowId }))[0]!;
+  return { workflowId, slot, form, receipt, ticket, book, facts };
+}
+const inAnHour = () => new Date(Date.now() + 3600_000);
+
+test("H4-STAFF visitFacts SQL: booked, refused, and a failure that a newer form replaced", async () => {
+  const calendar = randomUUID();
+  const slot = freshSlots(1)[0]!;
+  const late = await visit(calendar, slot);
+  const booked = await visit(calendar, slot);
+  expect(await booked.facts()).toMatchObject({
+    booked: false,
+    refused: false,
+    checkedWith: null,
+  });
+  expect(await booked.book(await booked.receipt("VERIFIED"))).toBe("SUCCEEDED");
+  expect(await booked.facts()).toMatchObject({
+    booked: true,
+    refused: false,
+    checkedWith: "DIGITAL_ID",
+  });
+  const issued = await late.receipt("VERIFIED");
+  expect(await late.book(issued)).toBe("FAILED");
+  expect(await late.facts()).toMatchObject({ booked: false, refused: true });
+  const replacement = freshSlots(1)[0]!;
+  await late.form(replacement);
+  expect(await late.facts()).toMatchObject({
+    slot: replacement,
+    booked: false,
+    refused: false,
+  });
+  expect((await repository.book(await input(issued, replacement))).status).toBe(
+    "SUCCEEDED",
+  );
+  expect(await late.facts()).toMatchObject({ booked: true, refused: false });
+});
+
+test("H4-STAFF visitFacts SQL: rejected, asked again, checked by staff and a digital ID", async () => {
+  const calendar = randomUUID();
+  const rejected = await visit(calendar);
+  await rejected.receipt("REJECTED");
+  expect(await rejected.facts()).toMatchObject({
+    refused: true,
+    checkedWith: null,
+    ticket: null,
+    decided: false,
+  });
+  const again = await rejected.ticket(inAnHour());
+  expect(await rejected.facts()).toMatchObject({
+    refused: false,
+    ticket: again,
+    decided: false,
+  });
+
+  const checked = await visit(calendar);
+  const answered = await checked.ticket(inAnHour(), true);
+  await checked.receipt("VERIFIED", { verificationMethod: "assisted_manual" });
+  expect(await checked.facts()).toMatchObject({
+    ticket: answered,
+    decided: true,
+    booked: false,
+    refused: false,
+    checkedWith: "STAFF",
+  });
+
+  const digital = await visit(calendar);
+  await digital.receipt(
+    "VERIFIED",
+    {},
+    { full_name: "TEST_PRIVATE_DB_NAME", date_of_birth: "1964-05-12" },
+  );
+  expect(await digital.facts()).toMatchObject({
+    checkedWith: "DIGITAL_ID",
+    name: "TEST_PRIVATE_DB_NAME",
+    dateOfBirth: "1964-05-12",
+  });
+});
+
+test("H4-STAFF visitFacts SQL: the open ticket wins over an ended one, and calendars stay apart", async () => {
+  const [mine, other] = [randomUUID(), randomUUID()];
+  const first = await visit(mine);
+  const second = await visit(other);
+  await first.ticket(new Date(Date.now() + 7200_000), true);
+  const sooner = inAnHour();
+  const open = await first.ticket(sooner);
+  expect(await first.facts()).toMatchObject({
+    ticket: open,
+    ticketExpiresAt: sooner,
+    decided: false,
+  });
+  const listed = async (calendarRef: string) =>
+    (await repository.visitFacts({ calendarRef })).map((row) => row.slot);
+  expect(await listed(mine)).toEqual([first.slot]);
+  expect(await listed(other)).toEqual([second.slot]);
+  expect(
+    await repository.visitFacts({
+      calendarRef: mine,
+      workflowId: second.workflowId,
+    }),
+  ).toEqual([]);
+});
+
+test("H4-STAFF migrate names the method of a receipt stored without one", async () => {
+  const calendar = randomUUID();
+  const old = await visit(calendar);
+  await old.ticket(inAnHour(), true);
+  const receipt = await old.receipt("VERIFIED");
+  expect(await old.facts()).toMatchObject({ checkedWith: "DIGITAL_ID" });
+  await repository.migrate();
+  expect(await old.facts()).toMatchObject({ checkedWith: "STAFF" });
+  const stored = await pool.query<{ method: string }>(
+    "SELECT verification_method AS method FROM hospital_receipts WHERE receipt_ref = $1",
+    [receipt.receiptRef],
+  );
+  expect(stored.rows).toEqual([{ method: "assisted_manual" }]);
 });

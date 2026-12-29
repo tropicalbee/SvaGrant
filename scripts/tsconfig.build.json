@@ -10,7 +10,8 @@
   "include": [
     "dev/**/*.mts",
     "story/**/*.mts",
-    "../services/wallet-auth/src/server.ts"
+    "../services/wallet-auth/src/server.ts",
+    "../services/agent-runner/src/server.ts"
   ],
   "exclude": ["**/test/**"]
 }

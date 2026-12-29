@@ -52,6 +52,9 @@ async function harness(offerSecret: string | null = secret, extraProfiles = 0) {
     statusFile,
     profilesFile,
     clock: () => current,
+    // These tests fill the token store past the per-address limit, which has
+    // its own tests.
+    rateLimit: false,
     logStream: new Writable({
       write(chunk: Buffer, _encoding, callback) {
         logs += chunk.toString();

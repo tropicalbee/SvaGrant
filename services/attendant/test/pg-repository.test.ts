@@ -101,17 +101,26 @@ test("ATT-PG-02 PRIV-10 receipt and pass SQL match fixed parameterized fixtures"
       values: ["attendant-pass:" + input.idempotencyKey],
     },
     {
-      sql: 'SELECT idempotency_key AS "idempotencyKey", status, code, service_result_ref AS "serviceResultRef" FROM attendant_operations WHERE idempotency_key = $1',
+      sql: 'SELECT idempotency_key AS "idempotencyKey", status, code, service_result_ref AS "serviceResultRef", pass_code AS "passCode" FROM attendant_operations WHERE idempotency_key = $1',
       values: [input.idempotencyKey],
     },
     {
-      sql: `INSERT INTO attendant_operations (idempotency_key, status, code, service_result_ref)
-           VALUES ($1, $2, $3, $4)`,
+      sql: "SELECT pg_advisory_xact_lock(hashtext('attendant-codes'))",
+      values: [],
+    },
+    {
+      sql: "SELECT 1 FROM attendant_operations WHERE pass_code = $1",
+      values: [issued.passCode],
+    },
+    {
+      sql: `INSERT INTO attendant_operations (idempotency_key, status, code, service_result_ref, pass_code)
+           VALUES ($1, $2, $3, $4, $5)`,
       values: [
         input.idempotencyKey,
         "SUCCEEDED",
         null,
         issued.serviceResultRef,
+        issued.passCode,
       ],
     },
     {
@@ -223,7 +232,13 @@ test("AUTH-05 a pass without a linked appointment records the failure and makes 
   expect(
     calls.find(({ sql }) => sql.startsWith("INSERT INTO attendant_operations"))
       ?.values,
-  ).toEqual([input.idempotencyKey, "FAILED", "APPOINTMENT_NOT_LINKED", null]);
+  ).toEqual([
+    input.idempotencyKey,
+    "FAILED",
+    "APPOINTMENT_NOT_LINKED",
+    null,
+    null,
+  ]);
   expect(calls.some(({ sql }) => sql.includes("attendant_passes"))).toBe(false);
   expect(calls.at(-1)?.sql).toBe("COMMIT");
 });
@@ -278,4 +293,20 @@ test("ISSUE-056 the status read takes the pass lock before it reads", async () =
     "COMMIT",
   ]);
   expect(calls[1]!.values).toEqual(["attendant-pass:" + key]);
+});
+
+test("H4-PASS a pass is live only when the query finds one issued after the limit", async () => {
+  const since = new Date(1000);
+  let rowCount = 1;
+  const { pool, calls } = recordingPool(() => ({ rowCount }));
+  const repository = createPgRepository(pool);
+  expect(await repository.passIsLive("7K2M", since)).toBe(true);
+  expect(calls).toEqual([
+    {
+      sql: "SELECT 1 FROM attendant_operations WHERE pass_code = $1 AND created_at > $2",
+      values: ["7K2M", since],
+    },
+  ]);
+  rowCount = 0;
+  expect(await repository.passIsLive("7K2M", since)).toBe(false);
 });

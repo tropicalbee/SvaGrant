@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 
 import { listenAddress } from "../../../packages/service-kit/src/listen.js";
+import { limitSettings } from "../../../packages/service-kit/src/rate-limit.js";
 import { buildIssuerApp } from "./app.js";
 
 const keyDirectory = process.env.SVAGRANT_ISSUER_KEY_DIRECTORY?.trim();
@@ -15,6 +16,7 @@ const app = await buildIssuerApp({
   ...(statusFile ? { statusFile } : {}),
   ...(adminSecret ? { adminSecret } : {}),
   ...(offerSecret === undefined ? {} : { offerSecret }),
+  ...limitSettings(process.env),
 });
 for (const signal of ["SIGINT", "SIGTERM"] as const)
   process.once(signal, () => {

@@ -3,7 +3,10 @@ import {
   ExpiredAuthorizationError,
   InvalidIntentError,
   ReplayConflictError,
+  TicketTakenError,
 } from "../src/repository.js";
+import { sharedCalendar } from "../src/visits.js";
+import { memoryDesk } from "./memory-desk.js";
 
 import type {
   ChallengeBinding,
@@ -30,6 +33,7 @@ export function memoryRepository() {
   const patients = new Map<string, Patient>();
   const operations = new Map<string, BookingRecord>();
   const operationWorkflows = new Map<string, string>();
+  const operationTimes = new Map<string, Date>();
   const slotOwners = new Map<string, string>();
   const inputs = new Map<string, InputBinding>();
   const intents = new Map<string, PrivateIntent>();
@@ -41,8 +45,103 @@ export function memoryRepository() {
       )
       .sort((a, b) => b.version - a.version)[0];
   }
+  const calendars = new Map<string, string>();
+  const calendarOf = (workflowId: string) =>
+    calendars.get(workflowId) ??
+    [...inputs.values()].find((row) => row.workflowId === workflowId)
+      ?.calendarRef ??
+    sharedCalendar;
+  const slotKey = (slot: string, calendarRef = sharedCalendar) =>
+    calendarRef === sharedCalendar ? slot : `${calendarRef} ${slot}`;
+  const deskMemory = memoryDesk((calendarRef) =>
+    [...calendars.values()].includes(calendarRef),
+  );
   const repository: Repository & { bookings(): number } = {
+    ...deskMemory.desk,
     migrate: () => Promise.resolve(),
+    findByTicket(ticket) {
+      return Promise.resolve(
+        [...bindings.values()]
+          .filter((binding) => binding.ticket === ticket)
+          .reverse()
+          .map((binding) => ({
+            ...structuredClone(binding),
+            consumed: consumedBindings.has(binding.challengeRef),
+          })),
+      );
+    },
+    calendarOf: (workflowId) => Promise.resolve(calendarOf(workflowId)),
+    visitFacts({ calendarRef, workflowId }) {
+      const workflows = [
+        ...new Set([...intents.values()].map((row) => row.workflowId)),
+      ].filter(
+        (id) =>
+          (!workflowId || id === workflowId) &&
+          (!calendarRef || calendarOf(id) === calendarRef),
+      );
+      return Promise.resolve(
+        workflows.flatMap((id) => {
+          const intent = latest(id);
+          if (!intent) return [];
+          const ticketed = [...bindings.values()]
+            .filter((binding) => binding.workflowId === id && binding.ticket)
+            .sort(
+              (a, b) =>
+                Number(consumedBindings.has(a.challengeRef)) -
+                  Number(consumedBindings.has(b.challengeRef)) ||
+                b.ticketExpiresAt!.getTime() - a.ticketExpiresAt!.getTime(),
+            )[0];
+          const results = [...receipts.values()].filter(
+            (receipt) => receipt.workflowId === id,
+          );
+          const receipt =
+            results.find((row) => row.result === "VERIFIED") ?? results.at(-1);
+          const claims = receipt
+            ? patients.get(receipt.serviceSubjectRef)?.claims
+            : undefined;
+          const booked = bookedWorkflows.has(id);
+          // A new request at the desk replaces an earlier refusal.
+          const asking = ticketed
+            ? !consumedBindings.has(ticketed.challengeRef)
+            : false;
+          // Insertion order is age order: the last one is the newest.
+          const newest = [...operationWorkflows]
+            .filter(([, workflow]) => workflow === id)
+            .at(-1)?.[0];
+          const failed =
+            newest !== undefined &&
+            operations.get(newest)!.status === "FAILED" &&
+            operationTimes.get(newest)! >= intent.syncedAt!;
+          return [
+            {
+              visitId: intent.intentRef,
+              department: intent.department,
+              slot: intent.slot,
+              reason: intent.reason,
+              ticket: ticketed?.ticket ?? null,
+              ticketExpiresAt: ticketed?.ticketExpiresAt ?? null,
+              decided: ticketed
+                ? consumedBindings.has(ticketed.challengeRef)
+                : false,
+              booked,
+              refused:
+                !booked &&
+                (failed || (receipt?.result === "REJECTED" && !asking)),
+              checkedWith: !receipt
+                ? null
+                : receipt.verificationMethod === "assisted_manual"
+                  ? ("STAFF" as const)
+                  : receipt.result === "VERIFIED"
+                    ? ("DIGITAL_ID" as const)
+                    : null,
+              name: (claims?.full_name as string | undefined) ?? null,
+              dateOfBirth:
+                (claims?.date_of_birth as string | undefined) ?? null,
+            },
+          ];
+        }),
+      );
+    },
     saveInput(binding) {
       if (inputs.has(binding.inputHash))
         throw new Error("Hospital storage operation failed");
@@ -52,8 +151,10 @@ export function memoryRepository() {
     findInput(hash) {
       return Promise.resolve(structuredClone(inputs.get(hash)));
     },
-    availableSlots(slots) {
-      return Promise.resolve(slots.filter((slot) => !slotOwners.has(slot)));
+    availableSlots(slots, calendarRef) {
+      return Promise.resolve(
+        slots.filter((slot) => !slotOwners.has(slotKey(slot, calendarRef))),
+      );
     },
     latestIntent(workflowId, syncedOnly = true) {
       return Promise.resolve(structuredClone(latest(workflowId, syncedOnly)));
@@ -61,7 +162,11 @@ export function memoryRepository() {
     findIntent(ref, version) {
       return Promise.resolve(structuredClone(intents.get(`${ref}:${version}`)));
     },
-    saveIntent(workflowId: string, fields: IntentFields): Promise<IntentWrite> {
+    saveIntent(
+      workflowId: string,
+      fields: IntentFields,
+      calendarRef = sharedCalendar,
+    ): Promise<IntentWrite> {
       const current = latest(workflowId, false);
       if (current && !current.syncedAt)
         return Promise.resolve({
@@ -80,8 +185,9 @@ export function memoryRepository() {
         });
       if (current?.lockedAt || bookedWorkflows.has(workflowId))
         return Promise.resolve({ status: "CONFLICT" });
-      if (slotOwners.has(fields.slot))
+      if (slotOwners.has(slotKey(fields.slot, calendarRef)))
         return Promise.resolve({ status: "SLOT_UNAVAILABLE" });
+      calendars.set(workflowId, calendarRef);
       const intent: PrivateIntent = {
         ...fields,
         intentRef: current?.intentRef ?? randomUUID(),
@@ -109,6 +215,16 @@ export function memoryRepository() {
     saveBinding(binding) {
       if (consumedBindings.has(binding.challengeRef))
         return Promise.resolve(false);
+      if (
+        binding.ticket &&
+        [...bindings.values()].some(
+          (other) =>
+            other.ticket === binding.ticket &&
+            other.challengeRef !== binding.challengeRef &&
+            !consumedBindings.has(other.challengeRef),
+        )
+      )
+        return Promise.reject(new TicketTakenError());
       bindings.set(binding.challengeRef, structuredClone(binding));
       return Promise.resolve(true);
     },
@@ -156,7 +272,11 @@ export function memoryRepository() {
         intent.slot !== input.slot
       )
         throw new InvalidIntentError();
-      const slot = slotOwners.has(input.slot) ? undefined : input.slot;
+      const key = slotKey(input.slot, calendarOf(input.workflowId));
+      const slot =
+        slotOwners.has(key) || Date.parse(input.slot) <= input.now().getTime()
+          ? undefined
+          : input.slot;
       const record: OperationRecord = slot
         ? {
             idempotencyKey: input.idempotencyKey,
@@ -171,7 +291,7 @@ export function memoryRepository() {
             serviceResultRef: null,
           };
       if (slot) {
-        slotOwners.set(slot, input.idempotencyKey);
+        slotOwners.set(key, input.idempotencyKey);
         bookedWorkflows.add(input.workflowId);
         intent.lockedAt ??= new Date();
       }
@@ -181,6 +301,7 @@ export function memoryRepository() {
         serviceSubjectRef: input.serviceSubjectRef,
       });
       operationWorkflows.set(input.idempotencyKey, input.workflowId);
+      operationTimes.set(input.idempotencyKey, input.now());
       return structuredClone(record);
     },
     findOperation(idempotencyKey, workflowId) {
@@ -191,7 +312,9 @@ export function memoryRepository() {
     bookings: () => slotOwners.size,
   };
   return {
+    ...deskMemory,
     repository,
+    bindings,
     patients,
     receipts,
     operations,

@@ -32,6 +32,8 @@ export interface OperationRecord {
   status: "SUCCEEDED" | "FAILED";
   code: string | null;
   serviceResultRef: string | null;
+  // Made with a pass and replayed with it; absent for a failure.
+  passCode?: string | null;
 }
 export interface PassInput {
   idempotencyKey: string;
@@ -66,5 +68,7 @@ export interface Repository {
   findAppointmentLink(workflowId: string): Promise<string | undefined>;
   // Atomic per idempotency key: a repeat returns the outcome already recorded, pass or failure.
   issuePass(input: PassInput): Promise<OperationRecord>;
+  // True only for a pass issued with this code after the given time.
+  passIsLive(passCode: string, issuedAfter: Date): Promise<boolean>;
   findOperation(idempotencyKey: string): Promise<OperationRecord | undefined>;
 }

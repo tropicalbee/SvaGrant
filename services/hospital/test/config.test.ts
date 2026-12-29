@@ -84,7 +84,8 @@ test("loadConfig builds a complete configuration from files", async () => {
   expect(config.receiptJwk.d).toBeTypeOf("string");
   expect(config.gatewayPublicJwk.d).toBeUndefined();
   expect(config.subjectKey.length).toBeGreaterThanOrEqual(32);
-  expect(config.slots.length).toBeGreaterThan(0);
+  // Unset: the app makes the slots when they are asked for.
+  expect(config.slots).toEqual([]);
 });
 
 test("loadConfig fails closed for every missing or invalid setting", async () => {
@@ -241,4 +242,26 @@ test("P3-ALT loadConfig keeps only the SHA-256 of a valid officer token", async 
     await expect(
       loadConfig({ ...env, SVAGRANT_HOSPITAL_OFFICER_TOKEN: bad }),
     ).rejects.toThrow();
+});
+
+test("H4-PASS the pass check is off without a token, and keeps the token to a private address", async () => {
+  expect(await loadConfig(env)).not.toHaveProperty("passCheck");
+  const token = "sgc_" + "A".repeat(43);
+  const set = {
+    ...env,
+    SVAGRANT_ATTENDANT_CHECK_TOKEN: token,
+    SVAGRANT_ATTENDANT_URL: "http://attendant.svagrant.localhost:3004",
+  };
+  expect((await loadConfig(set)).passCheck).toEqual({
+    url: set.SVAGRANT_ATTENDANT_URL,
+    token,
+  });
+  for (const change of [
+    { SVAGRANT_ATTENDANT_CHECK_TOKEN: "sgs_" + "A".repeat(43) },
+    { SVAGRANT_ATTENDANT_URL: "" },
+    { SVAGRANT_ATTENDANT_URL: "http://attendant.example" },
+  ])
+    await expect(loadConfig({ ...set, ...change })).rejects.toThrow(
+      "Invalid attendant",
+    );
 });

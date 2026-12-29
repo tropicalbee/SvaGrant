@@ -2,10 +2,12 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { expect, test } from "vitest";
+import { departments } from "../../../services/hospital/src/visits.js";
 import { scanAgentRuns } from "../agent-leak.mts";
 import { profileClaims } from "../family.mts";
 import { scanRows, scanTranscript } from "../leak.mts";
 import {
+  DEPARTMENT_ID,
   DEPARTMENT_MARKER,
   REASON_MARKER,
   Run,
@@ -55,6 +57,26 @@ test("PRIV-01_credential_type_is_not_a_private_value", async () => {
     expect(claims).toContain(profile.date_of_birth);
   }
 });
+
+test("PRIV-01 the story sends a listed department", () => {
+  expect(departments.map(({ id }) => id)).toContain(DEPARTMENT_ID);
+});
+
+test.each(["transcript", "ownerSide"] as const)(
+  "PRIV-01 a department planted in the %s answers is reported, id or name",
+  async (side) => {
+    for (const planted of ["cardiology", "CARDIOLOGY", "Cardiology (heart)"]) {
+      const run = new Run(
+        resolve(".scratch/test-story", `${randomUUID()}.json`),
+      );
+      await run.start(record());
+      run[side].push(...agentBody(planted));
+      await expect(run.capture({})).rejects.toThrow(
+        "Agent privacy check failed",
+      );
+    }
+  },
+);
 
 test("PRIV-10_attendant_record_has_no_medical_detail", () => {
   const forbidden = attendantForbidden(record());

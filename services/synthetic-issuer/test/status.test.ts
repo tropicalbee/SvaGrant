@@ -273,3 +273,25 @@ test("U2: a rename error that is not transient is not retried", async () => {
   expect(renameSync).toHaveBeenCalledTimes(1);
   expect(store.count).toBe(0);
 });
+
+test("H3-LIMITS public issuer routes are limited by address; secret routes are not", async () => {
+  const app = await appAt({ adminSecret: secret });
+  const read = () => app.inject({ url: "/.well-known/jwks.json" });
+  for (let i = 0; i < 60; i++) expect((await read()).statusCode).toBe(200);
+  const refused = await read();
+  expect(refused.statusCode).toBe(429);
+  expect(refused.json()).toEqual({ error: "RATE_LIMITED" });
+  expect(refused.headers["retry-after"]).toBe("60");
+  const headers = { authorization: `Bearer ${secret}` };
+  for (let i = 0; i < 70; i++)
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: "/offers",
+          headers,
+          payload: { profile_id: "meera" },
+        })
+      ).statusCode,
+    ).not.toBe(429);
+});

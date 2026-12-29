@@ -25,7 +25,7 @@ afterEach(async () => {
   for (const h of opened.splice(0)) await h.app.close();
 });
 const fields = {
-  department: "TEST_PRIVATE_DEPARTMENT_CARDIO",
+  department: "cardiology",
   slot: slots[0]!,
   reason: "TEST_PRIVATE_REASON_REVIEW",
 };
@@ -404,7 +404,7 @@ test("AUTH-10_INTENT_wrong_token_and_expiry", async () => {
   ).toBe(404);
   const separate = await submit(h, another.headers, {
     ...fields,
-    department: "TEST_PRIVATE_OTHER_WORKFLOW",
+    department: "orthopaedics",
     slot: slots[1]!,
   });
   expect(separate.statusCode).toBe(200);

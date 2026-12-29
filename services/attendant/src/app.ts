@@ -5,6 +5,7 @@ import {
   sha256,
   type ChallengeIssuer,
 } from "../../../packages/service-kit/src/index.js";
+import { limitRequests } from "../../../packages/service-kit/src/rate-limit.js";
 import { timingSafeEqual } from "node:crypto";
 import type { Writable } from "node:stream";
 
@@ -23,6 +24,9 @@ export interface AttendantAppOptions {
   now?: () => Date;
   fetchImpl?: typeof fetch;
   logStream?: Writable;
+  // Per-address limits on the public routes; on unless switched off.
+  rateLimit?: boolean;
+  trustedProxy?: string;
 }
 
 const uuid = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
@@ -66,6 +70,19 @@ const operationOutcomes = [
     },
   },
 ];
+const executeOutcomes = [
+  {
+    ...operationOutcomes[0],
+    properties: {
+      ...operationOutcomes[0]!.properties,
+      pass_code: { type: "string" },
+    },
+  },
+  operationOutcomes[1],
+];
+// Nothing tells when a visit is over, so a pass ends by age. The furthest
+// offered visit is nine days away.
+const passLifeMs = 14 * 86_400_000;
 const messages: Record<string, string> = {
   UNAUTHENTICATED: "Authentication required.",
   VALIDATION_ERROR: "Invalid request.",
@@ -77,6 +94,7 @@ const messages: Record<string, string> = {
   INTERNAL_ERROR: "Internal error.",
   INVALID_REQUEST: "Invalid request.",
   STATUS_UNAVAILABLE: "Credential status is unavailable.",
+  RATE_LIMITED: "Too many requests.",
 };
 
 function fail(reply: FastifyReply, status: number, code: string) {
@@ -89,6 +107,7 @@ export function buildAttendantApp(options: AttendantAppOptions) {
   const expectedTokenHash = Buffer.from(config.gatewayTokenSha256, "hex");
   const requiredClaims = new Set(config.requiredClaims);
   const app = Fastify({
+    ...(options.trustedProxy ? { trustProxy: options.trustedProxy } : {}),
     bodyLimit: 8192,
     ajv: {
       customOptions: {
@@ -127,6 +146,11 @@ export function buildAttendantApp(options: AttendantAppOptions) {
     return fail(reply, 500, "INTERNAL_ERROR");
   });
   app.setNotFoundHandler((_request, reply) => fail(reply, 404, "NOT_FOUND"));
+  if (options.rateLimit !== false)
+    limitRequests(app, {
+      now: clock,
+      refuse: (reply) => fail(reply, 429, "RATE_LIMITED"),
+    });
 
   async function requireGateway(request: FastifyRequest, reply: FastifyReply) {
     const match = /^Bearer (sgg_[A-Za-z0-9_-]{43})$/.exec(
@@ -136,6 +160,56 @@ export function buildAttendantApp(options: AttendantAppOptions) {
     if (!match || !timingSafeEqual(presented, expectedTokenHash))
       return fail(reply, 401, "UNAUTHENTICATED");
     return undefined;
+  }
+
+  // Every answer here is about one operation or one pass.
+  app.addHook("onRequest", (_request, reply, done) => {
+    reply.header("Cache-Control", "no-store");
+    done();
+  });
+
+  if (config.checkTokenSha256 !== undefined) {
+    const expectedCheckHash = Buffer.from(config.checkTokenSha256, "hex");
+    app.post<{ Body: { pass_code: string } }>(
+      "/passes/check",
+      {
+        config: { rateLimit: false },
+        onRequest: async (request, reply) => {
+          const match = /^Bearer (sgc_[A-Za-z0-9_-]{43})$/.exec(
+            request.headers.authorization ?? "",
+          );
+          const presented = Buffer.from(sha256(match?.[1] ?? ""), "hex");
+          if (!match || !timingSafeEqual(presented, expectedCheckHash))
+            return fail(reply, 401, "UNAUTHENTICATED");
+          return undefined;
+        },
+        bodyLimit: 1024,
+        schema: {
+          response: {
+            ...errors,
+            200: {
+              type: "object",
+              additionalProperties: false,
+              required: ["valid"],
+              properties: { valid: { type: "boolean" } },
+            },
+          },
+          querystring: emptyQuery,
+          body: {
+            type: "object",
+            additionalProperties: false,
+            required: ["pass_code"],
+            properties: { pass_code: { type: "string", maxLength: 16 } },
+          },
+        },
+      },
+      async (request) => ({
+        valid: await repository.passIsLive(
+          request.body.pass_code.toUpperCase(),
+          new Date(clock().getTime() - passLifeMs),
+        ),
+      }),
+    );
   }
 
   app.post<{
@@ -152,6 +226,7 @@ export function buildAttendantApp(options: AttendantAppOptions) {
   }>(
     "/verifications/challenges",
     {
+      config: { rateLimit: false },
       onRequest: requireGateway,
       bodyLimit: 4096,
       schema: {
@@ -284,9 +359,12 @@ export function buildAttendantApp(options: AttendantAppOptions) {
   app.post<{ Body: { authorization: string } }>(
     "/operations/execute",
     {
+      config: { rateLimit: false },
       onRequest: requireGateway,
       schema: {
-        response: { ...errors, 200: { oneOf: operationOutcomes } },
+        // Only this answer and the status one carry the pass code, for the
+        // holder's booking list.
+        response: { ...errors, 200: { oneOf: executeOutcomes } },
         querystring: emptyQuery,
         body: {
           type: "object",
@@ -331,7 +409,11 @@ export function buildAttendantApp(options: AttendantAppOptions) {
           now: clock,
         });
         return record.status === "SUCCEEDED"
-          ? { status: "SUCCEEDED", service_result_ref: record.serviceResultRef }
+          ? {
+              status: "SUCCEEDED",
+              service_result_ref: record.serviceResultRef,
+              ...(record.passCode ? { pass_code: record.passCode } : {}),
+            }
           : { status: "FAILED", code: record.code };
       } catch (error) {
         if (error instanceof ExpiredAuthorizationError)
@@ -346,6 +428,7 @@ export function buildAttendantApp(options: AttendantAppOptions) {
   app.post<{ Body: { workflow_id: string; appointment_ref: string } }>(
     "/appointments/links",
     {
+      config: { rateLimit: false },
       onRequest: requireGateway,
       bodyLimit: 1024,
       schema: {
@@ -384,13 +467,14 @@ export function buildAttendantApp(options: AttendantAppOptions) {
   app.get<{ Querystring: { idempotency_key: string } }>(
     "/operations/status",
     {
+      config: { rateLimit: false },
       onRequest: requireGateway,
       schema: {
         response: {
           ...errors,
           200: {
             oneOf: [
-              ...operationOutcomes,
+              ...executeOutcomes,
               {
                 type: "object",
                 additionalProperties: false,
@@ -414,7 +498,11 @@ export function buildAttendantApp(options: AttendantAppOptions) {
       );
       if (!record) return { status: "NOT_RECORDED" };
       return record.status === "SUCCEEDED"
-        ? { status: "SUCCEEDED", service_result_ref: record.serviceResultRef }
+        ? {
+            status: "SUCCEEDED",
+            service_result_ref: record.serviceResultRef,
+            ...(record.passCode ? { pass_code: record.passCode } : {}),
+          }
         : { status: "FAILED", code: record.code };
     },
   );

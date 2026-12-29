@@ -1,4 +1,5 @@
-export type ListenName = "ISSUER" | "WALLET_AUTH" | "HOSPITAL" | "ATTENDANT";
+export type ListenName =
+  "ISSUER" | "WALLET_AUTH" | "HOSPITAL" | "ATTENDANT" | "RUNNER";
 
 function port(value: string, name: string): number {
   const number = Number(value);

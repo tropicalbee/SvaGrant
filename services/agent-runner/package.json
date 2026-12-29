@@ -1,0 +1,21 @@
+{
+  "name": "@svagrant/agent-runner",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --project tsconfig.build.json && node -e \"require('node:fs').writeFileSync('../../.scratch/build/agent-runner/package.json', JSON.stringify({type:'module'}))\"",
+    "start": "npm run build && node ../../.scratch/build/agent-runner/services/agent-runner/src/server.js",
+    "test": "vitest run",
+    "typecheck": "tsc --project tsconfig.json",
+    "lint": "eslint .",
+    "format": "prettier --write . --ignore-path ../../.prettierignore",
+    "format:check": "prettier --check . --ignore-path ../../.prettierignore",
+    "test:coverage": "vitest run --coverage --coverage.include=src/**/*.ts --coverage.exclude=src/server.ts --coverage.thresholds.lines=80 --coverage.clean=false --coverage.reportsDirectory=../../.scratch/coverage/agent-runner"
+  },
+  "dependencies": {
+    "@svagrant/service-kit": "0.0.0",
+    "fastify": "5.12.8",
+    "jose": "6.2.19"
+  }
+}

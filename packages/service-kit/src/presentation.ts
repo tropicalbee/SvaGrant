@@ -14,6 +14,7 @@ export interface ChallengeIssuer {
   issue(
     requestRef: string,
     notAfter?: Date,
+    maxSeconds?: number,
   ): Promise<{ nonce: string; expiresAt: Date }>;
   consumeHash(
     verifierId: string,

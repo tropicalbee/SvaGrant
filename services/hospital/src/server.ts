@@ -3,6 +3,7 @@ import pg from "pg";
 import { createChallengeStore } from "../../../packages/challenge-store/src/index.js";
 import { listenAddress } from "../../../packages/service-kit/src/listen.js";
 import { statusListFetch } from "../../../packages/service-kit/src/status-list.js";
+import { limitSettings } from "../../../packages/service-kit/src/rate-limit.js";
 import { buildHospitalApp } from "./app.js";
 import { loadConfig } from "./config.js";
 import { createPgRepository } from "./repository.js";
@@ -18,7 +19,13 @@ const challenges = createChallengeStore(pool, {
   verifierId: config.verifierId,
   ttlSeconds: 300,
 });
-const app = buildHospitalApp({ config, repository, challenges, fetchImpl });
+const app = buildHospitalApp({
+  config,
+  repository,
+  challenges,
+  fetchImpl,
+  ...limitSettings(process.env),
+});
 app.get("/healthz", () => ({ status: "ok" }));
 app.addHook("onClose", () => pool.end());
 for (const signal of ["SIGINT", "SIGTERM"] as const)

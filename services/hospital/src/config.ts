@@ -20,6 +20,9 @@ export interface HospitalConfig {
   statusListUrls: Readonly<Record<string, string>>;
   // SHA-256 of the officer secret; absent leaves the officer route unregistered.
   officerTokenSha256?: string;
+  // Where the desk checks an attendant pass; absent: it cannot.
+  passCheck?: { url: string; token: string };
+  // Empty: slots are made at request time (see visits.ts).
   slots: string[];
   publicBaseUrl?: string;
   requestTtlSeconds?: number;
@@ -49,11 +52,6 @@ export function validatePublicBaseUrl(value: string): string {
     throw new Error("Invalid hospital public base URL");
   }
 }
-export const defaultSlots = [
-  "2026-12-10T09:00:00Z",
-  "2026-12-10T09:30:00Z",
-  "2026-12-10T10:00:00Z",
-];
 
 export function parsePolicy(text: string): {
   version: string;
@@ -83,6 +81,23 @@ export function parsePolicy(text: string): {
   return { version, requiredClaims };
 }
 
+// Without the token the hospital starts as before; with it, the attendant's
+// address must be one that keeps the token private.
+function passCheckSettings(env: NodeJS.ProcessEnv) {
+  const token = env.SVAGRANT_ATTENDANT_CHECK_TOKEN?.trim();
+  if (!token) return undefined;
+  if (!/^sgc_[A-Za-z0-9_-]{43}$/.test(token))
+    throw new Error("Invalid attendant check token");
+  try {
+    return {
+      url: validatePublicBaseUrl(env.SVAGRANT_ATTENDANT_URL?.trim() ?? ""),
+      token,
+    };
+  } catch {
+    throw new Error("Invalid attendant URL");
+  }
+}
+
 export async function loadConfig(
   env: NodeJS.ProcessEnv,
 ): Promise<HospitalConfig> {
@@ -105,6 +120,7 @@ export async function loadConfig(
     !/^sgo_[A-Za-z0-9_-]{43}$/.test(officerToken)
   )
     throw new Error("Invalid hospital officer token");
+  const passCheck = passCheckSettings(env);
   const slots = (env.SVAGRANT_HOSPITAL_SLOTS ?? "")
     .split(",")
     .map((slot) => slot.trim())
@@ -122,6 +138,7 @@ export async function loadConfig(
             .digest("hex"),
         }
       : {}),
-    slots: slots.length > 0 ? slots : defaultSlots,
+    ...(passCheck ? { passCheck } : {}),
+    slots,
   };
 }

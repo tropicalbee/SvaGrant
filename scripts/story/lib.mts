@@ -40,8 +40,11 @@ export function need(env: NodeJS.ProcessEnv, name: string): string {
   return value;
 }
 
-// Synthetic markers for the private form. They must never reach the agent.
-export const DEPARTMENT_MARKER = "TEST_PRIVATE_DEPARTMENT_story";
+// Values of the private form. They must never reach the gateway or the agent.
+// The department is one of the hospital's fixed list: the scan looks for its id,
+// which the display name contains too. The reason carries a made-up marker.
+export const DEPARTMENT_ID = "cardiology";
+export const DEPARTMENT_MARKER = DEPARTMENT_ID;
 export const REASON_MARKER = "TEST_PRIVATE_REASON_story";
 
 export type Watch = "agent" | "owner";
@@ -90,9 +93,14 @@ export class Run {
     console.log(`story: ${line}`);
   }
 
-  // The owner may read their own values; the invited person's must not appear.
+  // What the gateway answers the owner: their own values may appear, the invited
+  // person's and the private form's (which the gateway never gets) must not.
   ownerForbidden(): string[] {
-    return this.record?.tara ? personValues(this.record.tara) : [];
+    const tara = this.record?.tara;
+    return [
+      ...(tara ? personValues(tara) : []),
+      ...(this.record?.markers ?? []),
+    ];
   }
 
   finish(): void {

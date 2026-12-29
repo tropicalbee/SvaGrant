@@ -132,6 +132,7 @@ export async function registerIssuance(
   app.post<{ Body: { profile_id: string } }>(
     "/offers",
     {
+      config: { rateLimit: false },
       bodyLimit: 256,
       onRequest: (request, reply, done) => {
         const header = request.headers.authorization ?? "";

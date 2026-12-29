@@ -1,5 +1,7 @@
 import pg from "pg";
 import { listenAddress } from "../../../packages/service-kit/src/listen.js";
+import { limitSettings } from "../../../packages/service-kit/src/rate-limit.js";
+import { loadGuestConfig } from "./guests.js";
 import { buildWalletAuthApp } from "./app.js";
 import {
   loadGatewayConfig,
@@ -18,7 +20,15 @@ try {
     connectionString: process.env.DATABASE_URL_WALLET_AUTH,
   });
   const repository = createPgRepository(pool);
-  const app = buildWalletAuthApp({ repository, sourceKey, gateway, issuer });
+  const guests = loadGuestConfig(process.env);
+  const app = buildWalletAuthApp({
+    repository,
+    sourceKey,
+    gateway,
+    issuer,
+    ...(guests ? { guests } : {}),
+    ...limitSettings(process.env),
+  });
   app.get("/healthz", () => ({ status: "ok" }));
   app.addHook("onClose", () => pool.end());
   for (const signal of ["SIGINT", "SIGTERM"] as const)

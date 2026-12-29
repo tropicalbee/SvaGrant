@@ -46,6 +46,28 @@ export function memoryRepository() {
   }
   const repository: Repository = {
     migrate: () => Promise.resolve(),
+    createGuests(guests, expiresAt, now, limit) {
+      const live = [...accounts.values()].filter(
+        (a) => a.expiresAt && a.expiresAt > now,
+      ).length;
+      if (live >= limit * guests.length) return Promise.resolve(undefined);
+      const created = guests.map((guest) => ({
+        ...guest,
+        id: randomUUID(),
+        failedAttempts: 0,
+        lockedUntil: null,
+        expiresAt: new Date(expiresAt),
+      }));
+      for (const account of created) accounts.set(account.id, account);
+      return Promise.resolve(structuredClone(created));
+    },
+    expireAccounts(ids, now) {
+      for (const id of ids) {
+        const account = accounts.get(id);
+        if (account?.expiresAt) account.expiresAt = new Date(now);
+      }
+      return Promise.resolve();
+    },
     createAccount(profileId, passwordHash) {
       if ([...accounts.values()].some((a) => a.profileId === profileId))
         return Promise.resolve(undefined);
@@ -55,6 +77,8 @@ export function memoryRepository() {
         passwordHash,
         failedAttempts: 0,
         lockedUntil: null,
+        persona: ["meera", "tara"].includes(profileId) ? profileId : null,
+        expiresAt: null,
       };
       accounts.set(account.id, account);
       return Promise.resolve(structuredClone(account));
