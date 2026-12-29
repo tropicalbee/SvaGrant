@@ -51,6 +51,7 @@ TERMINAL = frozenset(
     {"SUCCEEDED", "COMPLETED", "PARTIALLY_COMPLETED", "CANCELLED", "FAILED", "EXPIRED"}
 )
 UNRESOLVED = frozenset({"UNKNOWN", "EXECUTING"})
+OPEN_EXECUTIONS = frozenset({"AUTHORIZED", "IN_PROGRESS", "UNKNOWN"})
 REFERENCES = ("workflow_id", "grant_id", "request_id", "execution_id")
 
 
@@ -74,6 +75,15 @@ def step_event(tool: str, result: ToolResult, state: str) -> dict[str, Any] | No
     if isinstance(code, str) and code in CODES:
         event["error"] = code
     return event
+
+
+def unsettled(result: ToolResult) -> bool:
+    """A reconcile worth trying again: no answer yet, too early, or unreachable."""
+    error = result.data.get("error", {})
+    return result.data.get("state") in OPEN_EXECUTIONS or error.get("code") in {
+        "CONFLICT",
+        "GATEWAY_UNAVAILABLE",
+    }
 
 
 class Transcript:
@@ -155,6 +165,19 @@ class Agent:
                     # Asked by an earlier run; the answer is still outstanding.
                     self.pending_grant = waiting
                     self.state = "AWAITING_DELEGATION"
+            open_execution = next(
+                (
+                    branch["pending_execution_id"]
+                    for branch in result.data.get("operations", [])
+                    if branch.get("operation") == self.job
+                    and "pending_execution_id" in branch
+                ),
+                None,
+            )
+            if open_execution:
+                # Left by an earlier run, which alone was given its execution_id.
+                self.execution_ids.add(open_execution)
+                self.state = "UNKNOWN"
         elif result.data.get("error", {}).get("code") == "EXECUTION_UNKNOWN":
             self.state = "UNKNOWN"
         elif name == "request_delegation" and result.data.get("status") == "PROPOSED":
@@ -206,6 +229,18 @@ class Agent:
             self.sleep(min(2, max(0, deadline - self.clock())))
         self.state = "WAITING_FOR_HUMAN"
         return ToolResult(0, {"state": self.state})
+
+    def _reconcile(self, arguments: dict[str, Any]) -> ToolResult:
+        """One turn of the model: ask until it is settled or the time is up."""
+        deadline = self.clock() + self.human_timeout
+        while True:
+            result = self.gateway.call("reconcile_operation", arguments)
+            if result.data.get("error", {}).get("code") == "CONFLICT":
+                # Too early, or already settled: then no reconcile will ever pass.
+                result = self.gateway.settled(arguments["execution_id"]) or result
+            if not unsettled(result) or self.clock() >= deadline:
+                return result
+            self.sleep(min(2, max(0, deadline - self.clock())))
 
     def _released(self, name: str, result: ToolResult) -> None:
         """A failed booking that the gateway opened again waits for a new form."""
@@ -334,11 +369,12 @@ class Agent:
             self.transcript.write(
                 {"output": {"name": decision.name, "arguments": arguments}}
             )
-            result = (
-                self._human()
-                if decision.name == "wait_for_human"
-                else self.gateway.call(decision.name, arguments)
-            )
+            if decision.name == "wait_for_human":
+                result = self._human()
+            elif decision.name == "reconcile_operation":
+                result = self._reconcile(arguments)
+            else:
+                result = self.gateway.call(decision.name, arguments)
             if (
                 self.workflow_id
                 and result.data.get("workflow_id", self.workflow_id) != self.workflow_id
@@ -347,6 +383,8 @@ class Agent:
             self._observe(decision.name, result)
             self._history(turn, decision.name, arguments, result)
             self._released(decision.name, result)
+            if decision.name == "reconcile_operation" and unsettled(result):
+                return "EXECUTION_UNKNOWN"
             if self.state in TERMINAL and not self.unreconciled:
                 return "SUCCEEDED" if self.state == "COMPLETED" else self.state
         return self._bounded_result()

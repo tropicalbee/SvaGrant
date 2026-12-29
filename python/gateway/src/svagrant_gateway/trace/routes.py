@@ -12,6 +12,7 @@ from svagrant_gateway.auth import CitizenPrincipal, citizen_principal
 from svagrant_gateway.delegation.rules import displayed_workflow_state
 from svagrant_gateway.receipts import VerifiedReceipt
 from svagrant_gateway.registry.errors import ApiError
+from svagrant_gateway.workflows.service import citizen_branch
 
 from .store import CallRecord
 
@@ -102,6 +103,13 @@ def install_trace_routes(app: FastAPI) -> None:
                 if item.subject_ref == citizen.ref
                 for record in tx.receipts(item.id)
             ]
+            now = state.auth_clock()
+            # The same reading as the visit page.
+            shown = displayed_workflow_state(
+                workflow,
+                [citizen_branch(tx, workflow, item, now) for item in operations],
+                now,
+            )
         repository = state.call_repository
         calls = repository.calls(workflow_id) if repository else []
         truncated = bool(repository) and repository.truncated(workflow_id)
@@ -109,7 +117,7 @@ def install_trace_routes(app: FastAPI) -> None:
         response.headers["Cache-Control"] = "no-store"
         return Trace(
             workflow_id=workflow_id,
-            state=displayed_workflow_state(workflow, operations, state.auth_clock()),
+            state=shown,
             calls=[
                 Call(
                     id=item.id,

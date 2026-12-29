@@ -17,8 +17,11 @@ from svagrant_gateway.auth import (
 from svagrant_gateway.auth.principals import fresh_citizen_principal
 from svagrant_gateway.delegation.context import context, idempotency_key
 from svagrant_gateway.delegation.idempotency import run_idempotent
+from svagrant_gateway.execution.routes import context as execution_context
 from svagrant_gateway.registry.errors import ApiError
 from svagrant_gateway.registry.pagination import Page, Paginator
+from svagrant_gateway.workflows.schemas import CancelBody, CitizenWorkflowResponse
+from svagrant_gateway.workflows.service import read_workflow
 
 from .schemas import (
     AcceptRequest,
@@ -35,6 +38,7 @@ from .service import (
     decide_invitation,
     read_invitation,
 )
+from .visit import cancel_visit
 
 Agent = Annotated[AgentPrincipal, Depends(agent_principal)]
 Citizen = Annotated[CitizenPrincipal, Depends(citizen_principal)]
@@ -76,6 +80,27 @@ def install_invitation_routes(app: FastAPI, paginator: Paginator | None = None) 
                 expires_at=item.expires_at,
             ),
         )
+
+    @app.post(
+        "/api/v1/citizen/workflows/{workflow_id}/visit/cancel",
+        response_model=CitizenWorkflowResponse,
+        response_model_exclude_unset=True,
+    )
+    def visit_cancel(
+        workflow_id: UUID,
+        body: CancelBody,
+        request: Request,
+        response: Response,
+        citizen: Annotated[CitizenPrincipal, Depends(fresh_citizen_principal)],
+    ) -> CitizenWorkflowResponse:
+        cancel_visit(
+            execution_context(request),
+            request.app.state.link_client,
+            citizen,
+            workflow_id,
+        )
+        response.headers["Cache-Control"] = "no-store"
+        return read_workflow(context(request), citizen, workflow_id)
 
     @app.post(
         "/api/v1/workflows/{workflow_id}/invitations",

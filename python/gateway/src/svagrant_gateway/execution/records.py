@@ -27,6 +27,8 @@ class ExecutionRecord:
     service_result_ref: UUID | None = None
     # For the pass holder's own bookings only.
     pass_code: str | None = None
+    # Set on the owner's booking when they cancel the visit.
+    cancelled_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -42,6 +44,8 @@ class BookingRecord:
     created_at: datetime
     updated_at: datetime
     pass_code: str | None = None
+    # The visit's cancel time, also on the pass booked for it.
+    cancelled_at: datetime | None = None
 
 
 @dataclass(frozen=True)

@@ -40,6 +40,7 @@ NAMES = {
     "cancel_pending_workflow",
     "get_private_input_link",
     "request_operation_authorization",
+    "reconcile_pending_operation",
 }
 FORBIDDEN = [
     "get_full_identity_document",
@@ -137,6 +138,8 @@ async def test_PRIV_02_every_tool_uses_shared_projection(
         "cancel_pending_workflow",
         "get_private_input_link",
         "request_operation_authorization",
+        # Its own test: test_AUTH_MCP_reconcile.py.
+        "reconcile_pending_operation",
     } == NAMES
     assert all(
         request.headers["authorization"] == "Bearer " + TOKEN
@@ -235,9 +238,15 @@ async def test_PRIV_05_tool_annotations_describe_reads_and_execution(
         assert cancel.read_only_hint is False
         assert cancel.destructive_hint is True
         assert cancel.idempotent_hint is False
+        settle = tools["reconcile_pending_operation"].annotations
+        assert settle is not None
+        assert settle.read_only_hint is False
+        assert settle.destructive_hint is False
+        assert settle.idempotent_hint is True
         assert set(tools) == reads | writes | {
             "execute_authorized_operation",
             "cancel_pending_workflow",
+            "reconcile_pending_operation",
         }
         assert all(tool.annotations is not None for tool in tools.values())
         assert fake.requests == []

@@ -1,7 +1,8 @@
-"""Gateway-to-attendant appointment link call (ADR-033).
+"""Gateway calls about an appointment: the link (ADR-033) and a visit's cancel.
 
-The payload is a workflow id and a gateway-minted reference. It never carries a
-subject, a claim, a department or the hospital's own booking reference (PRIV-10).
+A link carries a workflow id and a gateway-minted reference, a cancel the workflow id
+alone. Neither carries a subject, a claim, a department or the hospital's own booking
+reference (PRIV-10).
 """
 
 import json
@@ -17,6 +18,8 @@ from svagrant_gateway.consent.verifier import CREDENTIAL, MAX_RESPONSE_BYTES, No
 from svagrant_gateway.registry.models import ServiceRecord
 
 LINK_PATH = "/appointments/links"
+REVOKE_PATH = "/appointments/revoke"
+CANCEL_PATH = "/visits/cancel"
 
 
 class LinkError(Exception):
@@ -26,9 +29,23 @@ class LinkError(Exception):
         super().__init__("Appointment link failed")
 
 
+class VisitPassed(Exception):
+    """The hospital will not cancel a visit whose time has passed."""
+
+
 class LinkResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     status: Literal["LINKED"]
+
+
+class CancelResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    status: Literal["CANCELLED"]
+
+
+class RevokeResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    revoked: Literal[True]
 
 
 class LinkClient(Protocol):
@@ -36,6 +53,14 @@ class LinkClient(Protocol):
         self, service: ServiceRecord, workflow_id: UUID, appointment_ref: UUID
     ) -> None:
         """Return on `LINKED`; raise LinkError on anything else. Idempotent."""
+        ...
+
+    def cancel_visit(self, service: ServiceRecord, workflow_id: UUID) -> None:
+        """Return on `CANCELLED`; VisitPassed or LinkError otherwise. Idempotent."""
+        ...
+
+    def revoke(self, service: ServiceRecord, workflow_id: UUID) -> None:
+        """Return once no pass of the workflow is good. Idempotent."""
         ...
 
 
@@ -55,17 +80,35 @@ class HttpLinkClient:
     def link(
         self, service: ServiceRecord, workflow_id: UUID, appointment_ref: UUID
     ) -> None:
+        body = {
+            "workflow_id": str(workflow_id),
+            "appointment_ref": str(appointment_ref),
+        }
+        self._post(service, LINK_PATH, body, LinkResponse)
+
+    def cancel_visit(self, service: ServiceRecord, workflow_id: UUID) -> None:
+        body = {"workflow_id": str(workflow_id)}
+        self._post(service, CANCEL_PATH, body, CancelResponse, conflict=VisitPassed)
+
+    def revoke(self, service: ServiceRecord, workflow_id: UUID) -> None:
+        body = {"workflow_id": str(workflow_id)}
+        self._post(service, REVOKE_PATH, body, RevokeResponse)
+
+    def _post(
+        self,
+        service: ServiceRecord,
+        path: str,
+        body: dict,
+        expected: type[BaseModel],
+        *,
+        conflict: type[Exception] = LinkError,
+    ) -> None:
         credential = self._credentials.get(service.service_id)
         if not credential or not CREDENTIAL.fullmatch(credential):
             raise LinkError
         outgoing = urllib.request.Request(
-            service.trusted_origin.rstrip("/") + LINK_PATH,
-            data=json.dumps(
-                {
-                    "workflow_id": str(workflow_id),
-                    "appointment_ref": str(appointment_ref),
-                }
-            ).encode("utf-8"),
+            service.trusted_origin.rstrip("/") + path,
+            data=json.dumps(body).encode("utf-8"),
             headers={
                 "Content-Type": "application/json",
                 "Authorization": "Bearer " + credential,
@@ -79,6 +122,8 @@ class HttpLinkClient:
                 raw = reply.read(MAX_RESPONSE_BYTES + 1)
             if len(raw) > MAX_RESPONSE_BYTES:
                 raise LinkError
-            LinkResponse.model_validate_json(raw, strict=True)
+            expected.model_validate_json(raw, strict=True)
+        except urllib.error.HTTPError as error:
+            raise (conflict if error.code == 409 else LinkError) from None
         except (OSError, urllib.error.URLError, ValidationError, ValueError):
             raise LinkError from None

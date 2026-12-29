@@ -190,6 +190,7 @@ class BranchView(View):
     operation: str
     state: str
     pending_grant_id: UUID | None = None
+    pending_execution_id: UUID | None = None
 
 
 class WorkflowView(View):
@@ -348,6 +349,9 @@ def project(
         }
     result = {}
     for key, item in value.items():
+        # Only the branch this caller may act on names the booking it must settle.
+        if key == "pending_execution_id" and value.get("operation") not in jobs:
+            continue
         if key in {
             "workflow_id",
             "grant_id",
@@ -356,6 +360,7 @@ def project(
             "operation_ref",
             "invitation_id",
             "pending_grant_id",
+            "pending_execution_id",
         }:
             try:
                 result[key] = str(UUID(item))
@@ -501,6 +506,52 @@ class Gateway:
             except (httpx.RequestError, ValueError, ValidationError):
                 return None
         return status if status in STATES else None
+
+    def settled(self, execution_id: str) -> ToolResult | None:
+        """The agent's own execution, once it has succeeded or failed; else None."""
+        with self.lock:
+            try:
+                response = self.client.get(f"/api/v1/operations/{UUID(execution_id)}")
+                if response.status_code != 200:
+                    return None
+                view = ExecutionView.model_validate_json(response.content)
+            except (httpx.RequestError, ValueError, ValidationError):
+                return None
+            data = project(view.model_dump(mode="json"), jobs=self.jobs)
+            if data["execution_id"] != execution_id or data["state"] not in {
+                "SUCCEEDED",
+                "FAILED",
+            }:
+                return None
+            self._remember("reconcile_operation", data)
+            return ToolResult(response.status_code, data)
+
+    def reconcile_pending(self, arguments: Any) -> ToolResult:
+        """Settle the open booking of one branch, for a caller that lost its id."""
+        try:
+            args = Operation.model_validate_json(json.dumps(arguments)).model_dump(
+                mode="json"
+            )
+        except (TypeError, ValueError):
+            return error_result("VALIDATION_ERROR")
+        if args["operation"] not in self.jobs:
+            return error_result("VALIDATION_ERROR")
+        with self.lock:
+            view = self._call("get_workflow", {"workflow_id": args["workflow_id"]})
+            if "error" in view.data:
+                return view
+            pending = next(
+                (
+                    branch["pending_execution_id"]
+                    for branch in view.data.get("operations", [])
+                    if branch.get("operation") == args["operation"]
+                    and "pending_execution_id" in branch
+                ),
+                None,
+            )
+            if pending is None:
+                return error_result("CONFLICT")
+            return self._call("reconcile_operation", {"execution_id": pending})
 
     def _forget(self, workflow: str) -> None:
         for operation in JOBS:

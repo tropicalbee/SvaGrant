@@ -212,3 +212,37 @@ def test_PRIV_09_sql_participant_sees_the_workflow_but_not_the_owners_rows(engin
         assert [
             row.id for row in tx.citizen_invitations(OTHER, after=None, limit=50)
         ] == [owned["invitations"]]
+
+
+def test_PRIV_09_sql_a_cancelled_visit_ends_every_booking_of_the_workflow(engine):
+    with Session(engine) as db, db.begin():
+        tx = SqlExecutionTransaction(db, services())
+        owned = seed(tx, OWNER, NOW)
+        workflow = owned["workflow"]
+        [own] = tx.operations(workflow.id)
+        guest = branch(workflow.id, INVITED_ROLE, OTHER)
+        tx.add_branch(guest)
+        booking = add_execution(tx, guest.id, owned["grants"], NOW)
+        other_visit = seed(tx, OWNER, NOW)["workflow"]
+        db.get(OperationExecution, booking).pass_code = "K7Q2"
+        db.flush()
+        assert tx.has_succeeded_execution(own.id)
+        assert not tx.visit_cancelled(workflow.id)
+        [seen] = tx.citizen_bookings(OTHER, after=None, limit=50)
+        assert (seen.pass_code, seen.cancelled_at) == ("K7Q2", None)
+
+        assert tx.cancel_execution(owned["bookings"], NOW) is True
+        assert tx.cancel_execution(owned["bookings"], LATER) is False
+    with Session(engine) as db:
+        tx = SqlExecutionTransaction(db, services())
+        assert tx.visit_cancelled(workflow.id)
+        assert not tx.visit_cancelled(other_visit.id)
+        assert not tx.has_succeeded_execution(own.id)
+        [seen] = tx.citizen_bookings(OTHER, after=None, limit=50)
+        assert seen.pass_code is None and utc(seen.cancelled_at) == NOW
+        rows = tx.citizen_bookings(OWNER, after=None, limit=50)
+        ended = {row.workflow_id: row.cancelled_at for row in rows}
+        assert utc(ended[workflow.id]) == NOW and ended[other_visit.id] is None
+        assert [item.id for item in tx.lock_invitations(workflow.id)] == [
+            owned["invitations"]
+        ]

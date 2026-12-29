@@ -196,5 +196,12 @@ def test_CONS_01_sql_repository_persists_claims_locks_and_serialises_decisions()
             assert stored.state == "AWAITING_PRESENTATION"
             assert stored.expires_at == challenge_expiry
             assert tx.pending_for_subject(user_id, now) == []
+            assert tx.approved_check(operation.id) == (
+                expires,
+                "AWAITING_PRESENTATION",
+                challenge_expiry,
+                "sd_jwt_demo",
+            )
+            assert tx.approved_check(uuid4()) is None
     finally:
         repository.close()

@@ -34,6 +34,8 @@ class OperationResponse(BaseModel):
     state: str
     # For the agent only: its own request for this branch that waits for an answer.
     pending_grant_id: UUID | None = None
+    # For the agent only: the booking of this branch that is not settled yet.
+    pending_execution_id: UUID | None = None
 
 
 class WorkflowResponse(BaseModel):

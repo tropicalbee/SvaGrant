@@ -128,7 +128,7 @@ ALLOWED_NAMES = {"token_sha256", "idempotency_key"}
 ALTERED = {
     "users": {"guest_expires_at", "calendar_ref"},
     "consent_requests": {"desk_ticket"},
-    "operation_executions": {"pass_code"},
+    "operation_executions": {"pass_code", "cancelled_at"},
     "citizen_sessions": {"reauthenticated_at"},
     "audit_events": {"chain_seq", "prev_sha256", "row_sha256"},
     "invitations": {"service_ref", "operation", "appointment_ref"},

@@ -181,6 +181,8 @@ def install_intent_routes(app: FastAPI) -> None:
                     "PARTIALLY_COMPLETED",
                 }
                 or workflow.expires_at <= state.auth_clock()
+                # The stored state stays ACTIVE when a visit is cancelled.
+                or tx.visit_cancelled(workflow_id)
             ):
                 raise ApiError("CONFLICT")
             service = state.registry.private(branch.service_id)

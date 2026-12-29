@@ -66,6 +66,8 @@ class BookingView(BaseModel):
     created_at: datetime
     updated_at: datetime
     pass_code: str | None = None
+    # When the owner cancelled the visit this booking belongs to.
+    cancelled_at: datetime | None = None
 
 
 def context(request: Request) -> ExecutionContext:
@@ -110,6 +112,7 @@ def install_execution_routes(app: FastAPI, paginator: Paginator | None = None) -
                 | {
                     "created_at": utc(item.created_at),
                     "updated_at": utc(item.updated_at),
+                    "cancelled_at": item.cancelled_at and utc(item.cancelled_at),
                 }
             ),
         )

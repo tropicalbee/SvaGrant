@@ -38,7 +38,7 @@ The wallet and developer screens use sample data. The booking demo runs against 
 
 ## Claude books a visit
 
-Claude connects through the MCP server, which gives it 13 tools. On 28 December 2026, Claude Sonnet 5.5 booked Meera's visit against the live local services in 51 seconds, while a script played Meera in her wallet. The first attempt went ahead without her permission and was refused. Claude then waited for her approval and booked the visit.
+Claude connects through the MCP server, which gives it 14 tools (13 on the day of the run described here). On 28 December 2026, Claude Sonnet 5.5 booked Meera's visit against the live local services in 51 seconds, while a script played Meera in her wallet. The first attempt went ahead without her permission and was refused. Claude then waited for her approval and booked the visit.
 
 Afterwards Claude was asked what it knew about her. It said it did not know her full name, date of birth, ID number or the reason for the visit.
 
@@ -69,7 +69,7 @@ flowchart LR
 | Gateway: policies, permissions, consent, receipts, audit chain | Python, FastAPI, SQLAlchemy, PostgreSQL |
 | Issuer, wallet sign-in, hospital and attendant services        | TypeScript, Fastify, PostgreSQL         |
 | Wallet                                                         | TypeScript, IndexedDB, Web Crypto       |
-| Agent and MCP server (13 tools)                                | Python                                  |
+| Agent and MCP server (14 tools)                                | Python                                  |
 | Web page                                                       | React, Vite, Tailwind CSS               |
 
 Credentials are SD-JWT VCs signed with ES256 and bound to a key in the wallet. Each check uses a one-time challenge. Permissions are limited to one service, one operation and one use, and they expire.

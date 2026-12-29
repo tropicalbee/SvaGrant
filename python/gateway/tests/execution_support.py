@@ -94,6 +94,16 @@ class MemoryExecutionTransaction(MemoryConsentTransaction):
             branch = self.store.operations[record.operation_ref]
             if branch.subject_ref != subject_ref:
                 continue
+            ended = max(
+                (
+                    item.cancelled_at
+                    for item in self.store.execution_rows.values()
+                    if item.cancelled_at is not None
+                    and self.store.operations[item.operation_ref].workflow_id
+                    == branch.workflow_id
+                ),
+                default=None,
+            )
             rows.append(
                 BookingRecord(
                     record.id,
@@ -104,7 +114,8 @@ class MemoryExecutionTransaction(MemoryConsentTransaction):
                     record.service_result_ref,
                     created.get(record.id, record.updated_at),
                     record.updated_at,
-                    record.pass_code,
+                    None if ended else record.pass_code,
+                    ended,
                 )
             )
         return newest(
@@ -120,6 +131,13 @@ class MemoryExecutionTransaction(MemoryConsentTransaction):
 
     def save_execution(self, record):
         self.store.execution_rows[record.id] = record
+
+    def cancel_execution(self, ref, now):
+        record = self.store.execution_rows[ref]
+        if record.cancelled_at is not None:
+            return False
+        self.store.execution_rows[ref] = replace(record, cancelled_at=now)
+        return True
 
     def update_grant(self, ref, expected_state, state, now, count):
         current = self.store.grants.get(ref)

@@ -406,6 +406,7 @@ class OperationExecution(Identified, Created, Base):
     attempt_count: Mapped[int] = mapped_column(Integer(), default=0)
     service_result_ref: Mapped[UUID | None] = mapped_column(Uuid())
     pass_code: Mapped[str | None] = mapped_column(String(4))
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now
     )

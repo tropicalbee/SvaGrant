@@ -348,6 +348,7 @@ def test_PRIV_09_bookings_stay_with_the_branch_subject(env):
             "service_result_ref",
             "created_at",
             "updated_at",
+            "cancelled_at",
             "pass_code",
         }
         for secret in (

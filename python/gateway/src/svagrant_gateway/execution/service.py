@@ -509,7 +509,12 @@ def reserve(
         )
         if not decision.allowed:
             raise ApiError(decision.code or "POLICY_DENIED")
-        if branch.state != "READY_FOR_EXECUTION" or workflow.expires_at <= ctx.now:
+        if (
+            branch.state != "READY_FOR_EXECUTION"
+            or workflow.expires_at <= ctx.now
+            # An approval freed by a refused booking must not outlive the visit.
+            or tx.visit_cancelled(workflow_id)
+        ):
             raise ApiError("CONFLICT")
         intent = tx.grant_intent(operation_grant.id)
         if intent != tx.intent(branch.id):

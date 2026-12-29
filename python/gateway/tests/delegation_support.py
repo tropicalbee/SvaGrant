@@ -118,6 +118,25 @@ class MemoryTransaction:
         ]
         return max(ends, default=None)
 
+    def approved_check(
+        self, operation_ref: UUID
+    ) -> tuple[datetime, str, datetime, str] | None:
+        checks = [
+            (consent, verification)
+            for verification in getattr(self.store, "verifications", {}).values()
+            for consent in [self.store.consents[verification.consent_request_id]]
+            if consent.operation_ref == operation_ref and consent.state == "APPROVED"
+        ]
+        if not checks:
+            return None
+        consent, verification = max(checks, key=lambda pair: pair[0].issued_at)
+        return (
+            consent.expires_at,
+            verification.state,
+            verification.expires_at,
+            verification.verification_method,
+        )
+
     def workflow(
         self, workflow_id: UUID, *, lock: bool = False
     ) -> WorkflowRecord | None:
@@ -218,8 +237,19 @@ class MemoryTransaction:
             item.operation_ref == operation_ref
             and item.state == "SUCCEEDED"
             and item.service_result_ref is not None
+            and item.cancelled_at is None
             for item in getattr(self.store, "execution_rows", {}).values()
         )
+
+    def visit_cancelled(self, workflow_id: UUID) -> bool:
+        return any(
+            item.cancelled_at is not None
+            and self.store.operations[item.operation_ref].workflow_id == workflow_id
+            for item in getattr(self.store, "execution_rows", {}).values()
+        )
+
+    def lock_invitations(self, workflow_id: UUID) -> list[InvitationRecord]:
+        return self.invitations_for(workflow_id)
 
     def invitation(
         self, invitation_id: UUID, *, lock: bool = False

@@ -6,8 +6,8 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
-from sqlalchemy import Engine, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy import Engine, func, select, update
+from sqlalchemy.orm import Session, aliased
 
 from svagrant_gateway.consent.records import VerificationRecord
 from svagrant_gateway.consent.repository import (
@@ -57,6 +57,10 @@ class ExecutionTransaction(ConsentTransaction, Protocol):
 
     def add_execution(self, record: ExecutionRecord) -> None: ...
     def save_execution(self, record: ExecutionRecord) -> None: ...
+    def cancel_execution(self, ref: UUID, now: datetime) -> bool:
+        """Mark the booking cancelled; false when it already was."""
+        ...
+
     def update_grant(
         self, ref: UUID, expected_state: str, state: str, now: datetime, count: int
     ) -> bool: ...
@@ -198,6 +202,7 @@ class SqlExecutionTransaction(SqlConsentTransaction):
             row.updated_at,
             row.service_result_ref,
             row.pass_code,
+            row.cancelled_at,
         )
 
     def execution(self, ref: UUID, *, lock: bool = False) -> ExecutionRecord | None:
@@ -218,12 +223,22 @@ class SqlExecutionTransaction(SqlConsentTransaction):
     def citizen_bookings(
         self, subject_ref: UUID, *, after: tuple[datetime, UUID] | None, limit: int
     ) -> list[BookingRecord]:
+        visit = aliased(OperationExecution)
+        branch = aliased(WorkflowOperation)
+        cancelled = (
+            select(func.max(visit.cancelled_at))
+            .join(branch, visit.operation_ref == branch.id)
+            .where(branch.workflow_id == WorkflowOperation.workflow_id)
+            .correlate(WorkflowOperation)
+            .scalar_subquery()
+        )
         query = (
             select(
                 OperationExecution,
                 WorkflowOperation.workflow_id,
                 Service.service_id,
                 WorkflowOperation.operation,
+                cancelled,
             )
             .join(
                 WorkflowOperation,
@@ -245,9 +260,10 @@ class SqlExecutionTransaction(SqlConsentTransaction):
                 row.service_result_ref,
                 row.created_at,
                 row.updated_at,
-                row.pass_code,
+                None if ended else row.pass_code,
+                ended,
             )
-            for row, workflow_id, service_id, operation in self.db.execute(page)
+            for row, workflow_id, service_id, operation, ended in self.db.execute(page)
         ]
 
     def add_execution(self, record: ExecutionRecord) -> None:
@@ -275,6 +291,20 @@ class SqlExecutionTransaction(SqlConsentTransaction):
                 service_result_ref=record.service_result_ref,
                 pass_code=record.pass_code,
             )
+        )
+
+    def cancel_execution(self, ref: UUID, now: datetime) -> bool:
+        return (
+            self.db.scalar(
+                update(OperationExecution)
+                .where(
+                    OperationExecution.id == ref,
+                    OperationExecution.cancelled_at.is_(None),
+                )
+                .values(cancelled_at=now)
+                .returning(OperationExecution.id)
+            )
+            is not None
         )
 
     def update_grant(

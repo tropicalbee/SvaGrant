@@ -422,6 +422,32 @@ def test_AGENT_05_a_restarted_pass_run_waits_for_the_waiting_permission(world) -
     assert len(consents) == 1
 
 
+def test_AGENT_05_a_restarted_pass_run_takes_a_refusal_as_final(world) -> None:
+    flow = world.flow
+    workflow = accepted(world)
+    first, _ = world.run(PASS, workflow, lambda: None)
+    assert first == "WAITING_FOR_HUMAN"
+
+    def reject() -> None:
+        for grant in list(flow.repo.grants.values()):
+            if grant.state == "PROPOSED":
+                refused = flow.other_client.post(
+                    f"/api/v1/citizen/delegations/{grant.id}/reject",
+                    headers=flow.other_headers,
+                )
+                assert refused.status_code == 200, refused.text
+
+    result, _ = world.run(PASS, workflow, reject)
+    assert result == "CANCELLED"
+    # One request for the invited branch, by the first run; none after the no.
+    asked = [
+        r
+        for r in world.requests
+        if r.method == "POST" and r.url.path == "/api/v1/delegations/request"
+    ]
+    assert len(asked) == 1
+
+
 def test_AGENT_05_one_caller_with_both_jobs_finishes_the_pass(world) -> None:
     """What the MCP server's gateway is: the same tools, both operations."""
     flow = world.flow

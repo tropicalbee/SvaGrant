@@ -101,7 +101,9 @@ def install_workflow_routes(app: FastAPI, paginator: Paginator | None = None) ->
             key,
             body,
             lambda: cancel_workflow(execution_context(request), agent, workflow_id),
-            lambda ref: read_workflow(ctx, agent, ref),
+            lambda ref: read_workflow(
+                ctx, agent, ref, request.app.state.execution_repository
+            ),
         )
 
     @app.get(
@@ -146,7 +148,12 @@ def install_workflow_routes(app: FastAPI, paginator: Paginator | None = None) ->
     def agent_workflow(
         workflow_id: UUID, request: Request, agent: Agent
     ) -> WorkflowResponse:
-        return read_workflow(context(request), agent, workflow_id)
+        return read_workflow(
+            context(request),
+            agent,
+            workflow_id,
+            request.app.state.execution_repository,
+        )
 
     @app.get(
         "/api/v1/citizen/workflows/{workflow_id}",

@@ -6,7 +6,7 @@ import anyio
 from mcp import types
 from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel import Server
-from svagrant_agent.tools import ARGUMENTS, Gateway
+from svagrant_agent.tools import ARGUMENTS, Gateway, Operation
 
 TOOL_ALIASES = {
     "discover_services": "discover_services",
@@ -22,6 +22,7 @@ TOOL_ALIASES = {
     "cancel_pending_workflow": "cancel_workflow",
     "get_private_input_link": "get_private_input_link",
     "request_operation_authorization": "request_operation_approval",
+    "reconcile_pending_operation": "reconcile_pending",
 }
 TOOL_DESCRIPTIONS = {
     "discover_services": "List public descriptions of available services.",
@@ -37,6 +38,7 @@ TOOL_DESCRIPTIONS = {
     "cancel_pending_workflow": "Cancel pending activity in the caller's workflow.",
     "get_private_input_link": "Read the reviewed public service input form URL.",
     "request_operation_authorization": "Request citizen operation approval.",
+    "reconcile_pending_operation": "Ask the service how an unanswered booking ended.",
 }
 READ_ONLY = types.ToolAnnotations(read_only_hint=True)
 CREATES_RECORD = types.ToolAnnotations(
@@ -60,6 +62,10 @@ TOOL_ANNOTATIONS = {
     "execute_authorized_operation": types.ToolAnnotations(
         read_only_hint=False, destructive_hint=True, idempotent_hint=False
     ),
+    # Settles a booking already sent; it never sends one.
+    "reconcile_pending_operation": types.ToolAnnotations(
+        read_only_hint=False, destructive_hint=False, idempotent_hint=True
+    ),
 }
 
 
@@ -73,7 +79,11 @@ def build_server(gateway: Gateway) -> Server[None]:
                     name=name,
                     description=TOOL_DESCRIPTIONS[name],
                     annotations=TOOL_ANNOTATIONS[name],
-                    input_schema=ARGUMENTS[target].model_json_schema(),
+                    input_schema=(
+                        Operation
+                        if target == "reconcile_pending"
+                        else ARGUMENTS[target]
+                    ).model_json_schema(),
                 )
                 for name, target in TOOL_ALIASES.items()
             ]
@@ -82,9 +92,14 @@ def build_server(gateway: Gateway) -> Server[None]:
     async def call_tool(
         context: ServerRequestContext[None], params: types.CallToolRequestParams
     ) -> types.CallToolResult:
-        result = await anyio.to_thread.run_sync(
-            gateway.call, TOOL_ALIASES.get(params.name, ""), params.arguments or {}
-        )
+        target = TOOL_ALIASES.get(params.name, "")
+        arguments = params.arguments or {}
+        if target == "reconcile_pending":
+            result = await anyio.to_thread.run_sync(
+                gateway.reconcile_pending, arguments
+            )
+        else:
+            result = await anyio.to_thread.run_sync(gateway.call, target, arguments)
         return types.CallToolResult(
             content=[types.TextContent(type="text", text=json.dumps(result.data))],
             structured_content=result.data,

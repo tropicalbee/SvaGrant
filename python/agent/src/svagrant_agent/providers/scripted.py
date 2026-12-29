@@ -60,6 +60,15 @@ class DemoScriptedProvider:
             if not isinstance(result, dict) or "workflow_id" not in result:
                 continue
             args = {"workflow_id": result["workflow_id"], "operation": self.job}
+            for branch in result.get("operations", []):
+                if (
+                    branch.get("operation") == self.job
+                    and "pending_execution_id" in branch
+                ):
+                    return Decision(
+                        "reconcile_operation",
+                        {"execution_id": branch["pending_execution_id"]},
+                    )
             state = result.get("state")
             if state not in {None, "DRAFT", "AWAITING_DELEGATION", "UNKNOWN"}:
                 for branch in result.get("operations", []):

@@ -45,7 +45,11 @@ def can_run(
     """The caller's own unfinished part: the owner's visit, or an accepted pass."""
     with request.app.state.execution_repository.transaction() as tx:
         workflow = tx.workflow(workflow_id)
-        if workflow is None or workflow.state == "CANCELLED":
+        if (
+            workflow is None
+            or workflow.state == "CANCELLED"
+            or tx.visit_cancelled(workflow_id)
+        ):
             return False
         branches = displayed_operations(workflow, tx.operations(workflow_id), now)
     return any(

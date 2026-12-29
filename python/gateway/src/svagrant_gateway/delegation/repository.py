@@ -24,6 +24,7 @@ from svagrant_gateway.db.models import (
     Service,
     User,
     VerificationReceipt,
+    VerificationRequest,
     Workflow,
     WorkflowOperation,
 )
@@ -56,6 +57,12 @@ class Transaction(AuditTransaction, Protocol):
 
     def verified_end(self, operation_ref: UUID) -> datetime | None:
         """Until when the newest good receipt of a branch, and its consent, last."""
+        ...
+
+    def approved_check(
+        self, operation_ref: UUID
+    ) -> tuple[datetime, str, datetime, str] | None:
+        """The approved consent's end, then its verification's state, end and method."""
         ...
 
     def workflow(
@@ -94,7 +101,15 @@ class Transaction(AuditTransaction, Protocol):
     ) -> None: ...
     def add_grant(self, grant: GrantRecord) -> None: ...
     def add_branch(self, operation: OperationRecord) -> None: ...
-    def has_succeeded_execution(self, operation_ref: UUID) -> bool: ...
+    def has_succeeded_execution(self, operation_ref: UUID) -> bool:
+        """A booking that still stands: succeeded and not cancelled."""
+        ...
+
+    def visit_cancelled(self, workflow_id: UUID) -> bool: ...
+    def lock_invitations(self, workflow_id: UUID) -> list[InvitationRecord]:
+        """Every invitation of the workflow, locked. Call before the workflow lock."""
+        ...
+
     def invitation(
         self, invitation_id: UUID, *, lock: bool = False
     ) -> InvitationRecord | None: ...
@@ -266,6 +281,29 @@ class SqlTransaction:
             )
         )
         return max((min(receipt, consent) for receipt, consent in rows), default=None)
+
+    def approved_check(
+        self, operation_ref: UUID
+    ) -> tuple[datetime, str, datetime, str] | None:
+        row = self.db.execute(
+            select(
+                ConsentRequest.expires_at,
+                VerificationRequest.state,
+                VerificationRequest.expires_at,
+                VerificationRequest.verification_method,
+            )
+            .join(
+                VerificationRequest,
+                VerificationRequest.consent_request_id == ConsentRequest.id,
+            )
+            .where(
+                ConsentRequest.operation_ref == operation_ref,
+                ConsentRequest.state == "APPROVED",
+            )
+            .order_by(ConsentRequest.issued_at.desc())
+            .limit(1)
+        ).first()
+        return tuple(row) if row else None
 
     def workflow(
         self, workflow_id: UUID, *, lock: bool = False
@@ -480,10 +518,37 @@ class SqlTransaction:
                     OperationExecution.operation_ref == operation_ref,
                     OperationExecution.state == "SUCCEEDED",
                     OperationExecution.service_result_ref.is_not(None),
+                    OperationExecution.cancelled_at.is_(None),
                 )
             )
             is not None
         )
+
+    def visit_cancelled(self, workflow_id: UUID) -> bool:
+        return (
+            self.db.scalar(
+                select(OperationExecution.id)
+                .join(
+                    WorkflowOperation,
+                    OperationExecution.operation_ref == WorkflowOperation.id,
+                )
+                .where(
+                    WorkflowOperation.workflow_id == workflow_id,
+                    OperationExecution.cancelled_at.is_not(None),
+                )
+                .limit(1)
+            )
+            is not None
+        )
+
+    def lock_invitations(self, workflow_id: UUID) -> list[InvitationRecord]:
+        rows = self.db.scalars(
+            select(Invitation)
+            .where(Invitation.workflow_id == workflow_id)
+            .order_by(Invitation.id)
+            .with_for_update()
+        )
+        return [self._invitation_record(row) for row in rows]
 
     def _invitation_record(self, row: Invitation) -> InvitationRecord:
         return InvitationRecord(
