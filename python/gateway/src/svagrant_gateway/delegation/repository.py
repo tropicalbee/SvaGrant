@@ -6,9 +6,9 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID, uuid4
 
-from sqlalchemy import Engine, and_, or_, select, update
+from sqlalchemy import Engine, Select, and_, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from svagrant_gateway.audit import EventType, References, record
 from svagrant_gateway.audit.activity import CATEGORY_EVENTS, Activity, utc
@@ -33,12 +33,45 @@ from .records import GrantRecord, InvitationRecord, OperationRecord, WorkflowRec
 OPEN_GRANT_STATES = ("PROPOSED", "ACTIVE", "RESERVED")
 
 
+def newest_first(
+    query: Select,
+    when: InstrumentedAttribute[datetime],
+    row_id: InstrumentedAttribute[UUID],
+    after: tuple[datetime, UUID] | None,
+    limit: int,
+) -> Select:
+    """Keyset page by time then id, both descending; one extra row marks more."""
+    if after is not None:
+        moment = utc(after[0])
+        query = query.where(or_(when < moment, and_(when == moment, row_id < after[1])))
+    return query.order_by(when.desc(), row_id.desc()).limit(limit + 1)
+
+
 class Transaction(AuditTransaction, Protocol):
     def user_exists(self, ref: UUID) -> bool: ...
     def workflow(
         self, workflow_id: UUID, *, lock: bool = False
     ) -> WorkflowRecord | None: ...
     def operations(self, workflow_id: UUID) -> list[OperationRecord]: ...
+    def operations_for(self, workflow_ids: list[UUID]) -> list[OperationRecord]: ...
+    def citizen_workflows(
+        self, subject_ref: UUID, *, after: tuple[datetime, UUID] | None, limit: int
+    ) -> list[WorkflowRecord]:
+        """Owned or taken part in; newest first, up to limit + 1 rows."""
+        ...
+
+    def citizen_grants(
+        self, subject_ref: UUID, *, after: tuple[datetime, UUID] | None, limit: int
+    ) -> list[GrantRecord]:
+        """Grants this person is the subject of; up to limit + 1 rows."""
+        ...
+
+    def citizen_invitations(
+        self, subject_ref: UUID, *, after: tuple[datetime, UUID] | None, limit: int
+    ) -> list[InvitationRecord]:
+        """Created or accepted by this person; up to limit + 1 rows."""
+        ...
+
     def participant_refs(self, workflow_id: UUID) -> frozenset[UUID]: ...
     def grant(self, grant_id: UUID, *, lock: bool = False) -> GrantRecord | None: ...
     def open_grants(self, workflow_id: UUID, operation: str) -> list[GrantRecord]: ...
@@ -195,8 +228,9 @@ class SqlTransaction:
     ) -> WorkflowRecord | None:
         query = select(Workflow).where(Workflow.id == workflow_id)
         row = self.db.scalar(query.with_for_update() if lock else query)
-        if row is None:
-            return None
+        return self._workflow_record(row) if row else None
+
+    def _workflow_record(self, row: Workflow) -> WorkflowRecord:
         return WorkflowRecord(
             row.id,
             row.owner_ref,
@@ -206,11 +240,26 @@ class SqlTransaction:
             row.expires_at,
         )
 
+    def citizen_workflows(
+        self, subject_ref: UUID, *, after: tuple[datetime, UUID] | None, limit: int
+    ) -> list[WorkflowRecord]:
+        takes_part = select(Participant.workflow_id).where(
+            Participant.subject_ref == subject_ref
+        )
+        query = select(Workflow).where(
+            or_(Workflow.owner_ref == subject_ref, Workflow.id.in_(takes_part))
+        )
+        page = newest_first(query, Workflow.created_at, Workflow.id, after, limit)
+        return [self._workflow_record(row) for row in self.db.scalars(page)]
+
     def operations(self, workflow_id: UUID) -> list[OperationRecord]:
+        return self.operations_for([workflow_id])
+
+    def operations_for(self, workflow_ids: list[UUID]) -> list[OperationRecord]:
         rows = self.db.execute(
             select(WorkflowOperation, Participant.participant_role)
             .join(Participant, WorkflowOperation.participant_id == Participant.id)
-            .where(WorkflowOperation.workflow_id == workflow_id)
+            .where(WorkflowOperation.workflow_id.in_(workflow_ids))
             .order_by(WorkflowOperation.created_at, WorkflowOperation.id)
         ).all()
         return [
@@ -264,6 +313,29 @@ class SqlTransaction:
         query = select(DelegationGrant).where(DelegationGrant.id == grant_id)
         row = self.db.scalar(query.with_for_update() if lock else query)
         return self._grant_record(row) if row else None
+
+    def citizen_grants(
+        self, subject_ref: UUID, *, after: tuple[datetime, UUID] | None, limit: int
+    ) -> list[GrantRecord]:
+        query = select(DelegationGrant).where(
+            DelegationGrant.subject_ref == subject_ref
+        )
+        page = newest_first(
+            query, DelegationGrant.issued_at, DelegationGrant.id, after, limit
+        )
+        return [self._grant_record(row) for row in self.db.scalars(page)]
+
+    def citizen_invitations(
+        self, subject_ref: UUID, *, after: tuple[datetime, UUID] | None, limit: int
+    ) -> list[InvitationRecord]:
+        query = select(Invitation).where(
+            or_(
+                Invitation.inviter_ref == subject_ref,
+                Invitation.subject_ref == subject_ref,
+            )
+        )
+        page = newest_first(query, Invitation.issued_at, Invitation.id, after, limit)
+        return [self._invitation_record(row) for row in self.db.scalars(page)]
 
     def open_grants(self, workflow_id: UUID, operation: str) -> list[GrantRecord]:
         rows = self.db.scalars(

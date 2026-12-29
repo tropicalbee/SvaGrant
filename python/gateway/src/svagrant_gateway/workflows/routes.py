@@ -3,8 +3,9 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Request, Response
 
+from svagrant_gateway.audit.routes import Cursor, Limit, keyset_page
 from svagrant_gateway.auth import (
     AgentPrincipal,
     CitizenPrincipal,
@@ -14,15 +15,61 @@ from svagrant_gateway.auth import (
 from svagrant_gateway.delegation.context import context, idempotency_key
 from svagrant_gateway.delegation.idempotency import run_idempotent
 from svagrant_gateway.execution.routes import context as execution_context
+from svagrant_gateway.registry.pagination import Page, Paginator
 
 from .schemas import CancelBody, InputLinkResponse, WorkflowCreate, WorkflowResponse
-from .service import cancel_workflow, create_workflow, private_input_link, read_workflow
+from .service import (
+    cancel_workflow,
+    citizen_workflows,
+    create_workflow,
+    private_input_link,
+    read_workflow,
+    workflow_view,
+)
 
 Agent = Annotated[AgentPrincipal, Depends(agent_principal)]
 Citizen = Annotated[CitizenPrincipal, Depends(citizen_principal)]
 
 
-def install_workflow_routes(app: FastAPI) -> None:
+def install_workflow_routes(app: FastAPI, paginator: Paginator | None = None) -> None:
+    sealer = paginator or Paginator()
+
+    @app.get(
+        "/api/v1/citizen/workflows",
+        response_model=Page[WorkflowResponse],
+        # A participant's absent references stay absent; next_cursor is always set.
+        response_model_exclude_unset=True,
+    )
+    def citizen_list(
+        request: Request,
+        response: Response,
+        citizen: Citizen,
+        limit: Limit = 20,
+        cursor: Cursor = None,
+    ) -> Page[WorkflowResponse]:
+        ctx = context(request)
+        return keyset_page(
+            response,
+            sealer,
+            f"citizen.workflows:{citizen.ref}",
+            limit,
+            cursor,
+            fetch=lambda after: citizen_workflows(ctx, citizen, after, limit),
+            position=lambda row: (row[0].created_at, row[0].id),
+            public=lambda row: workflow_view(ctx, citizen, *row),
+        )
+
+    @app.post(
+        "/api/v1/citizen/workflows/{workflow_id}/cancel",
+        response_model=WorkflowResponse,
+        response_model_exclude_none=True,
+    )
+    def citizen_cancel(
+        workflow_id: UUID, body: CancelBody, request: Request, citizen: Citizen
+    ) -> WorkflowResponse:
+        cancel_workflow(execution_context(request), citizen, workflow_id)
+        return read_workflow(context(request), citizen, workflow_id)
+
     @app.post("/api/v1/workflows/{workflow_id}/cancel", response_model=WorkflowResponse)
     def cancel(
         workflow_id: UUID,

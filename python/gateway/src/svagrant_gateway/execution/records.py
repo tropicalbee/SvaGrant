@@ -28,6 +28,20 @@ class ExecutionRecord:
 
 
 @dataclass(frozen=True)
+class BookingRecord:
+    """What a citizen may see of an execution: no key, grant, receipt or subject."""
+
+    execution_id: UUID
+    workflow_id: UUID
+    service_id: str
+    operation: str
+    state: str
+    service_result_ref: UUID | None
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True)
 class Intent:
     ref: UUID | None = None
     version: int | None = None

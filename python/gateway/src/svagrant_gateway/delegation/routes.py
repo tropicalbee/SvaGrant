@@ -1,10 +1,12 @@
 """Delegation routes; each declares exactly one authentication context (ADR-020)."""
 
+from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Request, Response
 
+from svagrant_gateway.audit.routes import Cursor, Limit, keyset_page
 from svagrant_gateway.auth import (
     AgentPrincipal,
     CitizenPrincipal,
@@ -12,17 +14,56 @@ from svagrant_gateway.auth import (
     citizen_principal,
 )
 from svagrant_gateway.auth.principals import fresh_citizen_principal
+from svagrant_gateway.registry.pagination import Page, Paginator
 
 from .context import context, idempotency_key
 from .idempotency import run_idempotent
-from .schemas import DelegationRequest, GrantResponse
+from .rules import effective_grant_state
+from .schemas import (
+    CitizenGrantResponse,
+    DelegationRequest,
+    GrantResponse,
+    grant_response,
+)
 from .service import Decision, decide_grant, read_grant, request_delegation
 
 Agent = Annotated[AgentPrincipal, Depends(agent_principal)]
 Citizen = Annotated[CitizenPrincipal, Depends(citizen_principal)]
 
 
-def install_delegation_routes(app: FastAPI) -> None:
+def install_delegation_routes(app: FastAPI, paginator: Paginator | None = None) -> None:
+    sealer = paginator or Paginator()
+
+    @app.get("/api/v1/citizen/delegations", response_model=Page[CitizenGrantResponse])
+    def citizen_grants(
+        request: Request,
+        response: Response,
+        citizen: Citizen,
+        limit: Limit = 20,
+        cursor: Cursor = None,
+    ) -> Page[CitizenGrantResponse]:
+        ctx = context(request)
+
+        def fetch(after: tuple[datetime, UUID] | None) -> list:
+            with ctx.repository.transaction() as tx:
+                return tx.citizen_grants(citizen.ref, after=after, limit=limit)
+
+        return keyset_page(
+            response,
+            sealer,
+            f"citizen.delegations:{citizen.ref}",
+            limit,
+            cursor,
+            fetch=fetch,
+            position=lambda grant: (grant.issued_at, grant.id),
+            public=lambda grant: CitizenGrantResponse(
+                **grant_response(
+                    grant, effective_grant_state(grant, ctx.now)
+                ).model_dump(),
+                grant_type=grant.grant_type,
+            ),
+        )
+
     @app.post(
         "/api/v1/delegations/request", status_code=201, response_model=GrantResponse
     )

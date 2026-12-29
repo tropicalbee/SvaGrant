@@ -62,6 +62,11 @@ def utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
+def cursor_payload(when: datetime, row_id: UUID) -> bytes:
+    """The position of a page's last item; parse_cursor reads it back."""
+    return f"{utc(when).strftime(_STAMP)}|{row_id}".encode()
+
+
 class ActivityItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
     event_type: EventType
@@ -91,7 +96,7 @@ class Activity:
 
     def cursor_payload(self) -> bytes:
         """The last item's time and id; no event type, workflow or claim name."""
-        return f"{utc(self.occurred_at).strftime(_STAMP)}|{self.id}".encode()
+        return cursor_payload(self.occurred_at, self.id)
 
     def public(self) -> ActivityItem:
         return ActivityItem(

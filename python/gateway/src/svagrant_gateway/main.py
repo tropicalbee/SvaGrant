@@ -202,13 +202,13 @@ def create_app(
     app = GatewayApp(lifespan=lifespan, max_body_size=GATEWAY_MAX_BODY_BYTES)
     install_error_handler(app)
     install_auth_routes(app)
-    install_workflow_routes(app)
-    install_delegation_routes(app)
+    install_workflow_routes(app, paginator)
+    install_delegation_routes(app, paginator)
     install_consent_routes(app)
-    install_execution_routes(app)
+    install_execution_routes(app, paginator)
     install_intent_routes(app)
     install_decline_routes(app)
-    install_invitation_routes(app)
+    install_invitation_routes(app, paginator)
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:

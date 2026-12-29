@@ -11,10 +11,11 @@ from consent_support import (
     MemoryConsentRepository,
     MemoryConsentTransaction,
 )
+from delegation_support import newest
 
 from svagrant_gateway.delegation.idempotency import IdempotencyStore
 from svagrant_gateway.execution.client import Success, Unknown
-from svagrant_gateway.execution.records import Intent
+from svagrant_gateway.execution.records import BookingRecord, Intent
 from svagrant_gateway.idempotency import existing_claim
 from svagrant_gateway.main import create_app
 
@@ -84,6 +85,30 @@ class MemoryExecutionTransaction(MemoryConsentTransaction):
 
     def executions(self, grant_id):
         return [e for e in self.store.execution_rows.values() if e.grant_id == grant_id]
+
+    def citizen_bookings(self, subject_ref, *, after, limit):
+        # ExecutionRecord has no created_at; a test that needs one sets it here.
+        created = getattr(self.store, "execution_created", {})
+        rows = []
+        for record in self.store.execution_rows.values():
+            branch = self.store.operations[record.operation_ref]
+            if branch.subject_ref != subject_ref:
+                continue
+            rows.append(
+                BookingRecord(
+                    record.id,
+                    branch.workflow_id,
+                    branch.service_id,
+                    branch.operation,
+                    record.state,
+                    record.service_result_ref,
+                    created.get(record.id, record.updated_at),
+                    record.updated_at,
+                )
+            )
+        return newest(
+            rows, lambda row: (row.created_at, row.execution_id), after, limit
+        )
 
     def add_execution(self, record):
         assert not any(

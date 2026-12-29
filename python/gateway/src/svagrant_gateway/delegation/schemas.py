@@ -38,6 +38,12 @@ class GrantResponse(BaseModel):
     expires_at: datetime
 
 
+class CitizenGrantResponse(GrantResponse):
+    """The citizen's list only; the agent's GrantResponse has no grant_type."""
+
+    grant_type: str
+
+
 def grant_response(grant: GrantRecord, status: str) -> GrantResponse:
     return GrantResponse(
         grant_id=grant.id,

@@ -17,15 +17,17 @@ from svagrant_gateway.consent.repository import (
 from svagrant_gateway.db.models import (
     DelegationGrant,
     OperationExecution,
+    Service,
     VerificationReceipt,
     VerificationRequest,
     WorkflowOperation,
 )
 from svagrant_gateway.delegation.records import GrantRecord, OperationRecord
+from svagrant_gateway.delegation.repository import newest_first
 from svagrant_gateway.receipts import VerifiedReceipt
 from svagrant_gateway.registry.models import PublicService
 
-from .records import ExecutionRecord, Intent, ReceiptRecord
+from .records import BookingRecord, ExecutionRecord, Intent, ReceiptRecord
 
 
 class ExecutionTransaction(ConsentTransaction, Protocol):
@@ -47,6 +49,12 @@ class ExecutionTransaction(ConsentTransaction, Protocol):
     def add_receipt(self, record: ReceiptRecord) -> None: ...
     def execution(self, ref: UUID, *, lock: bool = False) -> ExecutionRecord | None: ...
     def executions(self, grant_id: UUID) -> list[ExecutionRecord]: ...
+    def citizen_bookings(
+        self, subject_ref: UUID, *, after: tuple[datetime, UUID] | None, limit: int
+    ) -> list[BookingRecord]:
+        """Executions on this person's own branches; up to limit + 1 rows."""
+        ...
+
     def add_execution(self, record: ExecutionRecord) -> None: ...
     def save_execution(self, record: ExecutionRecord) -> None: ...
     def update_grant(
@@ -204,6 +212,40 @@ class SqlExecutionTransaction(SqlConsentTransaction):
                     OperationExecution.grant_id == grant_id
                 )
             )
+        ]
+
+    def citizen_bookings(
+        self, subject_ref: UUID, *, after: tuple[datetime, UUID] | None, limit: int
+    ) -> list[BookingRecord]:
+        query = (
+            select(
+                OperationExecution,
+                WorkflowOperation.workflow_id,
+                Service.service_id,
+                WorkflowOperation.operation,
+            )
+            .join(
+                WorkflowOperation,
+                OperationExecution.operation_ref == WorkflowOperation.id,
+            )
+            .join(Service, WorkflowOperation.service_ref == Service.id)
+            .where(WorkflowOperation.subject_ref == subject_ref)
+        )
+        page = newest_first(
+            query, OperationExecution.created_at, OperationExecution.id, after, limit
+        )
+        return [
+            BookingRecord(
+                row.id,
+                workflow_id,
+                service_id,
+                operation,
+                row.state,
+                row.service_result_ref,
+                row.created_at,
+                row.updated_at,
+            )
+            for row, workflow_id, service_id, operation in self.db.execute(page)
         ]
 
     def add_execution(self, record: ExecutionRecord) -> None:

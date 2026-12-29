@@ -1,13 +1,16 @@
 """One auth context per route, with explicit public response schemas."""
 
+from dataclasses import asdict
 from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 
+from svagrant_gateway.audit.activity import utc
+from svagrant_gateway.audit.routes import Cursor, Limit, keyset_page
 from svagrant_gateway.auth import (
     AgentPrincipal,
     CitizenPrincipal,
@@ -22,6 +25,7 @@ from svagrant_gateway.auth.principals import (
 from svagrant_gateway.delegation.context import idempotency_key
 from svagrant_gateway.delegation.idempotency import run_idempotent
 from svagrant_gateway.registry.errors import ApiError
+from svagrant_gateway.registry.pagination import Page, Paginator
 
 from .authorization_request import install_authorization_request
 from .service import ExecutionContext, accept_receipt, approve, execute, read, reconcile
@@ -50,6 +54,19 @@ class ExecutionView(BaseModel):
     updated_at: datetime
 
 
+class BookingView(BaseModel):
+    """The slot and department stay at the hospital; the gateway never has them."""
+
+    execution_id: UUID
+    workflow_id: UUID
+    service_id: str
+    operation: str
+    state: str
+    service_result_ref: UUID | None
+    created_at: datetime
+    updated_at: datetime
+
+
 def context(request: Request) -> ExecutionContext:
     state = request.app.state
     return ExecutionContext(
@@ -63,8 +80,38 @@ def context(request: Request) -> ExecutionContext:
     )
 
 
-def install_execution_routes(app: FastAPI) -> None:
+def install_execution_routes(app: FastAPI, paginator: Paginator | None = None) -> None:
+    sealer = paginator or Paginator()
     install_authorization_request(app)
+
+    @app.get("/api/v1/citizen/bookings", response_model=Page[BookingView])
+    def bookings(
+        request: Request,
+        response: Response,
+        citizen: Citizen,
+        limit: Limit = 20,
+        cursor: Cursor = None,
+    ) -> Page[BookingView]:
+        def fetch(after: tuple[datetime, UUID] | None) -> list:
+            with request.app.state.execution_repository.transaction() as tx:
+                return tx.citizen_bookings(citizen.ref, after=after, limit=limit)
+
+        return keyset_page(
+            response,
+            sealer,
+            f"citizen.bookings:{citizen.ref}",
+            limit,
+            cursor,
+            fetch=fetch,
+            position=lambda item: (item.created_at, item.execution_id),
+            public=lambda item: BookingView(
+                **asdict(item)
+                | {
+                    "created_at": utc(item.created_at),
+                    "updated_at": utc(item.updated_at),
+                }
+            ),
+        )
 
     @app.get("/.well-known/jwks.json")
     def jwks(request: Request) -> dict:

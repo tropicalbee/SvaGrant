@@ -25,11 +25,21 @@ from .schemas import WorkflowCreate, WorkflowResponse, workflow_response
 
 
 def cancel_workflow(
-    ctx: ExecutionContext, agent: AgentPrincipal, workflow_id: UUID
+    ctx: ExecutionContext,
+    principal: AgentPrincipal | CitizenPrincipal,
+    workflow_id: UUID,
 ) -> UUID:
+    """The workflow's agent or its owner; a participant gets the unknown-id answer."""
     with ctx.repository.transaction() as tx:
         workflow = tx.workflow(workflow_id, lock=True)
-        if workflow is None or workflow.agent_ref != agent.ref:
+        if workflow is None:
+            raise ApiError("NOT_FOUND")
+        allowed = (
+            workflow.agent_ref
+            if isinstance(principal, AgentPrincipal)
+            else workflow.owner_ref
+        )
+        if principal.ref != allowed:
             raise ApiError("NOT_FOUND")
         branches = tx.operations(workflow_id)
         if (
@@ -70,7 +80,7 @@ def cancel_workflow(
                         EventType.GRANT_REVOKED,
                         References(
                             subject_ref=branch.subject_ref,
-                            agent_ref=agent.ref,
+                            agent_ref=workflow.agent_ref,
                             workflow_id=workflow.id,
                             operation_ref=branch.id,
                             service_id=branch.service_id,
@@ -100,7 +110,7 @@ def cancel_workflow(
             EventType.WORKFLOW_CANCELLED,
             References(
                 subject_ref=workflow.owner_ref,
-                agent_ref=agent.ref,
+                agent_ref=workflow.agent_ref,
                 workflow_id=workflow_id,
             ),
         )
@@ -218,6 +228,32 @@ def read_workflow(
             raise ApiError("NOT_FOUND")
         require_visible(can_view_workflow(principal, workflow_access(tx, workflow)))
         operations = tx.operations(workflow.id)
+    return workflow_view(ctx, principal, workflow, operations)
+
+
+def citizen_workflows(
+    ctx: Context,
+    citizen: CitizenPrincipal,
+    after: tuple[datetime, UUID] | None,
+    limit: int,
+) -> list[tuple[WorkflowRecord, list[OperationRecord]]]:
+    """The repository query is the access rule: owned or taken part in."""
+    with ctx.repository.transaction() as tx:
+        workflows = tx.citizen_workflows(citizen.ref, after=after, limit=limit)
+        operations = tx.operations_for([item.id for item in workflows])
+    return [
+        (workflow, [item for item in operations if item.workflow_id == workflow.id])
+        for workflow in workflows
+    ]
+
+
+def workflow_view(
+    ctx: Context,
+    principal: AgentPrincipal | CitizenPrincipal,
+    workflow: WorkflowRecord,
+    operations: list[OperationRecord],
+) -> WorkflowResponse:
+    """What an already authorised principal is shown; shared by read and list."""
     state = displayed_workflow_state(workflow, operations, ctx.now)
     operations = displayed_operations(workflow, operations, ctx.now)
     if isinstance(principal, CitizenPrincipal) and principal.ref != workflow.owner_ref:

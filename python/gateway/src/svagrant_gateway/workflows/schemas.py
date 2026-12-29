@@ -54,10 +54,16 @@ def workflow_response(
 ) -> WorkflowResponse:
     """The owner and the agent see the whole workflow; any other participant sees only
     their own branches, and neither the owner's nor the agent's reference."""
+    # Left unset, not set to None, so the list route can drop them and keep its own
+    # null next_cursor.
+    refs = (
+        {"subject_ref": workflow.owner_ref, "agent_ref": workflow.agent_ref}
+        if owner_view
+        else {}
+    )
     return WorkflowResponse(
         workflow_id=workflow.id,
-        subject_ref=workflow.owner_ref if owner_view else None,
-        agent_ref=workflow.agent_ref if owner_view else None,
+        **refs,
         state=state,
         created_at=workflow.created_at,
         expires_at=workflow.expires_at,

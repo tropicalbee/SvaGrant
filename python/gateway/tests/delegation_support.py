@@ -33,6 +33,14 @@ from svagrant_gateway.registry import load_registry
 ROOT = Path(__file__).resolve().parents[3]
 
 
+def newest(rows: list, position, after, limit: int) -> list:
+    """The SQL keyset order: time then id, descending, up to limit + 1 rows."""
+    ordered = sorted(rows, key=position, reverse=True)
+    if after is not None:
+        ordered = [row for row in ordered if position(row) < after]
+    return ordered[: limit + 1]
+
+
 class MemoryTransaction:
     def __init__(self, store: "MemoryDelegationRepository") -> None:
         self.store = store
@@ -99,6 +107,48 @@ class MemoryTransaction:
             for item in self.store.operations.values()
             if item.workflow_id == workflow_id
         ]
+
+    def operations_for(self, workflow_ids: list[UUID]) -> list[OperationRecord]:
+        return [
+            item
+            for item in self.store.operations.values()
+            if item.workflow_id in workflow_ids
+        ]
+
+    def citizen_workflows(
+        self, subject_ref: UUID, *, after, limit: int
+    ) -> list[WorkflowRecord]:
+        takes_part = {
+            item.workflow_id
+            for item in self.store.operations.values()
+            if item.subject_ref == subject_ref
+        }
+        own = [
+            item
+            for item in self.store.workflows.values()
+            if item.owner_ref == subject_ref or item.id in takes_part
+        ]
+        return newest(own, lambda item: (item.created_at, item.id), after, limit)
+
+    def citizen_grants(
+        self, subject_ref: UUID, *, after, limit: int
+    ) -> list[GrantRecord]:
+        own = [
+            item
+            for item in self.store.grants.values()
+            if item.subject_ref == subject_ref
+        ]
+        return newest(own, lambda item: (item.issued_at, item.id), after, limit)
+
+    def citizen_invitations(
+        self, subject_ref: UUID, *, after, limit: int
+    ) -> list[InvitationRecord]:
+        own = [
+            item
+            for item in self.store.invitations.values()
+            if subject_ref in (item.inviter_ref, item.subject_ref)
+        ]
+        return newest(own, lambda item: (item.issued_at, item.id), after, limit)
 
     def participant_refs(self, workflow_id: UUID) -> frozenset[UUID]:
         return frozenset(item.subject_ref for item in self.operations(workflow_id))
