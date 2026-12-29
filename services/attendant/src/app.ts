@@ -464,6 +464,39 @@ export function buildAttendantApp(options: AttendantAppOptions) {
     },
   );
 
+  // The visit was cancelled: its pass stops and no new one is made (PRIV-10: the
+  // workflow reference is all this route is told).
+  app.post<{ Body: { workflow_id: string } }>(
+    "/appointments/revoke",
+    {
+      config: { rateLimit: false },
+      onRequest: requireGateway,
+      bodyLimit: 1024,
+      schema: {
+        response: {
+          ...errors,
+          200: {
+            type: "object",
+            additionalProperties: false,
+            required: ["revoked"],
+            properties: { revoked: { const: true } },
+          },
+        },
+        querystring: emptyQuery,
+        body: {
+          type: "object",
+          additionalProperties: false,
+          required: ["workflow_id"],
+          properties: { workflow_id: uuidSchema },
+        },
+      },
+    },
+    async (request) => {
+      await repository.revoke(request.body.workflow_id);
+      return { revoked: true };
+    },
+  );
+
   app.get<{ Querystring: { idempotency_key: string } }>(
     "/operations/status",
     {

@@ -812,3 +812,36 @@ test("H4-STAFF migrate names the method of a receipt stored without one", async 
   );
   expect(stored.rows).toEqual([{ method: "assisted_manual" }]);
 });
+
+test("AUTH cancel SQL: frees the time once, refuses a passed one, books nothing again", async () => {
+  const calendar = randomUUID();
+  const later = new Date(Date.now() + 86_400_000).toISOString();
+  const mine = await visit(calendar, later);
+  const other = await visit(calendar, later);
+  const issued = await mine.receipt("VERIFIED");
+  expect(await mine.book(issued)).toBe("SUCCEEDED");
+  const cancel = (workflowId: string, at = new Date()) =>
+    repository.cancelVisit(workflowId, () => at);
+  const free = () => repository.availableSlots([later], calendar);
+
+  expect(await cancel(randomUUID())).toBe("NOT_FOUND");
+  expect(await cancel(other.workflowId)).toBe("NOT_FOUND");
+  expect(await cancel(mine.workflowId, new Date(later))).toBe("PASSED");
+  expect(await free()).toEqual([]);
+  expect(await cancel(mine.workflowId)).toBe("CANCELLED");
+  expect(await free()).toEqual([later]);
+  expect(await mine.facts()).toMatchObject({
+    cancelled: true,
+    booked: false,
+    refused: false,
+  });
+  expect(await mine.book(issued)).toBe("FAILED");
+  expect(await other.book(await other.receipt("VERIFIED"))).toBe("SUCCEEDED");
+  // A repeat, also after the time, leaves the new booking alone.
+  expect(await cancel(mine.workflowId, new Date(later))).toBe("CANCELLED");
+  expect(await free()).toEqual([]);
+  expect(await other.facts()).toMatchObject({
+    cancelled: false,
+    booked: true,
+  });
+});

@@ -390,7 +390,7 @@ export function buildHospitalApp(options: HospitalAppOptions) {
             properties: {
               department: { type: "string" },
               slot: { type: "string" },
-              status: { enum: ["ASKED", "BOOKED", "NOT_BOOKED"] },
+              status: { enum: ["ASKED", "BOOKED", "NOT_BOOKED", "CANCELLED"] },
             },
           },
         },
@@ -405,12 +405,51 @@ export function buildHospitalApp(options: HospitalAppOptions) {
       return {
         department: visit.department,
         slot: visit.slot,
-        status: visit.booked
-          ? "BOOKED"
-          : visit.refused
-            ? "NOT_BOOKED"
-            : "ASKED",
+        status: visit.cancelled
+          ? "CANCELLED"
+          : visit.booked
+            ? "BOOKED"
+            : visit.refused
+              ? "NOT_BOOKED"
+              : "ASKED",
       };
+    },
+  );
+  // The owner's cancel arrives through the gateway, which knows no time.
+  app.post<{ Body: { workflow_id: string } }>(
+    "/visits/cancel",
+    {
+      config: { rateLimit: false },
+      onRequest: requireGateway,
+      bodyLimit: 1024,
+      schema: {
+        querystring: emptyQuery,
+        body: {
+          type: "object",
+          additionalProperties: false,
+          required: ["workflow_id"],
+          properties: { workflow_id: uuidSchema },
+        },
+        response: {
+          ...errors,
+          200: {
+            type: "object",
+            additionalProperties: false,
+            required: ["status"],
+            properties: { status: { const: "CANCELLED" } },
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const outcome = await repository.cancelVisit(
+        request.body.workflow_id,
+        clock,
+      );
+      if (outcome === "NOT_FOUND") return fail(reply, 404, "NOT_FOUND");
+      if (outcome === "PASSED") return fail(reply, 409, "CONFLICT");
+      reply.header("Cache-Control", "no-store");
+      return { status: outcome };
     },
   );
   app.get(

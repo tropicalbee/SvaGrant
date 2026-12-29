@@ -61,7 +61,8 @@ export function createPgRepository(pool: Pool): Repository {
         created_at timestamptz NOT NULL DEFAULT now()
       );
       ALTER TABLE attendant_operations ADD COLUMN IF NOT EXISTS pass_code text;
-      CREATE UNIQUE INDEX IF NOT EXISTS attendant_pass_code ON attendant_operations (pass_code)`);
+      CREATE UNIQUE INDEX IF NOT EXISTS attendant_pass_code ON attendant_operations (pass_code);
+      CREATE TABLE IF NOT EXISTS attendant_revocations (workflow_id uuid PRIMARY KEY)`);
     },
     async saveBinding(binding) {
       const result = await query(
@@ -140,6 +141,15 @@ export function createPgRepository(pool: Pool): Repository {
         )
       ).rows[0]?.appointmentRef;
     },
+    async revoke(workflowId) {
+      // The lock of a pass in progress: it is stored before this, or sees this.
+      await query(
+        `WITH locked AS (SELECT pg_advisory_xact_lock(hashtext($2)))
+         INSERT INTO attendant_revocations (workflow_id) SELECT $1::uuid FROM locked
+         ON CONFLICT DO NOTHING`,
+        [workflowId, "attendant-workflow:" + workflowId],
+      );
+    },
     async issuePass(input) {
       const client = await pool.connect();
       let expired = false;
@@ -163,9 +173,19 @@ export function createPgRepository(pool: Pool): Repository {
           expired = true;
           throw new ExpiredAuthorizationError();
         }
+        await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+          "attendant-workflow:" + input.workflowId,
+        ]);
+        const revoked = (
+          await client.query(
+            "SELECT 1 FROM attendant_revocations WHERE workflow_id = $1",
+            [input.workflowId],
+          )
+        ).rowCount;
+        const appointmentRef = revoked ? undefined : input.appointmentRef;
         const passRef = randomUUID();
         let passCode: string | null = null;
-        if (input.appointmentRef !== undefined) {
+        if (appointmentRef !== undefined) {
           await client.query(
             "SELECT pg_advisory_xact_lock(hashtext('attendant-codes'))",
           );
@@ -180,7 +200,7 @@ export function createPgRepository(pool: Pool): Repository {
           );
         }
         const record: OperationRecord =
-          input.appointmentRef === undefined
+          appointmentRef === undefined
             ? {
                 idempotencyKey: input.idempotencyKey,
                 status: "FAILED",
@@ -205,7 +225,7 @@ export function createPgRepository(pool: Pool): Repository {
             passCode,
           ],
         );
-        if (input.appointmentRef !== undefined)
+        if (appointmentRef !== undefined)
           await client.query(
             `INSERT INTO attendant_passes (pass_ref, idempotency_key, workflow_id, receipt_ref,
               service_subject_ref, appointment_ref) VALUES ($1, $2, $3, $4, $5, $6)`,
@@ -215,7 +235,7 @@ export function createPgRepository(pool: Pool): Repository {
               input.workflowId,
               input.receiptRef,
               input.serviceSubjectRef,
-              input.appointmentRef,
+              appointmentRef,
             ],
           );
         await client.query("COMMIT");
@@ -232,7 +252,10 @@ export function createPgRepository(pool: Pool): Repository {
       return (
         (
           await query(
-            "SELECT 1 FROM attendant_operations WHERE pass_code = $1 AND created_at > $2",
+            `SELECT 1 FROM attendant_operations o
+             JOIN attendant_passes p ON p.idempotency_key = o.idempotency_key
+             WHERE o.pass_code = $1 AND o.created_at > $2 AND NOT EXISTS (
+               SELECT 1 FROM attendant_revocations r WHERE r.workflow_id = p.workflow_id)`,
             [passCode, issuedAfter],
           )
         ).rowCount === 1

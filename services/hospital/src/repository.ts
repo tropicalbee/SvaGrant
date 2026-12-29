@@ -54,6 +54,7 @@ export interface BookingRecord extends OperationRecord {
   receiptRef: string;
   serviceSubjectRef: string;
 }
+export type CancelOutcome = "CANCELLED" | "PASSED" | "NOT_FOUND";
 export class ReplayConflictError extends Error {
   constructor() {
     super("Hospital replay conflicts with stored booking");
@@ -126,6 +127,8 @@ export interface Repository extends DeskRepository {
   recordReceipt(receipt: IssuedReceipt, patient?: PatientRecord): Promise<void>;
   findReceipt(receiptRef: string): Promise<IssuedReceipt | undefined>;
   book(input: BookingInput): Promise<OperationRecord>;
+  // Frees the time of the workflow's booking. Repeating it changes nothing.
+  cancelVisit(workflowId: string, now: () => Date): Promise<CancelOutcome>;
   findOperation(
     idempotencyKey: string,
     workflowId?: string,
@@ -211,7 +214,7 @@ export function createPgRepository(pool: Pool): Repository {
         await query<VisitFacts>(
           `SELECT DISTINCT ON (i.workflow_id) i.intent_ref AS "visitId", i.department, i.slot, i.reason,
              b.ticket, b.ticket_expires_at AS "ticketExpiresAt", b.consumed_at IS NOT NULL AS decided,
-             o.booked, (NOT o.booked AND (o.failed OR (coalesce(r.result = 'REJECTED', false)
+             o.booked, o.cancelled, (NOT o.booked AND NOT o.cancelled AND (o.failed OR (coalesce(r.result = 'REJECTED', false)
                AND NOT (b.ticket IS NOT NULL AND b.consumed_at IS NULL)))) AS refused,
              CASE WHEN r.result IS NULL THEN NULL
                WHEN r.verification_method = 'assisted_manual' THEN 'STAFF'
@@ -220,7 +223,8 @@ export function createPgRepository(pool: Pool): Repository {
            FROM hospital_intents i
            CROSS JOIN LATERAL (
              -- A failure counts only while no newer form has replaced it.
-             SELECT coalesce(bool_or(status = 'SUCCEEDED'), false) AS booked,
+             SELECT coalesce(bool_or(status = 'SUCCEEDED' AND cancelled_at IS NULL), false) AS booked,
+               coalesce(bool_or(cancelled_at IS NOT NULL), false) AS cancelled,
                coalesce((array_agg(status = 'FAILED' AND created_at >= i.synced_at
                  ORDER BY created_at DESC))[1], false) AS failed
              FROM hospital_bookings WHERE workflow_id = i.workflow_id
@@ -300,6 +304,7 @@ export function createPgRepository(pool: Pool): Repository {
       ) WHERE r.verification_method IS NULL;
       ALTER TABLE hospital_bookings ADD COLUMN IF NOT EXISTS calendar_ref uuid
         NOT NULL DEFAULT '${sharedCalendar}';
+      ALTER TABLE hospital_bookings ADD COLUMN IF NOT EXISTS cancelled_at timestamptz;
       CREATE UNIQUE INDEX IF NOT EXISTS hospital_bookings_calendar_slot
         ON hospital_bookings (calendar_ref, slot);
       ALTER TABLE hospital_bookings DROP CONSTRAINT IF EXISTS hospital_bookings_slot_key;
@@ -615,8 +620,14 @@ export function createPgRepository(pool: Pool): Repository {
             )
           ).rows.map((row) => row.slot),
         );
+        // A cancelled visit is over: its freed time is not for this workflow again.
+        const ended = await client.query(
+          "SELECT 1 FROM hospital_bookings WHERE workflow_id = $1 AND cancelled_at IS NOT NULL",
+          [input.workflowId],
+        );
         // A time that has passed since it was chosen is gone too.
         const slot =
+          ended.rowCount ||
           taken.has(input.slot) ||
           Date.parse(input.slot) <= input.now().getTime()
             ? undefined
@@ -664,6 +675,44 @@ export function createPgRepository(pool: Pool): Repository {
         if (replayConflict) throw new ReplayConflictError();
         if (invalidIntent) throw new InvalidIntentError();
         if (expired) throw new ExpiredAuthorizationError();
+        throw new Error("Hospital storage operation failed");
+      } finally {
+        client.release();
+      }
+    },
+    async cancelVisit(workflowId, now) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        // The locks of a booking, in its order.
+        await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+          "hospital-intents:" + workflowId,
+        ]);
+        await client.query(
+          "SELECT pg_advisory_xact_lock(hashtext('hospital_bookings'))",
+        );
+        const found = (
+          await client.query<{ slot: string | null; cancelled: boolean }>(
+            "SELECT slot, cancelled_at IS NOT NULL AS cancelled FROM hospital_bookings WHERE workflow_id = $1 AND status = 'SUCCEEDED'",
+            [workflowId],
+          )
+        ).rows;
+        let outcome: CancelOutcome = "CANCELLED";
+        if (!found.length) outcome = "NOT_FOUND";
+        else if (!found.some((row) => row.cancelled)) {
+          if (found.some((row) => Date.parse(row.slot!) <= now().getTime()))
+            outcome = "PASSED";
+          else
+            // No slot, so the time is free for every other check as well.
+            await client.query(
+              "UPDATE hospital_bookings SET cancelled_at = $2, slot = NULL WHERE workflow_id = $1 AND status = 'SUCCEEDED'",
+              [workflowId, now()],
+            );
+        }
+        await client.query("COMMIT");
+        return outcome;
+      } catch {
+        await client.query("ROLLBACK").catch(() => undefined);
         throw new Error("Hospital storage operation failed");
       } finally {
         client.release();

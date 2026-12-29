@@ -38,6 +38,7 @@ export function memoryRepository() {
   const inputs = new Map<string, InputBinding>();
   const intents = new Map<string, PrivateIntent>();
   const bookedWorkflows = new Set<string>();
+  const cancelledWorkflows = new Set<string>();
   function latest(workflowId: string, syncedOnly = true) {
     return [...intents.values()]
       .filter(
@@ -99,7 +100,8 @@ export function memoryRepository() {
           const claims = receipt
             ? patients.get(receipt.serviceSubjectRef)?.claims
             : undefined;
-          const booked = bookedWorkflows.has(id);
+          const cancelled = cancelledWorkflows.has(id);
+          const booked = bookedWorkflows.has(id) && !cancelled;
           // A new request at the desk replaces an earlier refusal.
           const asking = ticketed
             ? !consumedBindings.has(ticketed.challengeRef)
@@ -124,8 +126,10 @@ export function memoryRepository() {
                 ? consumedBindings.has(ticketed.challengeRef)
                 : false,
               booked,
+              cancelled,
               refused:
                 !booked &&
+                !cancelled &&
                 (failed || (receipt?.result === "REJECTED" && !asking)),
               checkedWith: !receipt
                 ? null
@@ -274,7 +278,9 @@ export function memoryRepository() {
         throw new InvalidIntentError();
       const key = slotKey(input.slot, calendarOf(input.workflowId));
       const slot =
-        slotOwners.has(key) || Date.parse(input.slot) <= input.now().getTime()
+        cancelledWorkflows.has(input.workflowId) ||
+        slotOwners.has(key) ||
+        Date.parse(input.slot) <= input.now().getTime()
           ? undefined
           : input.slot;
       const record: OperationRecord = slot
@@ -303,6 +309,18 @@ export function memoryRepository() {
       operationWorkflows.set(input.idempotencyKey, input.workflowId);
       operationTimes.set(input.idempotencyKey, input.now());
       return structuredClone(record);
+    },
+    cancelVisit(workflowId, now) {
+      if (cancelledWorkflows.has(workflowId))
+        return Promise.resolve("CANCELLED" as const);
+      if (!bookedWorkflows.has(workflowId))
+        return Promise.resolve("NOT_FOUND" as const);
+      const slot = latest(workflowId)!.slot;
+      if (Date.parse(slot) <= now().getTime())
+        return Promise.resolve("PASSED" as const);
+      cancelledWorkflows.add(workflowId);
+      slotOwners.delete(slotKey(slot, calendarOf(workflowId)));
+      return Promise.resolve("CANCELLED" as const);
     },
     findOperation(idempotencyKey, workflowId) {
       if (workflowId && operationWorkflows.get(idempotencyKey) !== workflowId)

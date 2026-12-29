@@ -105,6 +105,14 @@ test("ATT-PG-02 PRIV-10 receipt and pass SQL match fixed parameterized fixtures"
       values: [input.idempotencyKey],
     },
     {
+      sql: "SELECT pg_advisory_xact_lock(hashtext($1))",
+      values: ["attendant-workflow:" + input.workflowId],
+    },
+    {
+      sql: "SELECT 1 FROM attendant_revocations WHERE workflow_id = $1",
+      values: [input.workflowId],
+    },
+    {
       sql: "SELECT pg_advisory_xact_lock(hashtext('attendant-codes'))",
       values: [],
     },
@@ -303,10 +311,40 @@ test("H4-PASS a pass is live only when the query finds one issued after the limi
   expect(await repository.passIsLive("7K2M", since)).toBe(true);
   expect(calls).toEqual([
     {
-      sql: "SELECT 1 FROM attendant_operations WHERE pass_code = $1 AND created_at > $2",
+      sql: `SELECT 1 FROM attendant_operations o
+             JOIN attendant_passes p ON p.idempotency_key = o.idempotency_key
+             WHERE o.pass_code = $1 AND o.created_at > $2 AND NOT EXISTS (
+               SELECT 1 FROM attendant_revocations r WHERE r.workflow_id = p.workflow_id)`,
       values: ["7K2M", since],
     },
   ]);
   rowCount = 0;
   expect(await repository.passIsLive("7K2M", since)).toBe(false);
+});
+
+test("AUTH revoke stores the workflow under the lock a pass is made under", async () => {
+  const { pool, calls } = recordingPool();
+  const workflowId = randomUUID();
+  await createPgRepository(pool).revoke(workflowId);
+  const [call] = calls;
+  expect(call!.sql).toContain("pg_advisory_xact_lock(hashtext($2))");
+  expect(call!.sql).toContain("INSERT INTO attendant_revocations");
+  expect(call!.values).toEqual([
+    workflowId,
+    "attendant-workflow:" + workflowId,
+  ]);
+});
+
+test("AUTH a revoked workflow gets no pass, whatever link was read before", async () => {
+  const { pool, calls } = recordingPool((sql) =>
+    sql.includes("FROM attendant_revocations") ? { rowCount: 1 } : {},
+  );
+  const record = await createPgRepository(pool).issuePass(passInput());
+  expect(record).toMatchObject({
+    status: "FAILED",
+    code: "APPOINTMENT_NOT_LINKED",
+  });
+  expect(
+    calls.some(({ sql }) => sql.startsWith("INSERT INTO attendant_passes")),
+  ).toBe(false);
 });

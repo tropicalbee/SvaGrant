@@ -32,6 +32,8 @@ export interface VisitFacts {
   decided: boolean;
   booked: boolean;
   refused: boolean;
+  // The person cancelled the booking. Samples have none.
+  cancelled?: boolean;
   checkedWith: "DIGITAL_ID" | "STAFF" | null;
   name: string | null;
   dateOfBirth: string | null;

@@ -73,13 +73,15 @@ export function sampleVisits(now: Date): VisitFacts[] {
 
 // CHECKED: staff accepted the ID, and the booking has not happened yet.
 const statusOf = (facts: VisitFacts) =>
-  facts.booked
-    ? "BOOKED"
-    : facts.refused
-      ? "REFUSED"
-      : facts.decided && facts.checkedWith === "STAFF"
-        ? "CHECKED"
-        : "WAITING";
+  facts.cancelled
+    ? "CANCELLED"
+    : facts.booked
+      ? "BOOKED"
+      : facts.refused
+        ? "REFUSED"
+        : facts.decided && facts.checkedWith === "STAFF"
+          ? "CHECKED"
+          : "WAITING";
 const visitOf = (facts: VisitFacts) => ({
   visit_id: facts.visitId,
   ticket: facts.ticket,
@@ -98,7 +100,9 @@ const open = (facts: VisitFacts, now: Date) =>
 const shown = (facts: VisitFacts, now: Date) =>
   statusOf(facts) !== "WAITING" || open(facts, now);
 const rank = (facts: VisitFacts) =>
-  ({ WAITING: 0, CHECKED: 1, BOOKED: 2, REFUSED: 2 })[statusOf(facts)];
+  ({ WAITING: 0, CHECKED: 1, BOOKED: 2, REFUSED: 2, CANCELLED: 2 })[
+    statusOf(facts)
+  ];
 const countsOf = (all: VisitFacts[]) => {
   const count = (...statuses: string[]) =>
     all.filter((facts) => statuses.includes(statusOf(facts))).length;

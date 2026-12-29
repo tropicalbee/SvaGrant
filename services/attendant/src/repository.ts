@@ -66,9 +66,12 @@ export interface Repository {
     appointmentRef: string,
   ): Promise<"LINKED" | "CONFLICT">;
   findAppointmentLink(workflowId: string): Promise<string | undefined>;
+  // For good: no pass of the workflow is live, and none is issued on it again,
+  // also when nothing is linked yet. Repeating it changes nothing.
+  revoke(workflowId: string): Promise<void>;
   // Atomic per idempotency key: a repeat returns the outcome already recorded, pass or failure.
   issuePass(input: PassInput): Promise<OperationRecord>;
-  // True only for a pass issued with this code after the given time.
+  // True only for a pass issued with this code after the given time, not revoked.
   passIsLive(passCode: string, issuedAfter: Date): Promise<boolean>;
   findOperation(idempotencyKey: string): Promise<OperationRecord | undefined>;
 }
