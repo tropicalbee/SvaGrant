@@ -218,6 +218,8 @@ export async function makeHarness(
   const sent: { url: string; init: RequestInit }[] = [];
   const logs: string[] = [];
   let gatewayStatus = 201;
+  // Outcomes of the next gateway calls; afterwards gatewayStatus answers.
+  const gatewayQueue: (() => Promise<Response>)[] = [];
   const statusFetches: string[] = [];
   let statusResponse: () => Promise<Response> = async () =>
     options.issuer
@@ -264,6 +266,8 @@ export async function makeHarness(
               : url.url,
         init: init ?? {},
       });
+      const queued = gatewayQueue.shift();
+      if (queued) return queued();
       return Promise.resolve(
         new Response("{}", {
           status: gatewayStatus,
@@ -407,6 +411,9 @@ export async function makeHarness(
     },
     setGatewayStatus(status: number) {
       gatewayStatus = status;
+    },
+    queueGateway(...outcomes: (() => Promise<Response>)[]) {
+      gatewayQueue.push(...outcomes);
     },
     challenge,
     submit,

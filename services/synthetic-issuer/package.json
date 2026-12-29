@@ -7,8 +7,8 @@
     "test": "vitest run",
     "typecheck": "tsc --project tsconfig.json",
     "lint": "eslint .",
-    "build": "tsc --project tsconfig.build.json",
-    "start": "node dist/server.js",
+    "build": "tsc --project tsconfig.build.json && node -e \"const fs=require('node:fs');fs.writeFileSync('../../.scratch/build/synthetic-issuer/package.json', JSON.stringify({type:'module'}));fs.cpSync('../../fixtures/identities.json','../../.scratch/build/synthetic-issuer/fixtures/identities.json')\"",
+    "start": "npm run build && node ../../.scratch/build/synthetic-issuer/services/synthetic-issuer/src/server.js",
     "format": "prettier --write . --ignore-path ../../.prettierignore",
     "format:check": "prettier --check . --ignore-path ../../.prettierignore",
     "test:coverage": "vitest run --coverage --coverage.include=src/**/*.ts --coverage.thresholds.lines=80 --coverage.clean=false --coverage.reportsDirectory=../../.scratch/coverage/synthetic-issuer"
@@ -17,6 +17,7 @@
     "@owf/crypto": "0.9.0",
     "@sd-jwt/core": "0.25.1",
     "@sd-jwt/sd-jwt-vc": "0.25.1",
+    "@svagrant/service-kit": "0.0.0",
     "fastify": "5.12.8",
     "jose": "6.2.19"
   }

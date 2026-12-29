@@ -221,6 +221,19 @@ test("P3-ALT a failed receipt delivery is reported, not hidden", async () => {
   );
 });
 
+test("ISSUE-057 the officer route survives one lost receipt", async () => {
+  const h = await harness();
+  const challenge = await assistedChallenge(h);
+  h.queueGateway(() => Promise.reject(new TypeError("fetch failed")));
+  const response = await h.officerComplete({
+    challenge_ref: challenge.challenge_ref,
+    outcome: "VERIFIED",
+  });
+  expect(response.statusCode).toBe(200);
+  expect(h.sent).toHaveLength(2);
+  expect(h.sent[1]!.init.body).toBe(h.sent[0]!.init.body);
+});
+
 test("P3-ALT an unknown verification method on the challenge route is refused", async () => {
   const h = await harness();
   const response = await h.app.inject({

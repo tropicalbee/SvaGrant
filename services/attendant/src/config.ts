@@ -1,5 +1,6 @@
 import type { JWK } from "jose";
 
+import { loadVerifierConfig } from "../../../packages/service-kit/src/settings.js";
 import type { TrustRegistry } from "../../../packages/verifier-core/src/index.js";
 
 export interface AttendantConfig {
@@ -60,4 +61,15 @@ export function parsePolicy(text: string): {
   )
     throw new Error("Invalid attendant policy");
   return { version, requiredClaims };
+}
+
+export async function loadConfig(
+  env: NodeJS.ProcessEnv,
+): Promise<AttendantConfig> {
+  const shared = await loadVerifierConfig(env, "attendant", parsePolicy);
+  return {
+    ...shared,
+    serviceId,
+    verifierId: env.SVAGRANT_ATTENDANT_VERIFIER_ID?.trim() || defaultVerifierId,
+  };
 }

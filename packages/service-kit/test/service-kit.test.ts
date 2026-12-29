@@ -93,7 +93,7 @@ const refusedClaims: [string, string, unknown][] = [
   ["operation", "operation", "issue_attendant_pass"],
   ["expiry", "exp", second],
   ["ttl", "exp", second + 61],
-  ["future issue", "iat", second + 1],
+  ["future issue", "iat", second + 6],
   ["nonpositive lifetime", "iat", second + 60],
   ["reversed lifetime", "iat", second + 61],
   ["string expiry", "exp", "tomorrow"],
@@ -136,6 +136,21 @@ test.each([
   const payload = claims();
   delete payload[field];
   expect(await verify(await signed(payload))).toBeUndefined();
+});
+
+test("ISSUE-055 AUTH-06: issue time 5 s ahead is accepted", async () => {
+  const payload: Record<string, unknown> = { ...claims(), iat: second + 5 };
+  expect(await verify(await signed(payload))).toMatchObject({
+    idempotencyKey: payload.idempotency_key,
+    expiresAt: new Date((second + 60) * 1000),
+  });
+});
+
+test.each([
+  ["expiry equal to now", { iat: second - 30, exp: second }],
+  ["61 s lifetime issued ahead", { iat: second + 5, exp: second + 66 }],
+])("ISSUE-055 AUTH-06: refuses %s", async (_name, times) => {
+  expect(await verify(await signed({ ...claims(), ...times }))).toBeUndefined();
 });
 
 test("AUTH-06 KIT-05 refuses a different signing key", async () => {

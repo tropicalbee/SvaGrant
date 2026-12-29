@@ -30,6 +30,8 @@ const uuidPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const isUuid = (value: unknown): value is string =>
   typeof value === "string" && uuidPattern.test(value);
+// The gateway's clock may run slightly ahead. Expiry gets no such allowance.
+const iatLeewaySeconds = 5;
 
 export async function verifyAuthorization(
   token: unknown,
@@ -60,7 +62,7 @@ export async function verifyAuthorization(
     if (
       expiresAt <= issuedAt ||
       expiresAt - issuedAt > 60 ||
-      issuedAt > Math.floor(now.getTime() / 1000)
+      issuedAt > Math.floor(now.getTime() / 1000) + iatLeewaySeconds
     )
       return undefined;
     if (

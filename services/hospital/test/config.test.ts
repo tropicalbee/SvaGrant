@@ -136,6 +136,58 @@ test("loadConfig refuses a gateway key file that holds a private key and a short
   ).rejects.toThrow();
 });
 
+test("H2-START loadConfig refuses a key without a kid and an empty or malformed issuer file", async () => {
+  const { priv } = await exportedKeyPair("receipt-no-kid");
+  const withoutKid = Object.fromEntries(
+    Object.entries(priv).filter(([field]) => field !== "kid"),
+  );
+  const cases: [string, string, string][] = [
+    [
+      "SVAGRANT_HOSPITAL_RECEIPT_JWK_FILE",
+      JSON.stringify(withoutKid),
+      "Invalid hospital key",
+    ],
+    ["SVAGRANT_HOSPITAL_ISSUER_JWKS_FILE", "{}", "Invalid trusted issuer file"],
+    [
+      "SVAGRANT_HOSPITAL_ISSUER_JWKS_FILE",
+      '{"issuer":{}}',
+      "Invalid trusted issuer file",
+    ],
+    [
+      "SVAGRANT_HOSPITAL_ISSUER_JWKS_FILE",
+      "",
+      "Hospital key or issuer file is unreadable",
+    ],
+  ];
+  for (const [index, [name, content, message]] of cases.entries()) {
+    const path = join(directory, `h2-bad-${index}`);
+    await writeFile(path, content);
+    await expect(
+      loadConfig({ ...env, [name]: path }),
+      `${name} ${index}`,
+    ).rejects.toThrow(message);
+  }
+});
+
+test("H2-START loadConfig errors repeat neither a token nor a path", async () => {
+  const token = "sgg_" + "A".repeat(43);
+  await expect(
+    loadConfig({ ...env, SVAGRANT_HOSPITAL_SERVICE_TOKEN: token }),
+  ).rejects.toThrow(/^Invalid hospital service token$/);
+  await expect(
+    loadConfig({
+      ...env,
+      SVAGRANT_HOSPITAL_SUBJECT_KEY_FILE: join(directory, "absent.key"),
+    }),
+  ).rejects.toThrow(/^Hospital subject key is unreadable$/);
+  await expect(
+    loadConfig({
+      ...env,
+      SVAGRANT_HOSPITAL_GATEWAY_RECEIPT_URL: "not a url TEST_PRIVATE",
+    }),
+  ).rejects.toThrow(/^Invalid gateway receipt URL$/);
+});
+
 test("deriveSubjectRef is stable per holder key and differs under another service key", async () => {
   const holder = (await exportedKeyPair("holder")).pub;
   const keyA = randomBytes(32);

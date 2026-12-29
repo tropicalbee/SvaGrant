@@ -5,7 +5,9 @@ the gateway receives only signed verification receipts and opaque references.
 
 Run `npm.cmd run build -w services/hospital` to compile into
 `.scratch/build/hospital/`. `npm.cmd start -w services/hospital` builds and starts
-the service on `127.0.0.1:3003`; `SVAGRANT_HOSPITAL_PORT` overrides the port.
+the service. It listens on `localhost:3003`: `SVAGRANT_BIND_HOST` sets the
+address, and the port comes from `SVAGRANT_HOSPITAL_PORT`, else from the port in
+`SVAGRANT_HOSPITAL_URL`, else 3003. `GET /healthz` answers `{"status":"ok"}`.
 SIGINT and SIGTERM close the listener and the hospital database pool.
 
 Startup requires the hospital database and these settings. File paths must be
@@ -20,6 +22,7 @@ directory when using the npm workspace script).
 | `SVAGRANT_GATEWAY_PUBLIC_JWK_FILE`       | Gateway's public ES256 JWK                                              |
 | `SVAGRANT_HOSPITAL_SUBJECT_KEY_FILE`     | Hospital-only secret, at least 32 bytes                                 |
 | `SVAGRANT_HOSPITAL_ISSUER_JWKS_FILE`     | JSON mapping trusted issuer IDs to public JWK arrays                    |
+| `SVAGRANT_ISSUER_URL`                    | Where the status list is read from: https, or http on this machine      |
 | `SVAGRANT_HOSPITAL_GATEWAY_RECEIPT_URL`  | Configured gateway receipt callback                                     |
 | `SVAGRANT_HOSPITAL_SERVICE_TOKEN`        | Plain outbound `sgs_` token                                             |
 | `SVAGRANT_HOSPITAL_GATEWAY_TOKEN_SHA256` | SHA-256 of the inbound gateway `sgg_` token                             |

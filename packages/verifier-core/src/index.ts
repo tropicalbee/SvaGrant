@@ -58,6 +58,10 @@ const protectedClaims = [
 ];
 const uuidV4 =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+// The single-use nonce proves freshness, so a signer's clock running ahead is
+// harmless.
+const clockSkewSeconds = 60;
+const keyBindingMaxAgeSeconds = 300;
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -210,15 +214,16 @@ export async function verifyPresentation(
     });
     const options = {
       currentDate,
-      skewSeconds: 0,
+      skewSeconds: clockSkewSeconds,
       expectedIssuer: issuer,
       allowedIssuerAlgorithms: ["ES256"],
       allowedKeyBindingAlgorithms: ["ES256"],
       keyBindingNonce: expected.nonce,
       expectedKeyBindingAudience: expected.audience,
-      keyBindingMaxAgeSeconds: 300,
+      keyBindingMaxAgeSeconds,
     };
-    let result = await verifier.safeVerify(presentation, options);
+    let attempt = options;
+    let result = await verifier.safeVerify(presentation, attempt);
     let audienceMismatch = false;
     if (
       !result.success &&
@@ -231,17 +236,21 @@ export async function verifyPresentation(
     ) {
       // The pinned library checks audience before the holder signature and hash.
       // Reverify all proofs against the claimed audience for classification only.
-      result = await verifier.safeVerify(presentation, {
-        ...options,
-        expectedKeyBindingAudience: kbPayload.aud,
-      });
+      attempt = { ...options, expectedKeyBindingAudience: kbPayload.aud };
+      result = await verifier.safeVerify(presentation, attempt);
       audienceMismatch = result.success;
     }
     if (!result.success) {
-      if (result.errors.some((error) => error.code === "JWT_EXPIRED"))
+      // Classify without the skew, which also hides expiry and proof age.
+      const strict = await verifier.safeVerify(presentation, {
+        ...attempt,
+        skewSeconds: 0,
+      });
+      const errors = strict.success ? [] : strict.errors;
+      if (errors.some((error) => error.code === "JWT_EXPIRED"))
         return { ok: false, code: "CREDENTIAL_EXPIRED" };
       if (
-        result.errors.some(
+        errors.some(
           (error) =>
             error.code === "INVALID_SD_JWT" || error.code === "INVALID_VCT",
         )
@@ -249,6 +258,22 @@ export async function verifyPresentation(
         return { ok: false, code: "MALFORMED" };
       return { ok: false, code: "INVALID_SIGNATURE" };
     }
+    // The library's skew loosens every time check, not only iat, so the others
+    // are repeated here without it.
+    const credential = result.data.payload as { exp: number; nbf?: number };
+    const proof = result.data.kb?.payload as
+      { iat: number; exp?: number; nbf?: number } | undefined;
+    if (credential.nbf !== undefined && credential.nbf > currentDate)
+      return { ok: false, code: "INVALID_SIGNATURE" };
+    if (credential.exp <= currentDate)
+      return { ok: false, code: "CREDENTIAL_EXPIRED" };
+    if (
+      !proof ||
+      proof.iat + keyBindingMaxAgeSeconds < currentDate ||
+      (proof.exp !== undefined && proof.exp <= currentDate) ||
+      (proof.nbf !== undefined && proof.nbf > currentDate)
+    )
+      return { ok: false, code: "INVALID_SIGNATURE" };
     const holderJwk = holderKey(result.data.payload.cnf);
     if (!holderJwk) return { ok: false, code: "INVALID_SIGNATURE" };
     if (

@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build": "tsc --project tsconfig.build.json && node -e \"require('node:fs').writeFileSync('../../.scratch/build/attendant/package.json', JSON.stringify({type:'module'}))\"",
+    "start": "npm run build && node ../../.scratch/build/attendant/services/attendant/src/server.js",
     "test": "vitest run",
     "typecheck": "tsc --project tsconfig.json",
     "lint": "eslint .",

@@ -9,12 +9,19 @@ import { setup } from "../setup.mts";
 // each launcher's own settings and fetch wiring run for real.
 const built = vi.hoisted(() => ({
   options: [] as Record<string, unknown>[],
+  routes: [] as string[],
+  listens: [] as unknown[],
   app: (options: Record<string, unknown>) => {
     built.options.push(options);
     return {
-      get: () => undefined,
+      get: (path: string) => {
+        built.routes.push(path);
+      },
       addHook: () => undefined,
-      listen: () => Promise.resolve(),
+      listen: (address: unknown) => {
+        built.listens.push(address);
+        return Promise.resolve();
+      },
       close: () => Promise.resolve(),
     };
   },
@@ -64,6 +71,9 @@ beforeAll(async () => {
 beforeEach(() => {
   vi.resetModules();
   built.options.length = 0;
+  built.routes.length = 0;
+  built.listens.length = 0;
+  vi.stubEnv("SVAGRANT_BIND_HOST", "");
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -123,9 +133,64 @@ test.each(["hospital", "attendant"] as const)(
     useChildEnvironment(service);
     vi.stubEnv("SVAGRANT_ISSUER_URL", "http://issuer.example.com:3001");
     await expect(import(`../${service}.mts`)).rejects.toThrow(
-      "Dev status list needs a local issuer address",
+      "Invalid issuer address for the status list",
     );
     expect(built.options).toEqual([]);
+  },
+);
+
+const listening = [
+  ["issuer", "ISSUER", 3001],
+  ["hospital", "HOSPITAL", 3003],
+  ["attendant", "ATTENDANT", 3004],
+] as const;
+
+test.each(listening)(
+  "H2-START the %s launcher listens on localhost and the port of its dev address",
+  async (service, name, devPort) => {
+    useChildEnvironment(service);
+    await import(`../${service}.mts`);
+    expect(built.listens).toEqual([{ host: "localhost", port: devPort }]);
+
+    // A port unlike the default shows the address is really read.
+    vi.resetModules();
+    built.listens.length = 0;
+    vi.stubEnv(`SVAGRANT_${name}_PORT`, "");
+    vi.stubEnv(`SVAGRANT_${name}_URL`, "http://a.svagrant.localhost:4100");
+    await import(`../${service}.mts`);
+    expect(built.listens).toEqual([{ host: "localhost", port: 4100 }]);
+  },
+);
+
+test.each(listening)(
+  "H2-START the %s launcher takes the bind host and port settings",
+  async (service, name) => {
+    useChildEnvironment(service);
+    vi.stubEnv("SVAGRANT_BIND_HOST", "0.0.0.0");
+    vi.stubEnv(`SVAGRANT_${name}_PORT`, "4200");
+    await import(`../${service}.mts`);
+    expect(built.listens).toEqual([{ host: "0.0.0.0", port: 4200 }]);
+  },
+);
+
+test.each(listening)(
+  "H2-START the %s launcher names a bad port setting and does not listen",
+  async (service, name) => {
+    useChildEnvironment(service);
+    vi.stubEnv(`SVAGRANT_${name}_PORT`, "3003x");
+    await expect(import(`../${service}.mts`)).rejects.toThrow(
+      new RegExp(`^Invalid setting SVAGRANT_${name}_PORT$`),
+    );
+    expect(built.listens).toEqual([]);
+  },
+);
+
+test.each(["hospital", "attendant"] as const)(
+  "H2-START the %s server registers /healthz",
+  async (service) => {
+    useChildEnvironment(service);
+    await import(`../${service}.mts`);
+    expect(built.routes).toEqual(["/healthz"]);
   },
 );
 

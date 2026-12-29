@@ -1,11 +1,15 @@
 import pg from "pg";
 
 import { createChallengeStore } from "../../../packages/challenge-store/src/index.js";
+import { listenAddress } from "../../../packages/service-kit/src/listen.js";
+import { statusListFetch } from "../../../packages/service-kit/src/status-list.js";
 import { buildHospitalApp } from "./app.js";
 import { loadConfig } from "./config.js";
 import { createPgRepository } from "./repository.js";
 
 const config = await loadConfig(process.env);
+const fetchImpl = statusListFetch(process.env.SVAGRANT_ISSUER_URL);
+const address = listenAddress(process.env, "HOSPITAL", 3003);
 const connectionString = process.env.DATABASE_URL_HOSPITAL;
 if (!connectionString) throw new Error("DATABASE_URL_HOSPITAL is required");
 const pool = new pg.Pool({ connectionString });
@@ -14,7 +18,8 @@ const challenges = createChallengeStore(pool, {
   verifierId: config.verifierId,
   ttlSeconds: 300,
 });
-const app = buildHospitalApp({ config, repository, challenges });
+const app = buildHospitalApp({ config, repository, challenges, fetchImpl });
+app.get("/healthz", () => ({ status: "ok" }));
 app.addHook("onClose", () => pool.end());
 for (const signal of ["SIGINT", "SIGTERM"] as const)
   process.once(signal, () => {
@@ -23,10 +28,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const)
 try {
   await challenges.migrate();
   await repository.migrate();
-  await app.listen({
-    host: "127.0.0.1",
-    port: Number(process.env.SVAGRANT_HOSPITAL_PORT ?? 3003),
-  });
+  await app.listen(address);
 } catch {
   await app.close();
   throw new Error("Hospital startup failed");

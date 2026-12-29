@@ -653,6 +653,50 @@ test("a gateway failure after verification is a 502 with a fixed body", async ()
   });
 });
 
+// ISSUE-057: a lost receipt is sent again
+
+const lost = () => Promise.reject(new TypeError("fetch failed"));
+const conflict = () =>
+  Promise.resolve(
+    new Response(JSON.stringify({ error: { code: "CONFLICT" } }), {
+      status: 409,
+    }),
+  );
+
+test.each([
+  ["ISSUE-057 a receipt lost once still completes the verification", undefined],
+  [
+    "ISSUE-057 a lost answer followed by CONFLICT counts as delivered",
+    conflict,
+  ],
+] as const)("%s", async (_name, second) => {
+  const { h, challenge, presentation } = await verified();
+  h.queueGateway(lost, ...(second ? [second] : []));
+  const response = await h.submit({
+    challenge_ref: challenge.challenge_ref,
+    presentation,
+  });
+  expect(response.statusCode).toBe(200);
+  expect(response.json()).toEqual({ result: "VERIFIED" });
+  expect(h.sent).toHaveLength(2);
+  expect(sentReceipt(h, 1)).toBe(sentReceipt(h, 0));
+  expect(h.memory.receipts.size).toBe(1);
+});
+
+test("ISSUE-057 VC-08: a failed delivery does not reopen the challenge", async () => {
+  const { h, challenge, presentation } = await verified();
+  h.queueGateway(lost, lost, lost);
+  const body = { challenge_ref: challenge.challenge_ref, presentation };
+  expect((await h.submit(body)).statusCode).toBe(502);
+  expect(h.sent).toHaveLength(3);
+  const again = await h.submit(body);
+  expect(again.statusCode).toBe(409);
+  expect(again.json<{ error: { code: string } }>().error.code).toBe(
+    "NONCE_REPLAY",
+  );
+  expect(h.sent).toHaveLength(3);
+});
+
 async function subjectRefOf(h: Harness, credential: Credential) {
   const challenge = await h.challenge();
   await h.submit({

@@ -13,6 +13,7 @@
     "test:coverage": "vitest run --coverage --coverage.include=src/**/*.ts --coverage.thresholds.lines=80 --coverage.clean=false --coverage.reportsDirectory=../../.scratch/coverage/service-kit"
   },
   "dependencies": {
+    "@svagrant/verifier-core": "0.0.0",
     "jose": "6.2.19"
   }
 }

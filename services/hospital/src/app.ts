@@ -1,20 +1,15 @@
 import {
   verifyAuthorization,
   signReceipt,
-  deriveSubjectRef,
+  verifyAndSign,
+  deliverReceipt,
+  sha256,
+  type ChallengeIssuer,
 } from "../../../packages/service-kit/src/index.js";
-import {
-  createHash,
-  randomBytes,
-  randomUUID,
-  timingSafeEqual,
-} from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Writable } from "node:stream";
 
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
-import { decodeJwt } from "jose";
-
-import { verifyPresentation } from "../../../packages/verifier-core/src/index.js";
 
 import type { HospitalConfig } from "./config.js";
 
@@ -35,17 +30,6 @@ import {
 
 export type { HospitalConfig } from "./config.js";
 
-export interface ChallengeIssuer {
-  issue(
-    requestRef: string,
-    notAfter?: Date,
-  ): Promise<{ nonce: string; expiresAt: Date }>;
-  consumeHash(
-    verifierId: string,
-    nonceSha256: string,
-    now: Date,
-  ): Promise<{ ok: true; requestRef: string } | { ok: false; code: string }>;
-}
 export interface HospitalAppOptions {
   config: HospitalConfig;
   repository: Repository;
@@ -119,84 +103,6 @@ const messages: Record<string, string> = {
 
 function fail(reply: FastifyReply, status: number, code: string) {
   return reply.code(status).send({ error: { code, message: messages[code] } });
-}
-
-const sha256 = (value: string) =>
-  createHash("sha256").update(value).digest("hex");
-
-function presentationNonce(presentation: string): string | undefined {
-  try {
-    const nonce = decodeJwt(presentation.split("~").at(-1) ?? "").nonce;
-    return typeof nonce === "string" ? nonce : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-const maxStatusBytes = 65536;
-
-function credentialIssuer(presentation: string): string | undefined {
-  try {
-    const issuer = decodeJwt(presentation.split("~")[0] ?? "").iss;
-    return typeof issuer === "string" ? issuer : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-// The URL comes from the hospital's own configuration, keyed by issuer. A
-// failure of any kind yields an empty token, which verifier-core refuses.
-async function fetchStatusList(
-  fetchImpl: typeof fetch,
-  url: string | undefined,
-): Promise<string> {
-  if (!url) return "";
-  try {
-    const response = await fetchImpl(url, {
-      method: "GET",
-      redirect: "error",
-      credentials: "omit",
-      headers: { accept: "application/statuslist+jwt" },
-      signal: AbortSignal.timeout(5000),
-    });
-    if (
-      response.status !== 200 ||
-      response.redirected ||
-      !(response.headers.get("content-type") ?? "").startsWith(
-        "application/statuslist+jwt",
-      )
-    ) {
-      await response.body?.cancel();
-      return "";
-    }
-    const reader = response.body?.getReader();
-    if (!reader) return "";
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > maxStatusBytes) {
-        await reader.cancel();
-        return "";
-      }
-      chunks.push(value);
-    }
-    return Buffer.concat(chunks).toString("utf8").trim();
-  } catch {
-    return "";
-  }
-}
-
-function matchesNonce(nonce: string, expectedHash: string): boolean {
-  return (
-    /^[0-9a-f]{64}$/.test(expectedHash) &&
-    timingSafeEqual(
-      Buffer.from(sha256(nonce), "hex"),
-      Buffer.from(expectedHash, "hex"),
-    )
-  );
 }
 
 export function buildHospitalApp(options: HospitalAppOptions) {
@@ -586,25 +492,6 @@ export function buildHospitalApp(options: HospitalAppOptions) {
     },
   );
 
-  async function deliverReceipt(token: string): Promise<boolean> {
-    try {
-      const response = await fetchImpl(config.gatewayReceiptUrl, {
-        method: "POST",
-        redirect: "error",
-        headers: {
-          authorization: `Bearer ${config.serviceToken}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ receipt: token }),
-        signal: AbortSignal.timeout(10000),
-      });
-      await response.body?.cancel();
-      return response.ok && !response.redirected;
-    } catch {
-      return false;
-    }
-  }
-
   app.post<{
     Body: { challenge_ref: string; presentation: string; state?: string };
   }>(
@@ -653,71 +540,24 @@ export function buildHospitalApp(options: HospitalAppOptions) {
       // presentation never consumes it.
       if (binding.verificationMethod === "assisted_manual")
         return fail(reply, 409, "NONCE_REPLAY");
-      // ADR-013: only a caller holding the nonce may consume (ISSUE-012), and
-      // consumption precedes verification so it never runs on a reusable challenge.
-      const nonce = presentationNonce(presentation);
-      if (nonce === undefined || !matchesNonce(nonce, binding.nonceSha256))
-        return fail(reply, 409, "NONCE_REPLAY");
-      // Fetched before consumption, so an outage leaves the challenge usable.
-      const issuer = credentialIssuer(presentation);
-      const statusUrl =
-        issuer !== undefined && Object.hasOwn(config.statusListUrls, issuer)
-          ? config.statusListUrls[issuer]
-          : undefined;
-      const statusToken = await fetchStatusList(fetchImpl, statusUrl);
-      if (statusUrl !== undefined && statusToken === "")
-        return fail(reply, 503, "STATUS_UNAVAILABLE");
-      const now = clock();
-      const consumed = await challenges.consumeHash(
-        config.verifierId,
-        binding.nonceSha256,
-        now,
-      );
-      if (!consumed.ok || consumed.requestRef !== binding.challengeRef)
-        return fail(reply, 409, "NONCE_REPLAY");
-      await repository.markBindingConsumed(binding.challengeRef);
-      const verification = await verifyPresentation(presentation, {
-        statusList: { uri: statusUrl ?? "", token: statusToken },
-        audience: config.verifierId,
-        nonce,
-        requiredClaims: binding.requiredClaims,
-        trustedIssuers: config.trustedIssuers,
-        now,
+      const outcome = await verifyAndSign(presentation, binding, {
+        config,
+        challenges,
+        fetchImpl,
+        clock,
+        markConsumed: (ref) => repository.markBindingConsumed(ref),
       });
-      const result = verification.ok ? "VERIFIED" : "REJECTED";
-      const serviceSubjectRef = verification.ok
-        ? await deriveSubjectRef(verification.holderJwk, config.subjectKey)
-        : randomUUID();
-      const { receiptRef, token } = await signReceipt(
-        config.receiptJwk,
-        {
-          serviceId: config.serviceId,
-          workflowId: binding.workflowId,
-          consentRequestId: binding.consentRequestId,
-          verificationRequestId: binding.verificationRequestId,
-          challengeRef: binding.challengeRef,
-          operation: binding.operation,
-          serviceSubjectRef,
-          policyVersion: binding.policyVersion,
-          result,
-        },
-        now,
-      );
+      if (!outcome.ok) return fail(reply, outcome.status, outcome.code);
+      const { receipt, token, claims } = outcome;
       await repository.recordReceipt(
-        {
-          receiptRef,
-          serviceSubjectRef,
-          workflowId: binding.workflowId,
-          operation: binding.operation,
-          result,
-        },
-        verification.ok
-          ? { serviceSubjectRef, claims: verification.claims }
+        receipt,
+        claims
+          ? { serviceSubjectRef: receipt.serviceSubjectRef, claims }
           : undefined,
       );
-      if (!(await deliverReceipt(token)))
+      if (!(await deliverReceipt(token, config, fetchImpl)))
         return fail(reply, 502, "RECEIPT_DELIVERY_FAILED");
-      return { result };
+      return { result: receipt.result };
     },
   );
 
@@ -810,7 +650,7 @@ export function buildHospitalApp(options: HospitalAppOptions) {
           operation: binding.operation,
           result: outcome,
         });
-        if (!(await deliverReceipt(token)))
+        if (!(await deliverReceipt(token, config, fetchImpl)))
           return fail(reply, 502, "RECEIPT_DELIVERY_FAILED");
         return {
           result: outcome,
