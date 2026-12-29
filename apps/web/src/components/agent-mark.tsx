@@ -25,11 +25,11 @@ export function AgentMark({
         width={100}
         height={100}
       >
-        <rect width={100} height={100} fill="white" />
+        <rect width={100} height={100} fill="var(--mask-show)" />
         <path
           d="M31 53q6.5 -10 13 0M56 53q6.5 -10 13 0"
           fill="none"
-          stroke="black"
+          stroke="var(--mask-hide)"
           strokeWidth={6}
           strokeLinecap="round"
         />

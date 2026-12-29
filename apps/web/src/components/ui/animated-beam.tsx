@@ -79,9 +79,8 @@ export const AnimatedBeam: React.FC<AnimatedBeamProps> = ({
     >
       <path
         d={pathD}
-        stroke="currentColor"
+        stroke="var(--border)"
         strokeWidth={1}
-        strokeOpacity={0.14}
         strokeLinecap="round"
       />
       {drawKey !== undefined && (

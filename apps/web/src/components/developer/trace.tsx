@@ -29,7 +29,7 @@ function Arrow({ call }: { call: Call }) {
         />
       ))}
       <span
-        className="absolute top-1 -translate-x-1/2 bg-card px-1 font-mono text-xs leading-4 whitespace-nowrap group-aria-[current=true]:bg-muted"
+        className="absolute top-1 -translate-x-1/2 bg-card px-1 font-mono text-frame leading-4 whitespace-nowrap group-aria-[current=true]:bg-muted"
         style={{ left: `${left + width / 2}%` }}
       >
         {call.name}
@@ -61,7 +61,7 @@ function Arrow({ call }: { call: Call }) {
       )}
       {call.details && (
         <span
-          className="absolute top-[31px] -translate-x-1/2 text-[11px] leading-3 font-semibold whitespace-nowrap"
+          className="absolute top-[31px] -translate-x-1/2 text-frame leading-3 font-semibold whitespace-nowrap"
           style={{ left: `${left + width / 2}%` }}
         >
           {call.details} details
@@ -107,8 +107,8 @@ export function Trace({
         aria-hidden="true"
         className={`sticky top-14 z-10 hidden rounded-t-xl border-b bg-card px-3 ${columns}`}
       >
-        <span className="text-xs text-muted-foreground">Time</span>
-        <span className="grid grid-cols-4 py-2 text-center text-[13px] font-medium">
+        <span className="text-frame text-muted-foreground">Time</span>
+        <span className="grid grid-cols-4 py-2 text-center text-frame font-medium">
           {LANES.map((lane) => (
             <span
               key={lane}
@@ -119,7 +119,7 @@ export function Trace({
             </span>
           ))}
         </span>
-        <span className="text-right text-xs text-muted-foreground">Status</span>
+        <span className="text-right text-frame text-muted-foreground">Status</span>
       </div>
       <ol aria-label="Calls in order. Arrow keys move between them.">
         {calls.map((call, index) => {
@@ -144,10 +144,10 @@ export function Trace({
                   onClick={() => onSelect(call.id)}
                   onKeyDown={(event) => move(event, index)}
                   className={`group block min-h-11 w-full px-3 py-2 text-left transition-colors duration-150 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring md:py-0 ${columns} ${
-                    current ? "bg-muted" : "hover:bg-muted/50"
+                    current ? "bg-muted" : "hover:bg-muted"
                   }`}
                 >
-                  <span className="flex justify-between gap-2 text-xs text-muted-foreground tabular-nums">
+                  <span className="flex justify-between gap-2 text-frame text-muted-foreground tabular-nums">
                     <span>{offset(call)}</span>
                     <span className="md:hidden">
                       {route}
@@ -156,11 +156,11 @@ export function Trace({
                   </span>
                   <Arrow call={call} />
                   <span className="flex flex-wrap items-baseline justify-between gap-x-3 md:justify-end">
-                    <span className="font-mono text-[13px] break-all md:hidden">
+                    <span className="font-mono text-frame break-all md:hidden">
                       {call.name}
                     </span>
                     <span
-                      className={`font-mono text-xs ${
+                      className={`font-mono text-frame ${
                         call.refused
                           ? "font-semibold text-destructive"
                           : "text-muted-foreground"

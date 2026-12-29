@@ -6,7 +6,7 @@ export const LANES = ["agent", "gateway", "wallet", "hospital"] as const;
 export type Lane = (typeof LANES)[number];
 
 export const LANE_NAMES: Record<Lane, string> = {
-  agent: "Agent",
+  agent: "AI agent",
   gateway: "SvaGrant",
   wallet: "Meera's wallet",
   hospital: "Hospital",
@@ -68,8 +68,10 @@ export const WORKFLOW_STATE = "COMPLETED";
 const START = Date.parse("2026-12-24T09:00:00Z");
 const stamp = (seconds: number) =>
   new Date(START + seconds * 1000).toISOString().replace(".000Z", "Z");
-// The workflow lasts delegation.ttl_seconds; later records cannot outlive it.
+// A permission, a consent and an approval last delegation.ttl_seconds; the
+// workflow lasts a day (docs/app-contract.md, "Longer waits").
 const EXPIRES = stamp(900);
+export const SAMPLE_STARTED = stamp(0);
 
 export type AuditEventType =
   | "WORKFLOW_CREATED"
@@ -126,8 +128,7 @@ const refusal = (code: string, message: string) => ({
   error: { code, message },
 });
 
-const DIRECT =
-  "Sent straight to the REST API with the agent's token. The agent's own tool checks would stop this earlier with VALIDATION_ERROR.";
+const DIRECT = "Sent directly to the API, not through the MCP tool.";
 
 export const CALLS: Call[] = [
   {
@@ -150,7 +151,7 @@ export const CALLS: Call[] = [
       agent_ref: ID.agent,
       state: "DRAFT",
       created_at: stamp(0),
-      expires_at: EXPIRES,
+      expires_at: stamp(24 * 60 * 60),
       operations: [
         {
           operation_ref: ID.operation,
@@ -502,7 +503,7 @@ export const CALLS: Call[] = [
 export const RECEIPT_HEADER = {
   alg: "ES256",
   typ: "svagrant-receipt+jwt",
-  kid: "<hospital key id>",
+  kid: "sample-hospital-key-1",
 };
 
 const RECEIPT_AT = Math.floor(START / 1000) + 23;
@@ -512,7 +513,7 @@ export const RECEIPT_CLAIMS = {
   aud: "svagrant-gateway",
   jti: ID.receipt,
   iat: RECEIPT_AT,
-  exp: RECEIPT_AT + 300,
+  exp: RECEIPT_AT + 900,
   workflow_id: ID.workflow,
   consent_request_id: ID.consent,
   verification_request_id: ID.verification,
@@ -583,7 +584,7 @@ export const AUDIT_ROWS: AuditRow[] = CALLS.flatMap((call) =>
 
 const GENESIS = "0".repeat(64);
 
-const canonical = (row: AuditRow) =>
+export const canonical = (row: AuditRow) =>
   [
     "v1",
     row.chain_seq,

@@ -59,14 +59,14 @@ function ConsentCard({ demo }: { demo: Demo }) {
   const asking = demo.phase === "waiting" && !demo.busy;
   return (
     <>
-      <p className="mt-3 text-base font-medium">
+      <p className="mt-3 text-body font-medium">
         Demo Hospital wants to verify 2 details
       </p>
-      <p className="mt-1 text-sm text-muted-foreground">
+      <p className="mt-1 text-body text-muted-foreground">
         For patient registration. The agent never sees them.
       </p>
 
-      <dl className="mt-4 divide-y border-y text-sm">
+      <dl className="mt-4 divide-y border-y text-body">
         <div className="flex justify-between gap-2 py-3">
           <dt className="text-muted-foreground">Full name</dt>
           <dd className="font-medium">Meera Raman</dd>
@@ -77,7 +77,7 @@ function ConsentCard({ demo }: { demo: Demo }) {
         </div>
       </dl>
 
-      <p className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
+      <p className="mt-4 flex items-center gap-2 text-body text-muted-foreground">
         <EyeOff className="size-4" aria-hidden="true" />
         Not shared
       </p>
@@ -98,7 +98,7 @@ function ConsentCard({ demo }: { demo: Demo }) {
       </ul>
 
       {demo.phase === "declined" ? (
-        <p className="mt-auto pt-6 text-sm">
+        <p className="mt-auto pt-6 text-body">
           You declined. Nothing was shared.
         </p>
       ) : (
@@ -133,13 +133,13 @@ export function ConsentPanel({ demo }: { demo: Demo }) {
         <h3
           ref={heading}
           tabIndex={-1}
-          className="text-base font-medium outline-none"
+          className="text-body font-medium outline-none"
         >
           {titles[card]}
         </h3>
         {/* Sample references; a live run shows none it did not receive. */}
         {demo.mode !== "live" && (card === "consent" || card === "receipt") && (
-          <span className="font-mono text-[13px] text-muted-foreground">
+          <span className="font-mono text-frame text-muted-foreground">
             {card === "receipt" ? "rcpt_7f3a2c91" : "csr_2f8a61"}
           </span>
         )}

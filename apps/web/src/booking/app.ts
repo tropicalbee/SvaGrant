@@ -1,0 +1,314 @@
+// What the screens read and do, over the four service clients. Everything kept
+// here is dropped when another person may be on screen.
+import {
+  BOOK,
+  gatewayClient,
+  PASS,
+  type Grant,
+  type Workflow,
+} from "@/api/gateway";
+import { hospitalClient, type Visit } from "@/api/hospital";
+import { runnerClient } from "@/api/runner";
+import { requireMatch } from "@/api/checks";
+import type { Session } from "@/api/session";
+import { shown as pageShown } from "@/api/visible";
+import { walletClient, type Consent } from "@/api/wallet";
+import { codeOf, LiveError } from "@/live/http";
+
+import { delegation, passScreen, visitScreen } from "./state";
+
+// Screens on which the next step is the AI agent's.
+const AGENTS_TURN = ["working", "booking", "unsure"];
+// How long before a run that ended, or never started, is asked about again.
+const RUN_AGAIN_MS = 30_000;
+
+export type KnownVisit = Visit & { name: string };
+
+export function createBooking(
+  session: Session,
+  sleep = (ms: number) =>
+    new Promise<unknown>((resolve) => setTimeout(resolve, ms)),
+  shown: () => Promise<unknown> = pageShown,
+) {
+  const gateway = gatewayClient(session);
+  const wallet = walletClient(session);
+  const hospital = hospitalClient(session);
+  const runner = runnerClient(session);
+
+  let seen = session.epoch();
+  const readTokens = new Map<string, string>();
+  const finished = new Map<string, KnownVisit>();
+  const looked = new Map<string, number>();
+  const departments = new Map<string, string>();
+  let run: { id: string; token: string; workflow?: string } | null = null;
+  function kept() {
+    if (seen === session.epoch()) return;
+    seen = session.epoch();
+    readTokens.clear();
+    finished.clear();
+    looked.clear();
+    run = null;
+  }
+
+  // A 429 is a wait, not a failure.
+  async function patiently<T>(work: () => Promise<T>): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      await shown();
+      try {
+        return await work();
+      } catch (error) {
+        if (codeOf(error) !== "RATE_LIMITED" || attempt === 3) throw error;
+        await sleep(((error as LiveError).retryAfter ?? 30) * 1000);
+      }
+    }
+  }
+
+  // The department names are the hospital's: they come with its free times.
+  async function named(visit: Visit, token: string): Promise<KnownVisit> {
+    if (!departments.has(visit.department))
+      for (const item of (await hospital.slots(token)).departments)
+        departments.set(item.id, item.name);
+    return {
+      ...visit,
+      name: departments.get(visit.department) ?? visit.department,
+    };
+  }
+
+  async function facts(workflow: string): Promise<KnownVisit | null> {
+    kept();
+    const known = finished.get(workflow);
+    if (known) return known;
+    const read = async () => {
+      let token = readTokens.get(workflow);
+      if (!token) {
+        token = await gateway.inputToken(workflow, BOOK, "read");
+        readTokens.set(workflow, token);
+      }
+      const found = await hospital.visit(token);
+      return found && named(found, token);
+    };
+    let visit: KnownVisit | null;
+    try {
+      visit = await read();
+    } catch (error) {
+      if (codeOf(error) === "SWITCHED") throw error;
+      // The token may have run out: one fresh one.
+      readTokens.delete(workflow);
+      visit = await read();
+    }
+    if (visit && visit.status !== "ASKED") finished.set(workflow, visit);
+    return visit;
+  }
+
+  async function read(workflow: Workflow, grants: Grant[]) {
+    const owner = workflow.subject_ref !== undefined;
+    const operation = owner ? BOOK : PASS;
+    const op = workflow.operations.find((o) => o.operation === operation);
+    if (!op) return null;
+    const grant = delegation(grants, workflow.workflow_id, operation);
+    if (!owner) {
+      const screen = passScreen({ op, grant });
+      const passCode =
+        screen === "pass"
+          ? (await gateway.bookings()).find(
+              (item) =>
+                item.workflow_id === workflow.workflow_id && item.pass_code,
+            )?.pass_code
+          : undefined;
+      return { owner: false as const, workflow, op, grant, screen, passCode };
+    }
+    // Before the permission there is nothing at the hospital to read.
+    const visit =
+      grant && grant.status !== "PROPOSED"
+        ? await facts(workflow.workflow_id)
+        : null;
+    // A booking can also fail after a good desk check.
+    const refused =
+      op.state === "FAILED" &&
+      Boolean(workflow.desk_ticket) &&
+      (await gateway.activity()).some(
+        (item) =>
+          item.workflow_id === workflow.workflow_id &&
+          item.event_type === "VERIFICATION_FAILED",
+      );
+    const screen = visitScreen({
+      op,
+      grant,
+      visit,
+      deskTicket: workflow.desk_ticket,
+      refused,
+    });
+    return { owner: true as const, workflow, op, grant, visit, screen };
+  }
+
+  async function consentFor(workflow: string): Promise<Consent | undefined> {
+    return (await wallet.pending()).find(
+      (item) => item.workflow_id === workflow,
+    );
+  }
+
+  async function visit(id: string) {
+    const workflow = await gateway.workflow(id);
+    const found = await read(workflow, await gateway.grants());
+    if (!found) throw new LiveError("NOT_FOUND");
+    // Details that did not arrive are asked for again, not waited for.
+    if (found.screen === "working" && wallet.unsent(id))
+      found.screen = found.owner ? "who" : "share";
+    // Not awaited: the screen shows while the run is asked for.
+    if (AGENTS_TURN.includes(found.screen))
+      void ensureRun(found).catch(() => {});
+    const consent =
+      found.screen === "who" || found.screen === "share"
+        ? await consentFor(id)
+        : undefined;
+    const stopped = consent ? await wallet.sharingStopped() : false;
+    return { ...found, consent, stopped };
+  }
+
+  async function home() {
+    const workflows = await gateway.workflows();
+    const grants = await gateway.grants();
+    const visits: NonNullable<Awaited<ReturnType<typeof read>>>[] = [];
+    // One after the other: the hospital and gateway limit each address.
+    for (const workflow of workflows) {
+      const found = await read(workflow, grants);
+      if (found) visits.push(found);
+    }
+    const waiting = visits.some((item) => item.owner && item.screen === "who")
+      ? await wallet.pending()
+      : [];
+    const active = grants.find(
+      (grant) =>
+        grant.grant_type !== "OPERATION_AUTHORIZATION" &&
+        grant.status === "ACTIVE" &&
+        visits.some(
+          (item) =>
+            item.workflow.workflow_id === grant.workflow_id &&
+            item.op.operation === grant.operation &&
+            !["COMPLETED", "CANCELLED", "EXPIRED", "FAILED"].includes(
+              item.op.state,
+            ),
+        ),
+    );
+    return { visits, waiting, active };
+  }
+
+  async function start(purpose: string, workflow?: string) {
+    return patiently(async () =>
+      runner.start(await gateway.runTicket(purpose, workflow)),
+    );
+  }
+
+  // A run can end before the visit is finished, above all while the person is
+  // at the hospital desk. It goes on with the same visit, never a new one.
+  async function ensureRun(found: {
+    owner: boolean;
+    screen: string;
+    workflow: Workflow;
+  }): Promise<void> {
+    kept();
+    const workflow = found.workflow.workflow_id;
+    // A new step asks at once.
+    const step = `${workflow} ${found.screen}`;
+    const last = looked.get(step);
+    if (last !== undefined && session.now() - last < RUN_AGAIN_MS) return;
+    looked.set(step, session.now());
+    try {
+      if (run?.workflow === workflow) {
+        const page = await runner.events(run, 0).catch(() => undefined);
+        if (page?.status === "running") return;
+      }
+      run = {
+        ...(await start(found.owner ? BOOK : PASS, workflow)),
+        workflow,
+      };
+    } catch (error) {
+      // A run is going, or none can start now: the screen waits either way.
+      if (codeOf(error) === "SWITCHED") throw error;
+    }
+  }
+
+  // Waits for the run to say which visit it made.
+  async function workflowOf(started: { id: string; token: string }) {
+    let after = 0;
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const page = await patiently(() => runner.events(started, after));
+      const made = page.events.find((event) => event.workflow_id);
+      if (made?.workflow_id) return made.workflow_id;
+      if (page.status !== "running") break;
+      after = page.next;
+      await sleep(1500);
+    }
+    throw new LiveError("AGENT_FAILED");
+  }
+
+  async function book(): Promise<string> {
+    kept();
+    try {
+      const started = await start(BOOK);
+      run = started;
+      const workflow = await workflowOf(started);
+      run = { ...started, workflow };
+      return workflow;
+    } catch (error) {
+      if (codeOf(error) !== "RUN_ACTIVE") throw error;
+      // A run is going already: take the person to its visit.
+      const open = (await gateway.workflows()).find(
+        (item) =>
+          item.subject_ref !== undefined &&
+          !["COMPLETED", "CANCELLED", "EXPIRED", "FAILED"].includes(item.state),
+      );
+      if (!open) throw error;
+      return open.workflow_id;
+    }
+  }
+
+  async function stopVisit(workflow: string) {
+    await gateway.cancel(workflow);
+    if (run?.workflow === workflow)
+      await runner.stop(run).catch(() => undefined);
+  }
+
+  async function allow(grantId: string, workflow: string, operation: string) {
+    const grant = await gateway.grant(grantId);
+    requireMatch(grant, {
+      status: "PROPOSED",
+      workflow_id: workflow,
+      service_id: operation === BOOK ? "demo-hospital" : "demo-attendant",
+      operation,
+      purpose:
+        operation === BOOK ? "patient_registration" : "attendant_registration",
+      max_executions: 1,
+    });
+    await gateway.approveGrant(grantId);
+  }
+
+  async function form(workflow: string) {
+    const token = await gateway.inputToken(workflow, BOOK, "write");
+    return { token, ...(await hospital.slots(token)) };
+  }
+
+  return {
+    session,
+    gateway,
+    wallet,
+    hospital,
+    facts,
+    visit,
+    home,
+    consentFor,
+    book,
+    stopVisit,
+    allow,
+    form,
+    async reason(workflow: string) {
+      await facts(workflow);
+      const token = readTokens.get(workflow);
+      return token ? hospital.reason(token) : "";
+    },
+  };
+}
+
+export type Booking = ReturnType<typeof createBooking>;
+export type VisitData = Awaited<ReturnType<Booking["visit"]>>;
+export type HomeData = Awaited<ReturnType<Booking["home"]>>;

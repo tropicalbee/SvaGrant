@@ -105,8 +105,8 @@ export function FlowMap({ link, run }: { link: Link | null; run: number }) {
     <svg
       viewBox="0 0 340 420"
       role="img"
-      aria-label="Meera asks the agent. The agent sends requests to SvaGrant. SvaGrant asks Meera to approve. Her details go straight from her wallet to the hospital. The hospital sends a receipt to SvaGrant."
-      className="mx-auto block w-full max-w-[380px]"
+      aria-label="Meera asks the AI agent. The AI agent sends requests to SvaGrant. SvaGrant asks Meera to approve. Her details go straight from her wallet to the hospital. The hospital sends a receipt to SvaGrant."
+      className="mx-auto block w-full max-w-[340px]"
     >
       {lines.map((line) => {
         const [a, b] = line.ends;
@@ -151,7 +151,7 @@ export function FlowMap({ link, run }: { link: Link | null; run: number }) {
               strokeWidth={8}
               strokeLinejoin="round"
               className={cn(
-                "stroke-page text-[13px] [paint-order:stroke]",
+                "stroke-page text-frame [paint-order:stroke]",
                 active
                   ? "fill-foreground font-medium"
                   : "fill-muted-foreground",
@@ -186,7 +186,7 @@ export function FlowMap({ link, run }: { link: Link | null; run: number }) {
               x={cx}
               y={y + 68}
               textAnchor="middle"
-              className="fill-foreground text-[14px] font-medium"
+              className="fill-foreground text-frame font-medium"
             >
               {name}
             </text>
@@ -194,7 +194,7 @@ export function FlowMap({ link, run }: { link: Link | null; run: number }) {
               x={cx}
               y={y + 85}
               textAnchor="middle"
-              className="fill-muted-foreground text-[13px]"
+              className="fill-muted-foreground text-frame"
             >
               {detail}
             </text>

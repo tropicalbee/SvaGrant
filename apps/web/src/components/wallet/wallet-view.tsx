@@ -22,17 +22,17 @@ export function WalletView() {
   }, [focus]);
 
   return (
-    <div className="mx-auto w-full max-w-[1080px] px-4 py-8 text-base sm:px-6">
+    <div className="mx-auto w-full max-w-[1080px] px-4 py-8 text-body sm:px-6">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4">
         <h1
           id="wallet-title"
           tabIndex={-1}
-          className="outline-none text-2xl font-medium"
+          className="outline-none text-title font-medium"
         >
           {name}'s wallet
         </h1>
         <div className="flex items-center gap-4">
-          <span className="text-sm text-muted-foreground">Sample data</span>
+          <span className="text-body text-muted-foreground">Sample data</span>
           <button
             type="button"
             className={textButton}

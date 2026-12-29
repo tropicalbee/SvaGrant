@@ -24,8 +24,8 @@ export function LogoMark({
         width={100}
         height={100}
       >
-        <rect width={100} height={100} fill="white" />
-        <path d="M62 34L38 66" stroke="black" strokeWidth={7} />
+        <rect width={100} height={100} fill="var(--mask-show)" />
+        <path d="M62 34L38 66" stroke="var(--mask-hide)" strokeWidth={7} />
       </mask>
       <path
         d="M82 22H40A14 14 0 0 0 40 50H60A14 14 0 0 1 60 78H18"

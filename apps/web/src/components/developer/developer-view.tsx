@@ -62,15 +62,15 @@ export function DeveloperView() {
     <div className="wrap py-8 lg:py-12">
       <h1
         tabIndex={-1}
-        className="outline-none text-2xl font-medium tracking-tight"
+        className="outline-none text-title font-medium tracking-tight"
       >
         Workflow trace
       </h1>
-      <p className="mt-2 text-base">
+      <p className="mt-2 text-body">
         {CALLS.length} calls, {refused.length} refused. The agent received{" "}
         {agentDetails === 0 ? "no" : agentDetails} personal details.
       </p>
-      <p className="mt-1 text-[13px] text-muted-foreground">
+      <p className="mt-1 text-frame text-muted-foreground">
         Sample data. Ids and times are made up; routes, states and codes are the
         gateway's. Sign-in, credential issuing, polling and slot lookup are left
         out.
@@ -78,22 +78,22 @@ export function DeveloperView() {
 
       <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="font-mono text-[13px]" title={WORKFLOW_ID}>
+          <span className="font-mono text-frame" title={WORKFLOW_ID}>
             {WORKFLOW_ID.slice(0, 8)}…{WORKFLOW_ID.slice(-4)}
           </span>
           <button
             type="button"
             aria-label="Copy workflow id"
             onClick={copy}
-            className="min-h-11 rounded-md border px-3 text-sm transition-colors duration-150 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+            className="min-h-11 rounded-md border px-3 text-frame transition-colors duration-150 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
           >
             Copy
           </button>
-          <span role="status" className="text-[13px] break-all">
+          <span role="status" className="text-frame break-all">
             {copied}
           </span>
         </div>
-        <span className="font-mono text-[13px] font-semibold">
+        <span className="font-mono text-frame font-semibold">
           {WORKFLOW_STATE}
         </span>
         <div
@@ -111,7 +111,7 @@ export function DeveloperView() {
                 if (!item.calls.some((entry) => entry.id === selected))
                   setSelected(item.calls[0]!.id);
               }}
-              className={`min-h-11 rounded-md border px-3 text-sm transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-ring ${
+              className={`min-h-11 rounded-md border px-3 text-frame transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-ring ${
                 filter === item.key
                   ? "border-foreground bg-foreground text-background"
                   : "hover:bg-muted"

@@ -1,10 +1,19 @@
 // Every request of the live demo goes through here. Errors carry a code only:
 // no response text ever reaches the page.
 
-export type Service = "gateway" | "wallet" | "hospital" | "agent" | "issuer";
+export type Service =
+  | "gateway"
+  | "wallet"
+  | "hospital"
+  | "attendant"
+  | "runner"
+  | "agent"
+  | "issuer";
 
 export class LiveError extends Error {
   readonly code: string;
+  /** Seconds the server asked us to wait before asking again. */
+  retryAfter?: number;
   constructor(code: string) {
     super(code);
     this.code = code;
@@ -105,10 +114,14 @@ export function createHttp(fetchImpl: typeof fetch, origin: string) {
     } catch {
       value = null;
     }
-    if (response.status !== expect)
-      throw new LiveError(
+    if (response.status !== expect) {
+      const error = new LiveError(
         response.ok ? "INVALID_RESPONSE" : refusal(response.status, value),
       );
+      const wait = Number(response.headers.get("retry-after"));
+      if (wait > 0) error.retryAfter = wait;
+      throw error;
+    }
     if (!value || typeof value !== "object")
       throw new LiveError("INVALID_RESPONSE");
     return value as Record<string, unknown>;

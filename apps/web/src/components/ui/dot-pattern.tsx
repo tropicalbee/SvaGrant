@@ -55,11 +55,11 @@ function Dot({
       cy={cy}
       r={r}
       fill={glow ? `url(#${gradientId})` : "currentColor"}
-      initial={glow ? { opacity: 0.4, scale: 1 } : {}}
+      initial={glow ? { opacity: 0, scale: 1 } : {}}
       animate={
         glow
           ? {
-              opacity: [0.4, 1, 0.4],
+              opacity: [0, 1, 0],
               scale: [1, 1.5, 1],
             }
           : {}
@@ -98,7 +98,7 @@ function Dot({
  *   width={20}
  *   height={20}
  *   glow={true}
- *   className="opacity-50"
+ *   className="text-border"
  * />
  *
  * @notes
@@ -159,7 +159,7 @@ export function DotPattern({
       ref={containerRef}
       aria-hidden="true"
       className={cn(
-        "pointer-events-none absolute inset-0 h-full w-full text-neutral-400/80",
+        "pointer-events-none absolute inset-0 h-full w-full text-border",
         className
       )}
       {...props}

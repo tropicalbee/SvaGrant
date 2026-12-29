@@ -8,7 +8,7 @@ import { explain } from "@/live/errors";
 export function Notice({ code }: { code: string | null }) {
   const explanation = code ? explain(code) : null;
   return (
-    <p role="alert" className="text-[13px] text-destructive empty:hidden">
+    <p role="alert" className="text-frame text-destructive empty:hidden">
       {explanation && (
         <>
           {explanation.text} {explanation.next}{" "}
@@ -53,7 +53,7 @@ export function PasswordForm({
         onSubmit(password);
       }}
     >
-      <label htmlFor="pw" className="text-sm font-medium">
+      <label htmlFor="pw" className="text-body font-medium">
         {label}
       </label>
       <Input
@@ -69,13 +69,13 @@ export function PasswordForm({
       />
       <div id="pw-note" className="mt-1.5 min-h-5">
         {empty ? (
-          <p role="alert" className="text-[13px] text-destructive">
+          <p role="alert" className="text-frame text-destructive">
             Enter your wallet password first.
           </p>
         ) : notice ? (
           <Notice code={notice} />
         ) : (
-          <p className="text-[13px] text-muted-foreground">{note}</p>
+          <p className="text-frame text-muted-foreground">{note}</p>
         )}
       </div>
       <div className={secondary ? "mt-2 grid grid-cols-2 gap-2" : "mt-2 grid"}>

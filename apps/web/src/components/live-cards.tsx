@@ -8,10 +8,10 @@ export function UnlockCard({ demo }: { demo: Demo }) {
   const again = demo.phase === "reauth";
   return (
     <>
-      <p className="mt-3 text-base font-medium">
+      <p className="mt-3 text-body font-medium">
         {again ? "Enter your password again" : "Unlock Meera's wallet"}
       </p>
-      <p className="mt-1 text-sm text-muted-foreground">
+      <p className="mt-1 text-body text-muted-foreground">
         {again
           ? "Your last password check is too old to approve this."
           : "Her credential is kept encrypted in this browser."}
@@ -30,8 +30,8 @@ export function UnlockCard({ demo }: { demo: Demo }) {
 export function AskCard({ demo }: { demo: Demo }) {
   return (
     <>
-      <p className="mt-3 text-base font-medium">The wallet is unlocked</p>
-      <p className="mt-1 text-sm text-muted-foreground">
+      <p className="mt-3 text-body font-medium">The wallet is unlocked</p>
+      <p className="mt-1 text-body text-muted-foreground">
         The agent can now try to arrange the visit.
       </p>
       <Button className="mt-auto h-11" disabled={demo.busy} onClick={demo.ask}>
@@ -44,10 +44,10 @@ export function AskCard({ demo }: { demo: Demo }) {
 export function FailedCard({ demo }: { demo: Demo }) {
   return (
     <>
-      <p className="mt-3 text-base font-medium">The run stopped</p>
+      <p className="mt-3 text-body font-medium">The run stopped</p>
       <div className="mt-2">
         {demo.outcomeUnknown ? (
-          <p role="alert" className="text-[13px] text-destructive">
+          <p role="alert" className="text-frame text-destructive">
             {unknownOutcome} <code className="font-mono">{demo.error}</code>
           </p>
         ) : (
@@ -71,7 +71,7 @@ const probes: [Probe, string][] = [
 export function Probes({ demo }: { demo: Demo }) {
   return (
     <div className="mt-5">
-      <p className="text-sm font-medium">Try to break it</p>
+      <p className="text-body font-medium">Try to break it</p>
       <ul className="mt-2 flex flex-col gap-2">
         {probes.map(([kind, label]) => {
           const seen = demo.probes[kind];
@@ -85,7 +85,7 @@ export function Probes({ demo }: { demo: Demo }) {
               >
                 {label}
               </Button>
-              <p role="status" className="mt-1 text-[13px] empty:hidden">
+              <p role="status" className="mt-1 text-frame empty:hidden">
                 {seen && (
                   <>
                     Gateway answered{" "}

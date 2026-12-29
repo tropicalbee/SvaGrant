@@ -8,6 +8,7 @@ import {
   type WalletStore,
 } from "@svagrant/wallet-core";
 
+import { ANSWER_LOST, requireMatch } from "@/api/checks";
 import type { Intent, Phase } from "@/story";
 
 import {
@@ -31,14 +32,6 @@ const NOT_BOOKED = ["FAILED", "CANCELLED", "EXPIRED"];
 const CLAIMS = "date_of_birth,full_name";
 const ISSUER = "https://issuer.synthetic.test";
 const POLL_MS = 1000;
-// Codes that mean the answer was lost, not that the request was refused.
-const ANSWER_LOST = [
-  "CONNECTION_LOST",
-  "INTERNAL_ERROR",
-  "INVALID_RESPONSE",
-  "UPSTREAM_ERROR",
-];
-
 export interface Dependencies {
   fetch: typeof fetch;
   origin: string;
@@ -49,16 +42,6 @@ export interface Dependencies {
 type AgentEvent = Record<string, unknown>;
 
 class Closed extends Error {}
-
-// What she is asked to approve must be what the page says it is.
-function requireMatch(
-  body: unknown,
-  expected: Record<string, string | number>,
-) {
-  const value = body as Record<string, unknown> | undefined;
-  if (Object.entries(expected).some(([key, want]) => value?.[key] !== want))
-    throw new LiveError("REQUEST_MISMATCH");
-}
 
 export function createLiveSession(deps: Dependencies) {
   const http = createHttp(deps.fetch, deps.origin);

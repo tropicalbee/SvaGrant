@@ -105,7 +105,7 @@ The tag was made on 28 December 2026 and holds this test and its results. The ex
 
 - The gateway, services, wallet logic, agent and MCP server are built and covered by automated tests, including the security rules.
 - On 28 December 2026 the current version ran end to end on one laptop: Meera's booking, Tara's attendant pass, Tara declining, the booking through the web page, one run with a language model and one with Claude over MCP. A search of the language model's transcript found none of Meera's private details. The same search has not been run on the Claude session. Those runs found six bugs, all fixed since. These are single runs on one laptop, not a reliability measurement.
-- Tara's attendant pass and registration by hospital staff work in the backend and have no full screens yet.
+- Since that run, new screens for the visit, the wallet, Tara's pass, the hospital desk and the developer page have been built, with a private practice copy for each visitor. They are covered by automated tests with stand-in services and have not run against the real services yet.
 - This is a prototype. It has had no outside security review and must not hold real identities.
 
 ## See the page
@@ -232,8 +232,8 @@ docker compose -f infra/docker-compose.yml --env-file .env stop
 ## Repository layout
 
 ```text
-apps/web/          web page: demo, wallet and developer screens
-services/          synthetic-issuer, wallet-auth, hospital, attendant
+apps/web/          web pages: landing, visits, wallet, hospital desk, developer view
+services/          synthetic-issuer, wallet-auth, hospital, attendant, agent-runner
 packages/          shared TypeScript: wallet, verifier, challenges, service kit
 python/gateway/    the gateway
 python/agent/      the agent and its tools
