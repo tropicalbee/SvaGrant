@@ -194,7 +194,7 @@ test.each([
       headers: {
         authorization: "Bearer ISS-AUTH-hospital-offer-" + "x".repeat(32),
       },
-      payload: { profile_id: "meera" },
+      payload: { profile_id: "meera", holder_ref: "a".repeat(64) },
     });
     expect(offer.statusCode).toBe(201);
     await requestCredential(store, "meera", {

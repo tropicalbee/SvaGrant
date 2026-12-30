@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { Writable } from "node:stream";
 
 import { afterEach, beforeAll, expect, test } from "vitest";
@@ -78,6 +79,7 @@ async function harness(transport?: typeof fetch) {
   return {
     app,
     calls,
+    memory,
     login,
     reauth,
     advance: (milliseconds: number) => {
@@ -145,11 +147,39 @@ test("ISS-AUTH-22_CONS-04_fresh_reauth_obtains_only_own_profile_offer", async ()
     },
   });
   expect(h.calls[0]!.init?.signal).toBeInstanceOf(AbortSignal);
+  const account = await h.memory.repository.findAccount("meera");
   expect(JSON.parse(h.calls[0]!.init!.body as string)).toEqual({
     profile_id: "meera",
+    holder_ref: createHmac("sha256", secret)
+      .update(`offer-holder:${account!.id}`)
+      .digest("hex"),
   });
   for (const value of [secret, token, code, password])
     expect(h.logs()).not.toContain(value);
+});
+
+test("ISSUE-082 PRIV-07_each_account_has_its_own_opaque_holder_value", async () => {
+  const h = await harness();
+  for (const profile of ["meera", "tara", "meera"]) {
+    const token = await h.login(profile);
+    await h.reauth(token);
+    expect((await offer(h.app, token)).statusCode).toBe(201);
+  }
+  const bodies = h.calls.map((call) => call.init!.body as string);
+  const refs = bodies.map(
+    (body) => (JSON.parse(body) as { holder_ref: string }).holder_ref,
+  );
+  for (const ref of refs) expect(ref).toMatch(/^[0-9a-f]{64}$/);
+  expect(refs[0]).toBe(refs[2]);
+  expect(refs[0]).not.toBe(refs[1]);
+  for (const profile of ["meera", "tara"]) {
+    const { id } = (await h.memory.repository.findAccount(profile))!;
+    for (const body of bodies) {
+      expect(body).not.toContain(id);
+      expect(body).not.toContain(id.replaceAll("-", ""));
+    }
+  }
+  for (const ref of refs) expect(h.logs()).not.toContain(ref);
 });
 
 test("ISS-AUTH-23_CONS-05_body_cannot_select_another_adult_profile", async () => {

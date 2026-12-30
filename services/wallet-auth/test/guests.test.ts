@@ -313,12 +313,15 @@ test("H3-STOPPED a practice copy gets an offer for an expired credential, within
   const token = await reauthed(h, meera!.profile_id, meera!.password);
   const offer = await h.post("/v1/credential-offers", { expired: true }, token);
   expect(offer.statusCode).toBe(201);
-  expect(h.offerBodies).toEqual([{ profile_id: "meera", expired: true }]);
+  const holder_ref = expect.stringMatching(/^[0-9a-f]{64}$/) as string;
+  expect(h.offerBodies).toEqual([
+    { profile_id: "meera", holder_ref, expired: true },
+  ]);
   for (let i = 0; i < 4; i++)
     expect((await h.post("/v1/credential-offers", {}, token)).statusCode).toBe(
       201,
     );
-  expect(h.offerBodies[1]).toEqual({ profile_id: "meera" });
+  expect(h.offerBodies[1]).toEqual({ profile_id: "meera", holder_ref });
   expect(
     (await h.post("/v1/credential-offers", { expired: true }, token))
       .statusCode,

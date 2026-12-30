@@ -22,10 +22,15 @@ interface IssuanceRequest {
   proof: { proof_type: "jwt"; jwt: string };
 }
 
-interface AccessGrant {
+interface Offered {
   profileId: string;
-  nonceSha256: string;
+  // Opaque per account; only replaces that account's earlier code or token.
+  holderRef: string;
   expired: boolean;
+}
+
+interface AccessGrant extends Offered {
+  nonceSha256: string;
 }
 
 // Disclosure digests follow RFC 9901 rather than the formula at
@@ -108,12 +113,9 @@ export async function registerIssuance(
   )
     throw new Error("Invalid issuer configuration");
   const profiles = await loadProfiles(options.profilesFile);
-  const codes = new SingleUseStore<{ profileId: string; expired: boolean }>();
+  const codes = new SingleUseStore<Offered>();
   const tokens = new SingleUseStore<AccessGrant>();
-  const requestCodes = new WeakMap<
-    FastifyRequest,
-    { profileId: string; expired: boolean }
-  >();
+  const requestCodes = new WeakMap<FastifyRequest, Offered>();
   const grants = new WeakMap<FastifyRequest, AccessGrant>();
   const expectedSecret =
     options.offerSecret === undefined
@@ -133,7 +135,9 @@ export async function registerIssuance(
     429: errorSchema,
     500: errorSchema,
   };
-  app.post<{ Body: { profile_id: string; expired?: true } }>(
+  app.post<{
+    Body: { profile_id: string; holder_ref: string; expired?: true };
+  }>(
     "/offers",
     {
       config: { rateLimit: false },
@@ -158,9 +162,10 @@ export async function registerIssuance(
         body: {
           type: "object",
           additionalProperties: false,
-          required: ["profile_id"],
+          required: ["profile_id", "holder_ref"],
           properties: {
             profile_id: { type: "string", minLength: 1 },
+            holder_ref: { type: "string", pattern: "^[0-9a-f]{64}$" },
             // For the demonstration of a credential whose time has run out.
             expired: { const: true },
           },
@@ -184,7 +189,11 @@ export async function registerIssuance(
       if (!Object.hasOwn(profiles, profileId))
         return reply.code(404).send({ error: "Unknown profile" });
       const code = codes.put(
-        { profileId, expired: request.body.expired === true },
+        {
+          profileId,
+          holderRef: request.body.holder_ref,
+          expired: request.body.expired === true,
+        },
         options.clock(),
       );
       if (!code) return reply.code(429).send({ error: "too_many_requests" });
@@ -255,8 +264,7 @@ export async function registerIssuance(
       const nonce = randomBytes(32).toString("base64url");
       const accessToken = tokens.put(
         {
-          profileId: code.profileId,
-          expired: code.expired,
+          ...code,
           nonceSha256: sha256(nonce),
         },
         options.clock(),

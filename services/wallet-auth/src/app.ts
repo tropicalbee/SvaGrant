@@ -473,7 +473,7 @@ export function buildWalletAuthApp(options: {
       }
       try {
         if (!issuer || !account.persona) throw new Error("Issuer unavailable");
-        const offer = await issuer.offer(account.persona, expired);
+        const offer = await issuer.offer(account.id, account.persona, expired);
         return reply.code(201).send(offer);
       } catch {
         return reply.code(502).send({ error: "ISSUER_UNAVAILABLE" });

@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -22,29 +23,22 @@ const secret = "ISS-AUTH-offer-secret-" + "x".repeat(32);
 const grantType = "urn:ietf:params:oauth:grant-type:pre-authorized_code";
 type App = Awaited<ReturnType<typeof buildIssuerApp>>;
 const apps: App[] = [];
+// Stands for the value the wallet service derives from one account.
+const holderRef = (name: string) =>
+  createHash("sha256").update(name).digest("hex");
 
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.close();
 });
 
-async function harness(offerSecret: string | null = secret, extraProfiles = 0) {
+async function harness(offerSecret: string | null = secret) {
   let current = new Date(instant);
   let logs = "";
   const directory = await mkdtemp(join(scratch, "ISSUER-AUTH-1-"));
   const statusFile = join(directory, "status.json");
-  let profilesFile = fileURLToPath(
+  const profilesFile = fileURLToPath(
     new URL("../../../fixtures/identities.test.json", import.meta.url),
   );
-  if (extraProfiles) {
-    const profiles = JSON.parse(await readFile(profilesFile, "utf8")) as Record<
-      string,
-      unknown
-    >;
-    for (let i = 0; i < extraProfiles; i++)
-      profiles[`extra${i}`] = profiles.tara;
-    profilesFile = join(directory, "profiles.json");
-    await writeFile(profilesFile, JSON.stringify(profiles));
-  }
   const options = {
     keyDirectory: directory,
     issuer,
@@ -74,16 +68,16 @@ async function harness(offerSecret: string | null = secret, extraProfiles = 0) {
   };
 }
 
-function offer(app: App, profile = "meera", token = secret) {
+function offer(app: App, profile = "meera", token = secret, holder = profile) {
   return app.inject({
     method: "POST",
     url: "/offers",
     headers: { authorization: `Bearer ${token}` },
-    payload: { profile_id: profile },
+    payload: { profile_id: profile, holder_ref: holderRef(holder) },
   });
 }
-async function code(app: App, profile = "meera") {
-  const response = await offer(app, profile);
+async function code(app: App, profile = "meera", holder = profile) {
+  const response = await offer(app, profile, secret, holder);
   expect(response.statusCode).toBe(201);
   const result = response.json<{
     pre_authorized_code: string;
@@ -108,8 +102,12 @@ interface Token {
   access_token: string;
   c_nonce: string;
 }
-async function token(app: App, profile = "meera"): Promise<Token> {
-  const response = await exchange(app, await code(app, profile));
+async function token(
+  app: App,
+  profile = "meera",
+  holder = profile,
+): Promise<Token> {
+  const response = await exchange(app, await code(app, profile, holder));
   expect(response.statusCode).toBe(200);
   const result = response.json<
     Token & {
@@ -224,7 +222,7 @@ test.each([undefined, "wrong-secret"])(
       ...(value === undefined
         ? {}
         : { headers: { authorization: `Bearer ${value}` } }),
-      payload: { profile_id: "meera" },
+      payload: { profile_id: "meera", holder_ref: holderRef("meera") },
     });
     expect(response.statusCode).toBe(401);
     expect(response.json()).toEqual({ error: "unauthorized" });
@@ -381,8 +379,8 @@ test.each([
 );
 
 test("ISS-AUTH-14_AUTH-01_codes_cap_at_1024_and_expiry_releases_capacity", async () => {
-  const h = await harness(secret, 1024);
-  for (let i = 0; i < 1024; i++) await code(h.app, `extra${i}`);
+  const h = await harness();
+  for (let i = 0; i < 1024; i++) await code(h.app, "meera", `holder${i}`);
   const full = await offer(h.app);
   expect(full.statusCode).toBe(429);
   expect(full.json()).toEqual({ error: "too_many_requests" });
@@ -391,8 +389,8 @@ test("ISS-AUTH-14_AUTH-01_codes_cap_at_1024_and_expiry_releases_capacity", async
 });
 
 test("ISS-AUTH-15_AUTH-01_tokens_cap_at_1024_and_expiry_releases_capacity", async () => {
-  const h = await harness(secret, 1024);
-  for (let i = 0; i < 1024; i++) await token(h.app, `extra${i}`);
+  const h = await harness();
+  for (let i = 0; i < 1024; i++) await token(h.app, "meera", `holder${i}`);
   const value = await code(h.app);
   const full = await exchange(h.app, value);
   expect(full.statusCode).toBe(429);
@@ -404,7 +402,7 @@ test("ISS-AUTH-15_AUTH-01_tokens_cap_at_1024_and_expiry_releases_capacity", asyn
   expect((await exchange(h.app, await code(h.app))).statusCode).toBe(200);
 });
 
-test("ISSUE-060 AUTH-01_one_profile_cannot_fill_the_offer_store", async () => {
+test("ISSUE-060 AUTH-01_one_holder_cannot_fill_the_offer_store", async () => {
   const h = await harness();
   const first = await code(h.app);
   for (let i = 0; i < 1100; i++) await code(h.app);
@@ -420,7 +418,7 @@ test("ISSUE-060 AUTH-01_one_profile_cannot_fill_the_offer_store", async () => {
   expect(issued.statusCode).toBe(200);
 });
 
-test("ISSUE-060 VC-08_a_new_code_or_token_replaces_only_the_same_profiles_earlier_one", async () => {
+test("ISSUE-060 VC-08_a_new_code_or_token_replaces_only_the_same_holders_earlier_one", async () => {
   const h = await harness();
   const oldCode = await code(h.app);
   const other = await code(h.app, "tara");
@@ -440,6 +438,62 @@ test("ISSUE-060 VC-08_a_new_code_or_token_replaces_only_the_same_profiles_earlie
   expect((await request(oldToken)).json()).toEqual({ error: "invalid_token" });
   expect((await request(newToken)).statusCode).toBe(200);
 });
+
+test("ISSUE-082 VC-08_two_holders_of_one_profile_interleaved_both_get_a_credential", async () => {
+  const h = await harness();
+  const codeA = await code(h.app, "meera", "account-a");
+  const codeB = await code(h.app, "meera", "account-b");
+  const tokenA = await exchange(h.app, codeA);
+  const tokenB = await exchange(h.app, codeB);
+  expect(tokenA.statusCode).toBe(200);
+  expect(tokenB.statusCode).toBe(200);
+  for (const grant of [tokenA.json<Token>(), tokenB.json<Token>()]) {
+    const response = await credentials(
+      h.app,
+      grant.access_token,
+      body((await proof(grant.c_nonce)).jwt),
+    );
+    expect(response.statusCode).toBe(200);
+    const [jwt, ...disclosures] = response
+      .json<{ credential: string }>()
+      .credential.split("~");
+    const decoded = JSON.stringify([
+      decodeJwt(jwt!),
+      ...disclosures.map((d) => Buffer.from(d, "base64url").toString()),
+    ]);
+    expect(decoded).toContain("identity_number");
+    for (const holder of ["account-a", "account-b"])
+      expect(decoded).not.toContain(holderRef(holder));
+  }
+  for (const holder of ["account-a", "account-b"])
+    expect(h.logs()).not.toContain(holderRef(holder));
+});
+
+test.each([
+  undefined,
+  "",
+  "a".repeat(63),
+  "a".repeat(65),
+  "A".repeat(64),
+  "g".repeat(64),
+  1,
+])(
+  "ISSUE-082 VC-11_missing_or_malformed_holder_ref_is_refused_%s",
+  async (value) => {
+    const h = await harness();
+    const response = await h.app.inject({
+      method: "POST",
+      url: "/offers",
+      headers: { authorization: `Bearer ${secret}` },
+      payload: {
+        profile_id: "meera",
+        ...(value === undefined ? {} : { holder_ref: value }),
+      },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.body).not.toContain("pre_authorized_code");
+  },
+);
 
 test("ISS-AUTH-16_AUTH-01_unknown_code_is_invalid_grant", async () => {
   const h = await harness();

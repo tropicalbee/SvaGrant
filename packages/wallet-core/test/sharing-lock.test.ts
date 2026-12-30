@@ -100,7 +100,7 @@ async function issue(target: WalletStore = store, profileId = "meera") {
     method: "POST",
     url: "/offers",
     headers: { authorization: `Bearer ${offerSecret}` },
-    payload: { profile_id: "meera" },
+    payload: { profile_id: "meera", holder_ref: "a".repeat(64) },
   });
   expect(offer.statusCode).toBe(201);
   await requestCredential(target, profileId, {

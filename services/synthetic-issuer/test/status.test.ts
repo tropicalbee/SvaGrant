@@ -65,7 +65,7 @@ async function issue(app: App): Promise<number> {
     method: "POST",
     url: "/offers",
     headers: { authorization: `Bearer ${secret}` },
-    payload: { profile_id: "meera" },
+    payload: { profile_id: "meera", holder_ref: "a".repeat(64) },
   });
   expect(offer.statusCode).toBe(201);
   const token = await app.inject({
@@ -290,7 +290,7 @@ test("H3-LIMITS public issuer routes are limited by address; secret routes are n
           method: "POST",
           url: "/offers",
           headers,
-          payload: { profile_id: "meera" },
+          payload: { profile_id: "meera", holder_ref: "a".repeat(64) },
         })
       ).statusCode,
     ).not.toBe(429);

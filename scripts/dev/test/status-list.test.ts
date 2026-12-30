@@ -111,7 +111,7 @@ async function issue(
     method: "POST",
     url: "/offers",
     headers: { authorization: `Bearer ${offerSecret}` },
-    payload: { profile_id: "meera" },
+    payload: { profile_id: "meera", holder_ref: "a".repeat(64) },
   });
   const token = await app.inject({
     method: "POST",

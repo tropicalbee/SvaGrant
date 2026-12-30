@@ -80,7 +80,7 @@ async function accessToken(
     method: "POST",
     url: "/offers",
     headers: { authorization: `Bearer ${offerSecret}` },
-    payload: { profile_id: profileId },
+    payload: { profile_id: profileId, holder_ref: "a".repeat(64) },
   });
   expect(offer.statusCode).toBe(201);
   const token = await app.inject({
@@ -359,7 +359,7 @@ test("VC-01 groundwork: unknown demo profile is refused with a generic 404", asy
     method: "POST",
     url: "/offers",
     headers: { authorization: `Bearer ${offerSecret}` },
-    payload: { profile_id: "unknown" },
+    payload: { profile_id: "unknown", holder_ref: "a".repeat(64) },
   });
   expect(response.statusCode).toBe(404);
   expect(response.json<{ error: string }>().error).toBe("Unknown profile");
@@ -504,7 +504,7 @@ test("PRIV-03 groundwork: issuer logs contain no marker, date of birth or gender
         authorization: `Bearer ${unknown ? offerSecret : token!.access_token}`,
       },
       payload: unknown
-        ? { profile_id: "unknown" }
+        ? { profile_id: "unknown", holder_ref: "a".repeat(64) }
         : payload.profile_id.length > 4096
           ? { proof: { proof_type: "jwt", jwt: payload.profile_id } }
           : {
@@ -559,7 +559,7 @@ test("H3-STOPPED an expired offer gives a normal signed credential whose time ha
   const app = await appAt();
   const offered = await offer(
     app,
-    { profile_id: "meera", expired: true },
+    { profile_id: "meera", holder_ref: "a".repeat(64), expired: true },
     `Bearer ${offerSecret}`,
   );
   expect(offered.statusCode).toBe(201);
@@ -606,7 +606,7 @@ test("ISS-AUTH nobody without the offer secret gets an expired offer", async () 
   for (const authorization of [undefined, "Bearer " + "y".repeat(52)]) {
     const response = await offer(
       app,
-      { profile_id: "meera", expired: true },
+      { profile_id: "meera", holder_ref: "a".repeat(64), expired: true },
       authorization,
     );
     expect(response.statusCode).toBe(401);
@@ -617,9 +617,9 @@ test("ISS-AUTH nobody without the offer secret gets an expired offer", async () 
 test("H3-STOPPED an offer takes no other value and no other field", async () => {
   const app = await appAt();
   for (const payload of [
-    { profile_id: "meera", expired: false },
-    { profile_id: "meera", expired: "true" },
-    { profile_id: "meera", expired: true, exp: 1 },
+    { profile_id: "meera", holder_ref: "a".repeat(64), expired: false },
+    { profile_id: "meera", holder_ref: "a".repeat(64), expired: "true" },
+    { profile_id: "meera", holder_ref: "a".repeat(64), expired: true, exp: 1 },
   ])
     expect(
       (await offer(app, payload, `Bearer ${offerSecret}`)).statusCode,
