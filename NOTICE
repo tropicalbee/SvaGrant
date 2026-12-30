@@ -1,14 +1,44 @@
 SvaGrant
 Copyright 2026 tropicalbee
 
+SvaGrant was created by tropicalbee (https://github.com/tropicalbee).
+Source: https://github.com/tropicalbee/SvaGrant
+
+GIVING CREDIT
+
+You may use, change and share SvaGrant, also in commercial work, under the
+Apache License 2.0 in the LICENSE file. If you share SvaGrant or something
+built from it, section 4 of that license requires you to:
+
+1. Include a copy of the LICENSE file.
+2. Keep the copyright and attribution notices that are in the source files.
+3. Include the credits in this file, in a NOTICE file, in the documentation or
+   on a credits screen of your work.
+4. Say clearly which files you changed.
+
+This line is enough to credit the author:
+
+    Based on SvaGrant by tropicalbee, https://github.com/tropicalbee/SvaGrant
+
+The license does not let you use the author's name to suggest that they made or
+endorse your version (section 6).
+
+If you write or talk about SvaGrant without sharing its code, the license asks
+for nothing. The same line is still appreciated in an article, a paper, a talk
+or a demo.
+
+This file explains the license and does not change it. Where the two differ,
+the LICENSE file applies.
+
+THIRD-PARTY CODE
+
 This product includes code adapted from these projects, both under the MIT
 License below:
 
 - shadcn/ui (https://github.com/shadcn-ui/ui), Copyright (c) 2023 shadcn:
-  interface components in apps/web/src/components/ui
+  button and input in apps/web/src/components/ui
 - Magic UI (https://github.com/magicuidesign/magicui), Copyright (c) Magic UI:
-  animated-beam, animated-list, border-beam and dot-pattern in
-  apps/web/src/components/ui
+  dot-pattern in apps/web/src/components/ui
 
 MIT License
 

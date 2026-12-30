@@ -29,6 +29,9 @@ export function createDesk(deps: {
   let state: DeskState = { status: "out" };
   let token: string | null = null;
   let last = 0;
+  // The press (`last`) the hospital has already counted. Requests after it are
+  // the page's own repeats and must not keep the session open there.
+  let told = 0;
   const listeners = new Set<() => void>();
 
   function set(next: DeskState) {
@@ -38,7 +41,7 @@ export function createDesk(deps: {
 
   const open = (secret: string, name: string, practice: boolean) => {
     token = secret;
-    last = now();
+    last = told = now();
     set({ status: "in", name, practice });
   };
 
@@ -66,12 +69,17 @@ export function createDesk(deps: {
     check();
     const mine = token;
     if (!mine) throw new LiveError("SESSION_ENDED");
+    const use = last;
     try {
       const value = await http.send("hospital", path, {
         body,
-        headers: { authorization: `Bearer ${mine}` },
+        headers: {
+          authorization: `Bearer ${mine}`,
+          ...(use === told ? { "x-unattended": "1" } : {}),
+        },
       });
       if (mine !== token) throw new LiveError("SWITCHED");
+      if (path !== "/staff/desk") told = Math.max(told, use);
       return value;
     } catch (error) {
       if (mine !== token) throw new LiveError("SWITCHED");

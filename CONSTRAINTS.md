@@ -9,7 +9,7 @@ Mode: block. A failing check means the task is not ready for review.
 | Rule | Why | Command |
 |---|---|---|
 | TypeScript strict, no `any` | Untyped values hide the bugs that let claim values slip into logs or responses | `npm run typecheck`, ESLint `@typescript-eslint/no-explicit-any: error` |
-| Lint and format clean | One style keeps reviews on logic, not layout | `npm run lint`, `npm run format:check`, `ruff check`, `ruff format --check` |
+| Lint and format clean | One style keeps reviews on logic, not layout | `npm run lint`, `npm run format:check`, `npm run web:lint`, `npm run web:format:check`, `ruff check`, `ruff format --check` |
 | All tests pass | A red suite means the behaviour is unknown | `npm test`, `pytest` |
 | Line coverage at least 80% per package and Python project | Untested code is where bugs live; 80% is a common industry bar | `vitest run --coverage`, `pytest --cov --cov-fail-under=80` |
 | 0 high or critical vulnerable dependencies | A known hole in a dependency is a hole in SvaGrant | `npm audit --audit-level=high`, `pip-audit` |
