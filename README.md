@@ -34,7 +34,7 @@ The developer view shows every call as a sequence diagram. Refused calls stop at
 
 ![The developer view with a refused request for the identity number](assets/screenshots/developer.jpg)
 
-The wallet and developer screens use sample data. The booking demo runs against the local backend when it is up, and plays a scripted example when it is not. A badge on the panel says which.
+These pictures were taken on or before 28 December 2026. The present screens look different and work with the local services: a visitor gets a practice copy with two made-up people, and every step is a real request.
 
 ## Claude books a visit
 
@@ -105,7 +105,7 @@ The tag was made on 28 December 2026 and holds this test and its results. The ex
 
 - The gateway, services, wallet logic, agent and MCP server are built and covered by automated tests, including the security rules.
 - On 28 December 2026 the current version ran end to end on one laptop: Meera's booking, Tara's attendant pass, Tara declining, the booking through the web page, one run with a language model and one with Claude over MCP. A search of the language model's transcript found none of Meera's private details. The same search has not been run on the Claude session. Those runs found six bugs, all fixed since. These are single runs on one laptop, not a reliability measurement.
-- Since that run, new screens for the visit, the wallet, Tara's pass, the hospital desk and the developer page have been built, with a private practice copy for each visitor. They are covered by automated tests with stand-in services and have not run against the real services yet.
+- Since that run, new screens for the visit, the wallet, Tara's pass, the hospital desk and the developer page have been built, with a private practice copy for each visitor. They are covered by automated tests, and on 30 December 2026 they ran against the real services and PostgreSQL on one laptop, clicked through by a script: a booking with a change of day, Tara's pass, a registration at the hospital desk without a digital ID, a cancelled visit and four requests that get refused. The agent was the scripted one, with no language model. These too are single runs.
 - This is a prototype. It has had no outside security review and must not hold real identities.
 
 ## See the page
@@ -116,7 +116,7 @@ npm.cmd ci --ignore-scripts
 npm.cmd run dev
 ```
 
-Open the address it prints. This needs only Node, and plays the scripted example.
+Open the address it prints. The landing page needs only Node. The app behind it needs the local services, started as described in the next section.
 
 ## Use it with Claude
 
@@ -150,7 +150,7 @@ claude --restricted --strict-mcp-config --mcp-config mcp.json --tools '""' --all
 
 `--tools '""'` removes Claude's file and command tools, so it can only use SvaGrant. The file holds a token, so never commit it. `/mcp` shows whether the server is connected.
 
-Someone still has to approve as Meera, and the wallet screen uses sample data, so for now the approvals come from a script.
+Someone still has to approve as Meera. In the run described above, a script did that.
 
 ## Prerequisites
 
