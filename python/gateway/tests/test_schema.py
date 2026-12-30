@@ -387,3 +387,17 @@ def test_priv06_offline_named_checks_enforce_reviewed_values(
 ) -> None:
     tables = dict(re.findall(r"CREATE TABLE (\w+) \((.*?)\n\);", offline_sql(), re.S))
     assert f"CONSTRAINT {name} CHECK ({expression})" in tables[table], name
+
+
+def test_priv06_offline_indexes_are_all_named_in_the_models() -> None:
+    modelled = {
+        index.name: (table.name, ", ".join(index.columns.keys()))
+        for table in Base.metadata.tables.values()
+        for index in table.indexes
+    }
+    created = re.findall(
+        r"CREATE (?:UNIQUE )?INDEX (\w+) ON (\w+) \(([^)]*)\)", offline_sql()
+    )
+    assert created
+    for name, table, columns in created:
+        assert modelled.get(name) == (table, columns), name

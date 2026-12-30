@@ -445,6 +445,7 @@ class Invitation(Identified, Base):
 
 class CallRecordRow(Identified, Base):
     __tablename__ = "call_records"
+    __table_args__ = (Index("ix_call_records_workflow_id", "workflow_id"),)
     workflow_id: Mapped[UUID] = mapped_column(ForeignKey("workflows.id"))
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     source: Mapped[str] = mapped_column(String(16))
@@ -461,6 +462,7 @@ class CallRecordField(Identified, Base):
     """One allow-listed value of a recorded call (trace/fields.py)."""
 
     __tablename__ = "call_record_fields"
+    __table_args__ = (Index("ix_call_record_fields_call_id", "call_id"),)
     call_id: Mapped[UUID] = mapped_column(ForeignKey("call_records.id"))
     position: Mapped[int] = mapped_column(Integer())
     side: Mapped[str] = mapped_column(String(8))

@@ -12,6 +12,7 @@ import {
   type Repository,
 } from "../src/repository.js";
 import { sampleVisits } from "../src/staff.js";
+import { sharedCalendar } from "../src/visits.js";
 import { buildHospitalApp } from "../src/app.js";
 import { makeHarness, now, requiredClaims, sha256 } from "./support.js";
 
@@ -323,7 +324,11 @@ test("AUTH-13: intent inputs and immutable versions round trip, and only booking
     expiresAt: new Date(Date.now() + 900000),
   };
   await repository.saveInput(binding);
-  expect(await repository.findInput(inputHash)).toEqual(binding);
+  expect(await repository.findInput(inputHash)).toEqual({
+    ...binding,
+    calendarRef: sharedCalendar,
+    mode: "write",
+  });
   const rows = await pool.query(
     "SELECT * FROM hospital_intent_inputs WHERE input_hash = $1",
     [inputHash],
