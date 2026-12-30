@@ -470,6 +470,18 @@ export function buildHospitalApp(options: HospitalAppOptions) {
       return citizenIntent(row);
     },
   );
+  // The registered form link; the form itself is the web app. Nothing from the
+  // request is read, so a query or token cannot be carried along.
+  app.get("/intents", (_request, reply) =>
+    reply
+      .code(303)
+      .headers({
+        location: `${config.pageUrl ?? "http://localhost:5173"}/#/visits`,
+        "cache-control": "no-store",
+        "referrer-policy": "no-referrer",
+      })
+      .send(),
+  );
   app.post<{ Body: { department: string; slot: string; reason?: string } }>(
     "/intents",
     {

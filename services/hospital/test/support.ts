@@ -216,6 +216,7 @@ export async function makeHarness(
     passCheck?: boolean;
     now?: () => Date;
     rateLimit?: boolean;
+    pageUrl?: string | undefined;
   } = {},
 ) {
   const memory = memoryRepository();
@@ -268,6 +269,7 @@ export async function makeHarness(
           },
         }),
     slots: options.slots ?? slots,
+    ...(options.pageUrl ? { pageUrl: options.pageUrl } : {}),
   };
   const app = buildHospitalApp({
     config,

@@ -256,6 +256,7 @@ export async function setup(
   env.SVAGRANT_HOSPITAL_URL = "http://hospital.svagrant.localhost:3003";
   env.SVAGRANT_HOSPITAL_PUBLIC_BASE_URL = env.SVAGRANT_HOSPITAL_URL;
   env.SVAGRANT_HOSPITAL_REQUEST_TTL_SECONDS = "300";
+  env.SVAGRANT_PAGE_URL = "http://localhost:5173";
   env.SVAGRANT_ATTENDANT_URL = "http://attendant.svagrant.localhost:3004";
   env.SVAGRANT_DEMO_AGENT_URL = "http://agent.svagrant.localhost:3005";
   env.SVAGRANT_RUNNER_URL = runnerUrl;

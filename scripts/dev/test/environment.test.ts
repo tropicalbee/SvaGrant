@@ -19,6 +19,7 @@ const source = {
   SVAGRANT_ISSUER_OFFER_SECRET: "TEST_PRIVATE_issuer_offer_secret",
   SVAGRANT_WALLET_SOURCE_KEY: "TEST_PRIVATE_wallet_source_key_83F1",
   SVAGRANT_HOSPITAL_URL: "hospital-url",
+  SVAGRANT_PAGE_URL: "page-url",
   SVAGRANT_HOSPITAL_SERVICE_TOKEN: "hospital-token",
   SVAGRANT_WALLET_SERVICE_TOKEN: "TEST_PRIVATE_wallet_token",
   SVAGRANT_GATEWAY_SIGNING_JWK_FILE: "TEST_PRIVATE_gateway_key",
@@ -81,6 +82,7 @@ test.each(["hospital", "issuer"] as const)(
     if (service === "hospital") {
       expect(env.DATABASE_URL_HOSPITAL).toBe("hospital-db");
       expect(env.SVAGRANT_HOSPITAL_SERVICE_TOKEN).toBe("hospital-token");
+      expect(env.SVAGRANT_PAGE_URL).toBe("page-url");
       expect("SVAGRANT_ISSUER_KEY_DIRECTORY" in env).toBe(false);
     } else {
       expect(env.SVAGRANT_ISSUER_KEY_DIRECTORY).toBe("issuer-key");

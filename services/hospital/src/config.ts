@@ -25,16 +25,23 @@ export interface HospitalConfig {
   // Empty: slots are made at request time (see visits.ts).
   slots: string[];
   publicBaseUrl?: string;
+  // Origin of the web app, where a person who opens the form link is sent.
+  pageUrl?: string;
   requestTtlSeconds?: number;
 }
 
 export const serviceId = "demo-hospital";
 export const defaultVerifierId = "demo-hospital";
-export function validatePublicBaseUrl(value: string): string {
+export function validatePublicBaseUrl(
+  value: string,
+  allowLocalhost = false,
+): string {
   try {
     const url = new URL(value);
     const local =
-      url.hostname.endsWith(".localhost") || url.hostname.endsWith(".test");
+      url.hostname.endsWith(".localhost") ||
+      url.hostname.endsWith(".test") ||
+      (allowLocalhost && url.hostname === "localhost");
     if (
       !(url.protocol === "https:" || (url.protocol === "http:" && local)) ||
       url.username ||
@@ -81,6 +88,14 @@ export function parsePolicy(text: string): {
   return { version, requiredClaims };
 }
 
+function pageOrigin(value: string): string {
+  try {
+    return validatePublicBaseUrl(value, true);
+  } catch {
+    throw new Error("Invalid page URL");
+  }
+}
+
 // Without the token the hospital starts as before; with it, the attendant's
 // address must be one that keeps the token private.
 function passCheckSettings(env: NodeJS.ProcessEnv) {
@@ -105,6 +120,9 @@ export async function loadConfig(
     env.SVAGRANT_HOSPITAL_PUBLIC_BASE_URL?.trim() ||
       "http://hospital.svagrant.localhost",
   );
+  const pageUrl = pageOrigin(
+    env.SVAGRANT_PAGE_URL?.trim() || "http://localhost:5173",
+  );
   const rawTtl = env.SVAGRANT_HOSPITAL_REQUEST_TTL_SECONDS?.trim() || "300";
   const requestTtlSeconds = Number(rawTtl);
   if (
@@ -128,6 +146,7 @@ export async function loadConfig(
   return {
     ...shared,
     publicBaseUrl,
+    pageUrl,
     requestTtlSeconds,
     serviceId,
     verifierId: env.SVAGRANT_HOSPITAL_VERIFIER_ID?.trim() || defaultVerifierId,

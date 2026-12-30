@@ -265,3 +265,37 @@ test("H4-PASS the pass check is off without a token, and keeps the token to a pr
       "Invalid attendant",
     );
 });
+
+test("ISSUE-059 the page address is an https or local origin, else the start stops", async () => {
+  expect((await loadConfig(env)).pageUrl).toBe("http://localhost:5173");
+  for (const [value, origin] of [
+    ["https://app.synthetic.test/", "https://app.synthetic.test"],
+    ["http://localhost:4000", "http://localhost:4000"],
+    ["http://app.localhost:4000", "http://app.localhost:4000"],
+  ])
+    expect(
+      (await loadConfig({ ...env, SVAGRANT_PAGE_URL: value! })).pageUrl,
+    ).toBe(origin);
+  for (const value of [
+    "http://app.example.com",
+    "http://localhost.example.com",
+    "javascript:alert(1)",
+    "https://user:password@app.synthetic.test",
+    "https://app.synthetic.test/path",
+    "https://app.synthetic.test/?a=1",
+    "https://app.synthetic.test/#x",
+    "not a url",
+  ])
+    await expect(
+      loadConfig({ ...env, SVAGRANT_PAGE_URL: value }),
+    ).rejects.toThrow("Invalid page URL");
+});
+
+test("ISSUE-059 plain localhost is allowed for the page only", async () => {
+  await expect(
+    loadConfig({
+      ...env,
+      SVAGRANT_HOSPITAL_PUBLIC_BASE_URL: "http://localhost:3003",
+    }),
+  ).rejects.toThrow("Invalid hospital public base URL");
+});

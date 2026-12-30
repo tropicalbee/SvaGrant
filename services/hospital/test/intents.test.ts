@@ -418,3 +418,34 @@ test("AUTH-10_INTENT_wrong_token_and_expiry", async () => {
     separate.json<IntentResult>().intent_ref,
   );
 });
+
+// ISSUE-059: the registered form link is opened in a browser
+
+test.each([
+  [undefined, "http://localhost:5173/#/visits"],
+  ["https://app.synthetic.test", "https://app.synthetic.test/#/visits"],
+])(
+  "ISSUE-059 PRIV-04_get_intents_redirects_to_the_page_and_carries_nothing_%s",
+  async (pageUrl, location) => {
+    const h = await makeHarness({ pageUrl });
+    opened.push(h);
+    const response = await h.app.inject({
+      method: "GET",
+      url: "/intents?token=TEST_PRIVATE_QUERY&next=https://foreign.test",
+      headers: { authorization: "Bearer TEST_PRIVATE_HEADER" },
+    });
+    expect(response.statusCode).toBe(303);
+    expect(response.headers.location).toBe(location);
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(response.headers["referrer-policy"]).toBe("no-referrer");
+    expect(response.body).toBe("");
+    expect(h.sent).toHaveLength(0);
+    expect(h.logs.join("")).not.toContain("TEST_PRIVATE_");
+  },
+);
+
+test("ISSUE-059 AUTH-01_posting_an_intent_still_needs_the_input_token", async () => {
+  const h = await harness();
+  const response = await submit(h, {});
+  expect(response.statusCode).toBe(401);
+});
