@@ -62,7 +62,8 @@ export function createHttp(fetchImpl: typeof fetch, origin: string) {
   // Also handed to wallet-core, so its calls follow the same rules.
   const guarded: typeof fetch = async (input, init) => {
     // The gateway's session cookie goes to the gateway only.
-    const credentials = String(input).startsWith(`${origin}/svc/gateway/`)
+    const url = input instanceof Request ? "" : String(input);
+    const credentials = url.startsWith(`${origin}/svc/gateway/`)
       ? "same-origin"
       : "omit";
     let response: Response;

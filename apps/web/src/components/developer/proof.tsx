@@ -18,7 +18,7 @@ export const policyLineId = (line: number) => `policy-line-${line}`;
 
 // The row that "Change a row" edits, and the value it is given.
 const TAMPERED = "OPERATION_AUTHORIZED";
-const TAMPERED_TO = "OPERATION_DECLINED";
+const TAMPERED_TO: ChainedRow["event_type"] = "OPERATION_DECLINED";
 
 const short = (hash: string) => `${hash.slice(0, 8)}…${hash.slice(-6)}`;
 
@@ -45,7 +45,7 @@ function AuditChain() {
     let live = true;
     const rows = stored.map((row) =>
       changed && row.event_type === TAMPERED
-        ? { ...row, event_type: TAMPERED_TO as typeof row.event_type }
+        ? { ...row, event_type: TAMPERED_TO }
         : row,
     );
     void verifyChain(rows).then((next) => {

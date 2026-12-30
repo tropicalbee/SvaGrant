@@ -40,23 +40,25 @@ type Part = Extract<Route, { page: "wallet" }>["part"];
 
 const backToWallet = { href: "#/wallet", label: "Back to the ID wallet" };
 
-type Done = { what: "shared" | "said-no"; consent: Consent };
-
-// No to this one request: nothing is sent, and a visit that needed it stops.
-async function refuse(consent: Consent) {
-  await booking.wallet.refuse(consent.request_id);
-  if (consent.service_id === "demo-hospital")
-    await booking.stopVisit(consent.workflow_id);
-}
+type Done = {
+  what: "shared" | "said-no";
+  consent: Consent;
+  /** Approved before the no: an earlier try may have gone out. */
+  early?: boolean;
+};
 
 export default function Wallet({ route }: { route: { part?: Part } }) {
   const [, setOpened] = useState(0);
   const who = session.who();
   const { part } = route;
 
-  // Changing person locks this wallet first.
+  // Changing person locks this wallet first. The address is left at once: the
+  // next person gets a new screen, which must not sign them out again.
   useEffect(() => {
-    if (part === "switch" && session.who()) void session.signOut();
+    if (part !== "switch") return;
+    // Replaced, so that "back" does not come here again.
+    location.replace("#/wallet");
+    if (session.who()) void session.signOut();
   }, [part]);
 
   if (!session.practice()) {
@@ -79,17 +81,14 @@ export default function Wallet({ route }: { route: { part?: Part } }) {
 function Opened({ name, part }: { name: string; part?: Part }) {
   // What was just answered, told once.
   const [done, setDone] = useState<Done>();
-  const load = useLoad(
-    async () => {
-      const [stopped, pending, activity] = [
-        await booking.wallet.sharingStopped(),
-        await booking.wallet.pending(),
-        await booking.gateway.activity(),
-      ];
-      return { stopped, consent: pending[0] as Consent | undefined, activity };
-    },
-    `wallet-${name}`,
-  );
+  const load = useLoad(async () => {
+    const [stopped, pending, activity] = [
+      await booking.wallet.sharingStopped(),
+      await booking.wallet.pending(),
+      await booking.gateway.activity(),
+    ];
+    return { stopped, consent: pending[0], activity };
+  }, `wallet-${name}`);
   const title = `${name}’s ID wallet`;
 
   return (
@@ -106,21 +105,24 @@ function Opened({ name, part }: { name: string; part?: Part }) {
       {({ stopped, consent, activity }) => {
         if (done?.what === "shared") return <Shared consent={done.consent} />;
         if (done)
-          return <WalletSaidNo service={done.consent.service_id} />;
+          return (
+            <WalletSaidNo
+              service={done.consent.service_id}
+              early={done.early}
+            />
+          );
         if (part === "who") return <WhoHas activity={activity} />;
         if (part === "log") return <Log activity={activity} />;
         if (part === "stop")
-          return (
-            <Stop consent={consent} reload={load.reload} done={setDone} />
-          );
+          return <Stop consent={consent} reload={load.reload} done={setDone} />;
         if (consent && !stopped)
           return (
             <Share
               consent={consent}
               onShared={() => setDone({ what: "shared", consent })}
               onRefused={async () => {
-                await refuse(consent);
-                setDone({ what: "said-no", consent });
+                const early = await booking.refuse(consent);
+                setDone({ what: "said-no", consent, early });
               }}
             />
           );
@@ -346,7 +348,7 @@ export function Stop({
   const stopAll = () =>
     answer.run(consent ? "no" : "yes", async () => {
       await booking.wallet.stopSharing();
-      if (consent) await refuse(consent);
+      if (consent) await booking.refuse(consent);
       reload();
       go("#/wallet");
     });
@@ -395,8 +397,8 @@ export function Stop({
         label: "Refuse only this request",
         onClick: () =>
           answer.run("yes", async () => {
-            await refuse(consent);
-            done({ what: "said-no", consent });
+            const early = await booking.refuse(consent);
+            done({ what: "said-no", consent, early });
           }),
       }}
       sending={answer.sending}
@@ -434,20 +436,32 @@ export function Shared({ consent }: { consent: Consent }) {
   );
 }
 
-export function WalletSaidNo({ service }: { service: string }) {
+export function WalletSaidNo({
+  service,
+  early,
+}: {
+  service: string;
+  early?: boolean;
+}) {
   const hospital = service === "demo-hospital";
+  const text = hospital
+    ? "Your visit is not booked. The hospital keeps what you wrote about the visit."
+    : "You have no pass. Their visit is still booked.";
   return (
     <Result
       icon="no"
+      // Never "not shared" when an earlier answer was lost.
       title={
-        hospital
-          ? "Your name and date of birth were not shared"
-          : "Your name and age were not shared"
+        early
+          ? "You said no"
+          : hospital
+            ? "Your name and date of birth were not shared"
+            : "Your name and age were not shared"
       }
       text={
-        hospital
-          ? "Your visit is not booked. The hospital keeps what you wrote about the visit."
-          : "You have no pass. Their visit is still booked."
+        early
+          ? `${text} An earlier try may have reached the ${hospital ? "hospital" : "pass desk"}.`
+          : text
       }
       note={
         hospital

@@ -4,3 +4,4 @@ e19102bf26da7d593ceffa6f978801f3e8789f0d:services/synthetic-issuer/README.md:gen
 # False positive: made-up practice passwords in a test, used by no account.
 apps/web/src/api/session.test.ts:generic-api-key:24
 apps/web/src/api/session.test.ts:generic-api-key:29
+apps/web/src/api/session.test.ts:generic-api-key:34

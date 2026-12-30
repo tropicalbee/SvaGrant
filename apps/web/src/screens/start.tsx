@@ -36,7 +36,11 @@ export default function Start() {
     };
   }, [round]);
 
-  if (failed === "DEMO_BUSY" || failed === "RATE_LIMITED" || failed === "NOT_FOUND")
+  if (
+    failed === "DEMO_BUSY" ||
+    failed === "RATE_LIMITED" ||
+    failed === "NOT_FOUND"
+  )
     return <Busy />;
   if (failed)
     return (
@@ -59,7 +63,7 @@ export default function Start() {
   return (
     <Page
       title={title}
-      lead="This is your own private copy. No one else sees what you do in it."
+      lead="This is your own practice copy. No one else sees what you do in it."
     >
       <Panel>
         <Facts

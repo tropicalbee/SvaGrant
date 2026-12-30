@@ -43,7 +43,8 @@ test("accepts tokens, links and the token block of index.css", () => {
     '<mask><rect fill="var(--mask-show)" /></mask>',
   ].join("\n");
   expect(scan("a.tsx", fine)).toEqual([]);
-  const css = "/* tokens:start */\n:root { --card: #ffffff; }\n/* tokens:end */";
+  const css =
+    "/* tokens:start */\n:root { --card: #ffffff; }\n/* tokens:end */";
   expect(scan("src/index.css", css)).toEqual([]);
   expect(scan("src/index.css", `${css}\na { color: #fff; }`)).toHaveLength(1);
 });

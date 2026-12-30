@@ -10,7 +10,12 @@ import { createBooking } from "@/booking/app";
 import { invitationToken, watchInvitation } from "@/route";
 
 import { createSession } from "./session";
-import { walletClient, type Consent } from "./wallet";
+import {
+  dropLeftovers,
+  EXPIRED_STORES,
+  walletClient,
+  type Consent,
+} from "./wallet";
 
 const ORIGIN = "http://page.test";
 const GATEWAY = "/svc/gateway/api/v1/citizen";
@@ -34,7 +39,7 @@ type Persona = keyof typeof who;
 
 async function credential(proof: string, name: string) {
   const header = JSON.parse(
-    Buffer.from(proof.split(".")[0]!, "base64url").toString(),
+    Buffer.from(proof.split(".")[0], "base64url").toString(),
   ) as { jwk: JsonWebKey };
   const { privateKey } = await ES256.generateKeyPair();
   const issuer = new SdJwtVcInstance({
@@ -61,8 +66,7 @@ function backend() {
   const calls: { key: string; body: unknown; auth: string }[] = [];
   const override = new Map<string, () => Response | Promise<Response>>();
   let signedIn: Persona = "meera";
-  const json = (body: unknown, status = 200) =>
-    Response.json(body, { status });
+  const json = (body: unknown, status = 200) => Response.json(body, { status });
   const none = () => new Response(null, { status: 204 });
 
   const fetch = (async (input: string | URL, init: RequestInit = {}) => {
@@ -70,7 +74,7 @@ function backend() {
     const headers = new Headers(init.headers);
     let body: unknown = init.body;
     try {
-      body = JSON.parse(String(init.body));
+      body = JSON.parse(String(init.body as string));
     } catch {
       /* a form body */
     }
@@ -191,6 +195,49 @@ const consent = (change: Partial<Consent> = {}): Consent => ({
 
 afterEach(() => vi.restoreAllMocks());
 
+describe("an expired digital ID left in the browser", () => {
+  const make = async (factory: IDBFactory, name: string) => {
+    const store = new WalletStore({ databaseName: name, indexedDB: factory });
+    await store.createProfile("p", "password");
+    await store.unlock("p", "password");
+    return store;
+  };
+  const names = async (factory: IDBFactory) =>
+    (await factory.databases()).map((item) => item.name).sort();
+
+  test("is dropped at the next start, and no other database", async () => {
+    const factory = new IDBFactory();
+    const others = ["not-svagrant-expired-1", "svagrant-wallet-v1"];
+    for (const name of [...others, `${EXPIRED_STORES}1`])
+      await (await make(factory, name)).close();
+    await dropLeftovers(factory);
+    await vi.waitFor(async () => expect(await names(factory)).toEqual(others));
+  });
+
+  test("another tab that still uses it is not disturbed", async () => {
+    const factory = new IDBFactory();
+    const theirs = await make(factory, `${EXPIRED_STORES}2`);
+    await dropLeftovers(factory);
+    expect(await theirs.isSharingLocked("p")).toBe(false);
+    await theirs.storeCredential("p", "a~b~");
+    expect(await theirs.listCredentials("p")).toEqual(["a~b~"]);
+    await theirs.close();
+    await vi.waitFor(async () => expect(await names(factory)).toEqual([]));
+  });
+
+  test("never stops the page", async () => {
+    const broken = [
+      undefined,
+      {},
+      { databases: () => Promise.reject(new Error("no")) },
+    ];
+    for (const factory of broken)
+      await expect(
+        dropLeftovers(factory as unknown as IDBFactory),
+      ).resolves.toBeUndefined();
+  });
+});
+
 test("the limit on digital ID offers arrives as RATE_LIMITED", async () => {
   const tab = await signedIn();
   tab.server.override.set("POST /svc/wallet/v1/credential-offers", () =>
@@ -236,7 +283,7 @@ describe("session", () => {
   test("PRIV: after switching to Tara nothing of Meera can be read", async () => {
     const tab = await signedIn();
     expect((await tab.wallet.claims()).full_name).toBe(who.meera.name);
-    const meeras = tab.stores[0]!;
+    const meeras = tab.stores[0];
 
     // An answer asked for as Meera arrives after the switch.
     let release!: () => void;
@@ -316,7 +363,7 @@ describe("the agent's run", () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
 
     expect(sent(`POST ${GATEWAY}/run-tickets`)).toHaveLength(1);
-    expect(sent(`POST ${GATEWAY}/run-tickets`)[0]!.body).toEqual({
+    expect(sent(`POST ${GATEWAY}/run-tickets`)[0].body).toEqual({
       purpose: "book_appointment",
       workflow_id: WORKFLOW,
     });
@@ -392,9 +439,9 @@ describe("a request that is not the one on screen", () => {
     await expect(
       createBooking(tab.session).allow(REQUEST, WORKFLOW, "book_appointment"),
     ).rejects.toThrow("REQUEST_MISMATCH");
-    expect(
-      tab.server.calls.some((call) => call.key.endsWith("/approve")),
-    ).toBe(false);
+    expect(tab.server.calls.some((call) => call.key.endsWith("/approve"))).toBe(
+      false,
+    );
   });
 });
 
@@ -433,16 +480,9 @@ describe("fewer reads, and a lost presentation", () => {
     tab.server.override.set(PRESENT, () => {
       throw new TypeError("network");
     });
-    await expect(
-      tab.wallet.share(consent(), "demo-hospital"),
-    ).rejects.toThrow("CONNECTION_LOST");
-    // The approval is recorded, so the server no longer lists the request.
-    tab.server.override.set("GET /svc/wallet/v1/consents/pending", () =>
-      Response.json({ items: [] }),
+    await expect(tab.wallet.share(consent(), "demo-hospital")).rejects.toThrow(
+      "CONNECTION_LOST",
     );
-    expect(await tab.wallet.pending()).toEqual([consent()]);
-    expect(tab.wallet.unsent(WORKFLOW)).toEqual(consent());
-
     tab.server.override.delete(PRESENT);
     tab.server.override.set(DECIDE, () =>
       Response.json({ error: "CONFLICT" }, { status: 409 }),
@@ -460,7 +500,78 @@ describe("fewer reads, and a lost presentation", () => {
     expect(keys.filter((key) => key === DECIDE)).toHaveLength(1);
     expect(keys.filter((key) => key === CHALLENGE_AGAIN)).toHaveLength(1);
     expect(keys.filter((key) => key === PRESENT)).toHaveLength(1);
+  });
+
+  // A gateway that lists a request until its details have arrived.
+  async function lost() {
+    const tab = await signedIn();
+    const server = { status: "PENDING" };
+    tab.server.override.set("GET /svc/wallet/v1/consents/pending", () =>
+      Response.json({
+        items:
+          server.status === "ARRIVED"
+            ? []
+            : [consent({ status: server.status })],
+      }),
+    );
+    tab.server.override.set(DECIDE, () => {
+      if (server.status !== "PENDING")
+        return Response.json({ error: "CONFLICT" }, { status: 409 });
+      server.status = "APPROVED";
+      return Response.json({
+        challenge_ref: CHALLENGE,
+        nonce: "SECRET_nonce",
+        audience: "demo-hospital",
+      });
+    });
+    tab.server.override.set(CHALLENGE_AGAIN, () =>
+      Response.json({
+        challenge_ref: CHALLENGE,
+        nonce: "SECRET_nonce2",
+        audience: "demo-hospital",
+      }),
+    );
+    tab.server.override.set(PRESENT, () => {
+      throw new TypeError("network");
+    });
+    await expect(tab.wallet.share(consent(), "demo-hospital")).rejects.toThrow(
+      "CONNECTION_LOST",
+    );
+    // The browser is closed and opened again: nothing is left in the page.
+    const again = page(tab.server, tab.kept);
+    await again.session.signIn("meera", who.meera.password);
+    tab.server.override.set(PRESENT, () => {
+      server.status = "ARRIVED";
+      return Response.json({ result: "VERIFIED" });
+    });
+    return { tab: again, server };
+  }
+
+  test("after a reload the approved details are shared, once", async () => {
+    const { tab } = await lost();
+    const [listed] = await tab.wallet.pending();
+    expect(listed).toEqual(consent({ status: "APPROVED" }));
+    const before = tab.server.calls.length;
+    await tab.wallet.share(listed, "demo-hospital");
+    const keys = tab.server.calls.slice(before).map((call) => call.key);
+    expect(keys.filter((key) => key === PRESENT)).toHaveLength(1);
+    // Nothing offers it a second time.
     expect(await tab.wallet.pending()).toEqual([]);
+  });
+
+  test("no after a reload is taken while nothing has arrived", async () => {
+    const { tab } = await lost();
+    const before = tab.server.calls.length;
+    await expect(tab.wallet.refuse(REQUEST)).resolves.toBe(true);
+    expect(
+      tab.server.calls.slice(before).some((call) => call.key === PRESENT),
+    ).toBe(false);
+  });
+
+  test("no is never taken for details that have arrived", async () => {
+    const { tab, server } = await lost();
+    server.status = "ARRIVED";
+    await expect(tab.wallet.refuse(REQUEST)).rejects.toThrow("CONFLICT");
   });
 
   test("a lost network while sharing is turned on is not a wrong password", async () => {

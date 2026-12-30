@@ -57,7 +57,10 @@ export function Field({
 }
 
 // The browser's arrow differs from one system to the next, so this draws one.
-export function Select({ className, ...props }: React.ComponentProps<"select">) {
+export function Select({
+  className,
+  ...props
+}: React.ComponentProps<"select">) {
   return (
     <span className="relative block">
       <select

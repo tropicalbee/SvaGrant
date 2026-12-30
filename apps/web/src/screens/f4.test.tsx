@@ -31,7 +31,8 @@ const { Home, Shared, Stop, WalletSaidNo } = await import("./wallet");
 const { story, talk } = await import("./so-far");
 const { Side } = await import("@/developer/side");
 const { Failed, Links, Loaded, passwordProblem } = await import("./parts");
-const { entries, holders, summary } = await import("@/booking/history");
+const { entries, holders, lastLine, summary } =
+  await import("@/booking/history");
 const { parse } = await import("@/route");
 
 const html = (node: React.ReactElement) =>
@@ -88,6 +89,21 @@ const item = (event_type: string, service_id = "demo-hospital") => ({
 });
 
 const clocked = (at: string) => clock(at).replaceAll("\u00a0", " ");
+
+test("only an item marked as a demonstration says so", () => {
+  const now = Date.parse("2030-01-01T11:00:00Z");
+  const note = " This was a demonstration.";
+  for (const event of ["CONSENT_APPROVED", "CONSENT_REQUESTED"]) {
+    const marked = { ...item(event), demonstration: true };
+    for (const other of [item(event), { ...marked, demonstration: false }]) {
+      expect(entries([other])[0].text).not.toContain("demonstration");
+      expect(lastLine([other], now)).not.toContain("demonstration");
+    }
+    const [entry] = entries([marked]);
+    expect(entry.text).toBe(entries([item(event)])[0].text + note);
+    expect(lastLine([marked], now)).toBe(lastLine([item(event)], now) + note);
+  }
+});
 
 test("an ended ticket does not say that nothing was booked", () => {
   const out = html(<Answered ticket="4B7E" what="ended" done={() => {}} />);

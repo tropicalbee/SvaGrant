@@ -119,7 +119,9 @@ export function Trace({
             </span>
           ))}
         </span>
-        <span className="text-right text-frame text-muted-foreground">Status</span>
+        <span className="text-right text-frame text-muted-foreground">
+          Status
+        </span>
       </div>
       <ol aria-label="Calls in order. Arrow keys move between them.">
         {calls.map((call, index) => {

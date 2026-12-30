@@ -36,7 +36,9 @@ describe("signed in", () => {
   test("the face says who is signed in, the name and moon wait for width", () => {
     expect(html).toMatch(/role="img" aria-label="Signed in as Meera"/);
     expect(html).toMatch(/<span class="max-\[759px\]:hidden">Meera<\/span>/);
-    expect(html).toMatch(/max-\[759px\]:hidden[^>]*aria-label="Use dark theme"/);
+    expect(html).toMatch(
+      /max-\[759px\]:hidden[^>]*aria-label="Use dark theme"/,
+    );
   });
 
   test("a person with no drawn face gets the first letter", () => {
@@ -68,5 +70,5 @@ test("the landing header keeps its moon in the row and its menu", () => {
   const html = renderToStaticMarkup(<Header />);
   expect(menuOf(html)).not.toContain("Dark mode");
   expect(html).toContain('aria-label="Use dark theme"');
-  expect(html).not.toContain("hidden\" aria-label=\"Use dark theme");
+  expect(html).not.toContain('hidden" aria-label="Use dark theme');
 });

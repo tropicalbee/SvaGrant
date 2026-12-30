@@ -21,7 +21,7 @@ function holder<T>(start: T) {
   };
   const get = () => current;
   return {
-    set(next: T) {
+    set: (next: T) => {
       current = next;
       listeners.forEach((listener) => listener());
     },

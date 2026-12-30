@@ -28,6 +28,8 @@ export interface Grant {
   grant_id: string;
   grant_type?: string;
   workflow_id: string;
+  /** The branch it is for: a workflow can have an ended one and a new one. */
+  operation_ref: string | null;
   service_id: string;
   operation: string;
   purpose: string;
@@ -52,6 +54,8 @@ export interface Activity {
   workflow_id: string | null;
   service_id: string | null;
   claim_categories: string[];
+  /** Done by "See what gets stopped". True only for the owner. */
+  demonstration?: boolean;
 }
 export interface Invitation {
   invitation_id: string;

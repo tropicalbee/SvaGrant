@@ -68,12 +68,12 @@ export function Panel({
   );
 }
 
-export function PanelBody({ className, ...props }: React.ComponentProps<"div">) {
+export function PanelBody({
+  className,
+  ...props
+}: React.ComponentProps<"div">) {
   return (
-    <div
-      className={cn("px-4 py-5 min-[760px]:p-6", className)}
-      {...props}
-    />
+    <div className={cn("px-4 py-5 min-[760px]:p-6", className)} {...props} />
   );
 }
 

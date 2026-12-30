@@ -63,6 +63,20 @@ export function checkConsent(consent: Consent, service: Verifier): Consent {
   return consent;
 }
 
+/** What the database of the expired ID is called, before its random end. */
+export const EXPIRED_STORES = "svagrant-expired-";
+
+// A tab closed in mid demonstration leaves its database. One still open in
+// another tab is only removed once that tab closes it.
+export async function dropLeftovers(factory?: IDBFactory) {
+  try {
+    for (const { name } of await factory!.databases())
+      if (name?.startsWith(EXPIRED_STORES)) factory!.deleteDatabase(name);
+  } catch {
+    // Some browsers have no list of databases. The page goes on either way.
+  }
+}
+
 // The held credential's disclosures: [salt, name, value] in base64url.
 export function disclosed(sdJwt: string): Claims {
   const claims: Record<string, unknown> = {};
@@ -75,35 +89,16 @@ export function disclosed(sdJwt: string): Claims {
     if (["full_name", "date_of_birth", "age_over_18"].includes(name))
       claims[name] = value;
   }
-  return claims as Claims;
+  return claims;
 }
 
 export function walletClient(session: Session) {
   const post = (path: string, body: object = {}) =>
     session.wallet(path, { body });
 
-  // Approved, but the details did not arrive. The server no longer lists such
-  // a request, so it is kept here to be sent again. Gone after a reload.
-  const kept = new Map<string, Consent>();
-  let seen = session.epoch();
-  const held = () => {
-    if (seen !== session.epoch()) kept.clear();
-    seen = session.epoch();
-    for (const [id, item] of kept)
-      if (Date.parse(item.expires_at) <= session.now()) kept.delete(id);
-    return kept;
-  };
-
-  const pending = async () => {
-    const items = list(
-      await session.wallet("/v1/consents/pending"),
-      "items",
-    ) as Consent[];
-    const unsent = [...held().values()].filter((mine) =>
-      items.every((item) => item.request_id !== mine.request_id),
-    );
-    return [...items, ...unsent];
-  };
+  // Also lists one that was approved while its details have not arrived.
+  const pending = async () =>
+    list(await session.wallet("/v1/consents/pending"), "items") as Consent[];
 
   const decide = (
     requestId: string,
@@ -136,9 +131,6 @@ export function walletClient(session: Session) {
 
   return {
     pending,
-    /** The request whose details for this visit still have to be sent. */
-    unsent: (workflow: string) =>
-      [...held().values()].find((item) => item.workflow_id === workflow),
     claims: () =>
       session.asPerson(async ({ store, profileId }) => {
         const [held] = await store!.listCredentials(profileId);
@@ -161,21 +153,28 @@ export function walletClient(session: Session) {
           throw new LiveError("LOCAL_WALLET");
         }
       }),
+    /** True when it had been approved: an earlier try may have gone out. */
     async refuse(requestId: string) {
-      const approved = held().delete(requestId);
       try {
         await decide(requestId, "REJECTED", []);
       } catch (error) {
-        // Approved before, nothing arrived: there is nothing left to refuse.
-        if (!approved || codeOf(error) !== "CONFLICT") throw error;
+        if (codeOf(error) !== "CONFLICT") throw error;
+        // Approved before. Only while the server still lists it has nothing
+        // arrived, so that there is nothing left to refuse.
+        const unsent = (await pending()).some(
+          (item) => item.request_id === requestId && item.status === "APPROVED",
+        );
+        if (!unsent) throw error;
+        return true;
       }
+      return false;
     },
     /**
      * A credential whose time has run out, for the demonstration. It gets a
      * database of its own, so that no visit can ever pick it up.
      */
     async expired<T>(work: (from: Holder) => Promise<T>): Promise<T> {
-      const name = `svagrant-expired-${crypto.randomUUID()}`;
+      const name = `${EXPIRED_STORES}${crypto.randomUUID()}`;
       const store = session.openStore(name);
       const profileId = "expired";
       try {
@@ -219,7 +218,6 @@ export function walletClient(session: Session) {
         throw new LiveError("INVALID_RESPONSE");
       if (approved.audience !== service)
         throw new LiveError("REQUEST_MISMATCH");
-      held().set(shown.request_id, shown);
       // Once the details may have left, no failure may claim nothing changed.
       const unclear = (error: unknown): never => {
         const code = codeOf(error);
@@ -254,7 +252,6 @@ export function walletClient(session: Session) {
         }),
       );
       const sent = await sending.catch(unclear);
-      held().delete(shown.request_id);
       if (sent.status !== 200 || sent.result !== "VERIFIED")
         throw new LiveError("REJECTED");
       if (!twice) return;

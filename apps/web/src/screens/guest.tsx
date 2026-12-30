@@ -46,7 +46,7 @@ export function GuestVisit({
 
   const decline = () =>
     answer.run("no", async () => {
-      if (screen === "confirm") declinedLast.add(id);
+      if (screen === "confirm") declinedLast.add(op.operation_ref);
       await booking.gateway.declineOperation(op.operation_ref);
       reload();
     });
@@ -59,7 +59,7 @@ export function GuestVisit({
       return (
         <Question
           title="May the AI agent get one pass for you?"
-          lead={`For Demo Hospital. You have until ${when(grant!.expires_at, session.now())}.`}
+          lead={`For Demo Hospital. You have until ${when(grant.expires_at, session.now())}.`}
           top={
             <Gets
               title="The AI agent can"
@@ -74,7 +74,7 @@ export function GuestVisit({
             label: "Yes, allow one pass",
             onClick: () =>
               answer.run("yes", async () => {
-                await booking.allow(grant!.grant_id, id, PASS);
+                await booking.allow(grant.grant_id, id, PASS);
                 reload();
               }),
           }}
@@ -88,8 +88,7 @@ export function GuestVisit({
           consent={data.consent}
           onShared={reload}
           onRefused={async () => {
-            await booking.wallet.refuse(data.consent!.request_id);
-            await booking.gateway.declineOperation(op.operation_ref);
+            await booking.refuse(data.consent!);
             reload();
           }}
         />
@@ -124,7 +123,8 @@ export function GuestVisit({
       );
     case "said-no":
       // Past the check, the pass desk has had their name and age.
-      return declinedLast.has(id) || op.state === "READY_FOR_EXECUTION" ? (
+      return declinedLast.has(op.operation_ref) ||
+        op.state === "READY_FOR_EXECUTION" ? (
         <Result
           icon="no"
           title="You said no"

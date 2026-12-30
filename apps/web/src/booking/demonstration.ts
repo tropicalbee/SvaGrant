@@ -89,8 +89,9 @@ export async function demonstrate(
   let ending: Promise<unknown> | undefined;
   // One it cannot end ends by itself after 15 minutes.
   const end = () => (ending ??= runner.endDemonstration(demo).catch(() => {}));
-  left.addEventListener("abort", end);
-  window.addEventListener("pagehide", end);
+  const stop = () => void end();
+  left.addEventListener("abort", stop);
+  window.addEventListener("pagehide", stop);
   try {
     here();
     const attempt = async (what: "extra_detail" | "go_on") => {
@@ -165,8 +166,8 @@ export async function demonstrate(
       steps: [...stepsOf(trace.calls, name), ...hospital],
     };
   } finally {
-    left.removeEventListener("abort", end);
-    window.removeEventListener("pagehide", end);
+    left.removeEventListener("abort", stop);
+    window.removeEventListener("pagehide", stop);
     await end();
   }
 }

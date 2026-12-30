@@ -13,25 +13,12 @@ import { canInvite, companion } from "@/booking/state";
 import { when } from "@/booking/words";
 import { openAsTara } from "@/route";
 
-import {
-  AskAgain,
-  Failed,
-  Links,
-  Note,
-  Question,
-  Result,
-} from "./parts";
+import { AskAgain, Failed, Links, Note, Question, Result } from "./parts";
 import { go, useAnswer, useTitle } from "./use";
 
 type Owner = Extract<VisitData, { owner: true }>;
 
-export function Companion({
-  data,
-  inline,
-}: {
-  data: Owner;
-  inline?: boolean;
-}) {
+export function Companion({ data, inline }: { data: Owner; inline?: boolean }) {
   const state = companion(data.workflow);
   const id = data.workflow.workflow_id;
   const answer = useAnswer();
@@ -73,14 +60,14 @@ export function Companion({
   }[state];
   const sent = state === "waiting" && link?.status === "APPROVED";
   const actions = sent ? (
-      <Actions
-        no={{ label: "Stop this link", href: `#/visits/${id}/stop-link` }}
-      />
-    ) : may && state === "said-no" ? (
-      <Actions {...again("Ask someone else")} />
-    ) : may && state === "link-ended" ? (
-      <Actions {...again("Make a new link")} />
-    ) : null;
+    <Actions
+      no={{ label: "Stop this link", href: `#/visits/${id}/stop-link` }}
+    />
+  ) : may && state === "said-no" ? (
+    <Actions {...again("Ask someone else")} />
+  ) : may && state === "link-ended" ? (
+    <Actions {...again("Make a new link")} />
+  ) : null;
 
   const block = (
     <div className="flex flex-col gap-3">
@@ -230,15 +217,15 @@ export function SendLink({
                   yes: { label: "Open it and be Tara", onClick: beTara },
                 }
               : shares
-              ? {
-                  no: copyAnswer,
-                  yes: {
-                    label: "Send the link",
-                    onClick: () =>
-                      void navigator.share({ url: link }).catch(() => {}),
-                  },
-                }
-              : { yes: copyAnswer })}
+                ? {
+                    no: copyAnswer,
+                    yes: {
+                      label: "Send the link",
+                      onClick: () =>
+                        void navigator.share({ url: link }).catch(() => {}),
+                    },
+                  }
+                : { yes: copyAnswer })}
           />
           <p role="status" className="sr-only">
             {copied ? "Copied" : ""}
@@ -249,7 +236,9 @@ export function SendLink({
             </strong>{" "}
             The link does not show it.
           </p>
-          <Note>Anyone who opens the link can use it. We show it only once.</Note>
+          <Note>
+            Anyone who opens the link can use it. We show it only once.
+          </Note>
           <Links
             items={[
               {

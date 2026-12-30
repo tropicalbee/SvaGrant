@@ -108,6 +108,10 @@ function sentence(item: Activity): string | null {
   }
 }
 
+// The gateway marks what "See what gets stopped" did, for the owner only.
+const noted = (item: Activity, text: string) =>
+  item.demonstration ? `${text} This was a demonstration.` : text;
+
 const sameDay = (a: string, now: number) =>
   new Date(a).toDateString() === new Date(now).toDateString();
 
@@ -121,7 +125,9 @@ export function entries(activity: Activity[]) {
     .sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at))
     .flatMap((item) => {
       const text = sentence(item);
-      return text ? [{ at: item.occurred_at, text, item }] : [];
+      return text
+        ? [{ at: item.occurred_at, text: noted(item, text), item }]
+        : [];
     });
 }
 
@@ -131,7 +137,8 @@ export function lastLine(activity: Activity[], now: number) {
   const at = `${sameDay(first.at, now) ? "Today" : day(first.at)} at ${clock(first.at)}`;
   if (first.item.event_type === "CONSENT_APPROVED") {
     const count = first.item.claim_categories.length;
-    return `${at} you shared ${count} ${count === 1 ? "detail" : "details"}.`;
+    const said = `${at} you shared ${count} ${count === 1 ? "detail" : "details"}.`;
+    return noted(first.item, said);
   }
   return `${at}: ${first.text}`;
 }

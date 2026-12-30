@@ -116,9 +116,7 @@ export function SignIn({
           <Lock aria-hidden="true" className="mt-0.5 size-6.5 shrink-0" />
           <div role="status">
             <h2 className="text-head font-medium">You were signed out</h2>
-            <p>
-              No one used this screen for 15 minutes. Sign in to go on.
-            </p>
+            <p>No one used this screen for 15 minutes. Sign in to go on.</p>
           </div>
         </Panel>
       )}

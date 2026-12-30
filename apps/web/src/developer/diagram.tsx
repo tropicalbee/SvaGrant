@@ -11,7 +11,8 @@ export const statusText = (call: RunCall) =>
   call.outcome ? `${call.status} ${call.outcome}` : String(call.status);
 
 function Arrow({ call, lanes }: { call: RunCall; lanes: Lane[] }) {
-  const centre = (lane: Lane) => ((lanes.indexOf(lane) + 0.5) * 100) / lanes.length;
+  const centre = (lane: Lane) =>
+    ((lanes.indexOf(lane) + 0.5) * 100) / lanes.length;
   const start = centre(call.from);
   const end = centre(call.to);
   const left = Math.min(start, end);
@@ -132,7 +133,10 @@ export function Diagram({
             const route = `${run.names[call.from]} to ${run.names[call.to]}`;
             const time = `+${call.seconds.toFixed(1)} s`;
             return (
-              <li key={call.id} className="border-b last:border-b-0 @[600px]:border-b-0">
+              <li
+                key={call.id}
+                className="border-b last:border-b-0 @[600px]:border-b-0"
+              >
                 <button
                   type="button"
                   data-call={call.id}

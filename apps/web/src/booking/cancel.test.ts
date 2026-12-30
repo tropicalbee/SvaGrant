@@ -10,6 +10,7 @@ function setup(owner = true) {
   const posted: string[] = [];
   const server = {
     op: "COMPLETED",
+    branch: "r",
     visit: "BOOKED",
     broken: false,
     cancelledAt: null as string | null,
@@ -22,7 +23,7 @@ function setup(owner = true) {
   const workflow = () => ({
     workflow_id: "w",
     ...(owner ? { subject_ref: "s" } : {}),
-    operations: [{ operation, state: server.op }],
+    operations: [{ operation, operation_ref: server.branch, state: server.op }],
   });
   const session = {
     epoch: () => 0,
@@ -42,6 +43,7 @@ function setup(owner = true) {
             {
               workflow_id: "w",
               operation,
+              operation_ref: server.branch,
               status: "CONSUMED",
               issued_at: "2030-01-01T09:00:00Z",
             },
@@ -142,6 +144,21 @@ test("a no older than the first page of her activity is still her no", async () 
   server.activity = [{ event_type: "DATA_SHARED", workflow_id: "x" }];
   server.older = [{ event_type: "CONSENT_REJECTED", workflow_id: "w" }];
   expect((await booking.visit("w")).screen).toBe("said-no");
+});
+
+test("after a second link, a cancel is not answered with her earlier no", async () => {
+  const { booking, server } = setup(false);
+  server.op = "CANCELLED";
+  server.madePass = false;
+  server.activity = [{ event_type: "OPERATION_DECLINED", workflow_id: "w" }];
+  expect((await booking.visit("w")).screen).toBe("said-no");
+  // She accepted a new link, and then the visit was cancelled.
+  server.branch = "r2";
+  server.activity = [
+    { event_type: "INVITATION_ACCEPTED", workflow_id: "w" },
+    ...server.activity,
+  ];
+  expect((await booking.visit("w")).screen).toBe("no-pass");
 });
 
 test("who never had a pass is not told that her pass ended", async () => {

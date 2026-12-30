@@ -34,12 +34,12 @@ const filters = [
 
 export function DeveloperView() {
   const [filter, setFilter] = useState<"all" | "refused">("all");
-  const [selected, setSelected] = useState(CALLS[0]!.id);
+  const [selected, setSelected] = useState(CALLS[0].id);
   const [copied, setCopied] = useState("");
   const beside = useWide();
 
   const calls = filter === "all" ? CALLS : refused;
-  const call = calls.find((item) => item.id === selected) ?? calls[0]!;
+  const call = calls.find((item) => item.id === selected) ?? calls[0];
 
   const copy = async () => {
     try {
@@ -109,7 +109,7 @@ export function DeveloperView() {
               onClick={() => {
                 setFilter(item.key);
                 if (!item.calls.some((entry) => entry.id === selected))
-                  setSelected(item.calls[0]!.id);
+                  setSelected(item.calls[0].id);
               }}
               className={`min-h-11 rounded-md border px-3 text-frame transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-ring ${
                 filter === item.key

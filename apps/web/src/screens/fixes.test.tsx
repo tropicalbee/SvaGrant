@@ -20,9 +20,8 @@ const { LinkEnded, SaidNo } = await import("./guest");
 const { backTo } = await import("./so-far");
 const { GuestVisit } = await import("./guest");
 const { rowOf } = await import("./visits");
-const { Failed, Loaded, passwordProblem, wrongPassword } = await import(
-  "./parts"
-);
+const { Failed, Loaded, passwordProblem, wrongPassword } =
+  await import("./parts");
 
 const GRANT_END = "2030-01-01T10:15:00Z";
 const WORKFLOW_END = "2030-01-02T10:00:00Z";
@@ -85,11 +84,7 @@ describe("a time the hospital would not book", () => {
     ],
   };
   const answer = { sending: undefined } as never;
-  const form = (
-    slot: string,
-    status: string,
-    reason?: string | null,
-  ) => {
+  const form = (slot: string, status: string, reason?: string | null) => {
     const given = data("form") as unknown as { visit: object };
     return renderToStaticMarkup(
       <Form
@@ -167,9 +162,7 @@ describe("a pass that was not made", () => {
     data("booked", {
       operations: [
         { operation: "book_appointment", state: "COMPLETED" },
-        ...(pass
-          ? [{ operation: "issue_attendant_pass", state: pass }]
-          : []),
+        ...(pass ? [{ operation: "issue_attendant_pass", state: pass }] : []),
       ],
       invitation: link
         ? { status: link, expires_at: "2030-01-01T09:00:00Z" }
@@ -338,17 +331,20 @@ describe("while the service has not answered", () => {
       <OwnerVisit data={data(screen)} part={part} reload={() => {}} />,
     );
 
-  test.each(["booking", "unsure"])("%s: nothing is offered to stop", (screen) => {
-    expect(shown(screen, "stop")).not.toContain("Nothing will be booked");
-    const agent = shown(screen, "agent");
-    expect(agent).toContain(
-      screen === "unsure"
-        ? "We don’t know yet if it has booked."
-        : "It is booking one visit.",
-    );
-    expect(agent).not.toContain("It has not booked anything yet");
-    expect(agent).not.toContain("Take it back");
-  });
+  test.each(["booking", "unsure"])(
+    "%s: nothing is offered to stop",
+    (screen) => {
+      expect(shown(screen, "stop")).not.toContain("Nothing will be booked");
+      const agent = shown(screen, "agent");
+      expect(agent).toContain(
+        screen === "unsure"
+          ? "We don’t know yet if it has booked."
+          : "It is booking one visit.",
+      );
+      expect(agent).not.toContain("It has not booked anything yet");
+      expect(agent).not.toContain("Take it back");
+    },
+  );
 
   test("before it is sent, the permission can still be taken back", () => {
     const agent = shown("confirm", "agent");
@@ -382,10 +378,7 @@ describe("what went wrong is what is said", () => {
 
   const failed = (code: string, service?: "demo-attendant") =>
     renderToStaticMarkup(
-      <Failed
-        answer={{ failed: code, reset: () => {} }}
-        service={service}
-      />,
+      <Failed answer={{ failed: code, reset: () => {} }} service={service} />,
     );
 
   test("details that may have arrived: nothing is claimed", () => {

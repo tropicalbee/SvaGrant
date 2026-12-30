@@ -20,7 +20,7 @@ function parts(value: string | number, timeZone?: string) {
 }
 
 const clockOf = (p: Record<string, string>) =>
-  `${p.hour}:${p.minute}\u00a0${p.dayPeriod!.toLowerCase()}`;
+  `${p.hour}:${p.minute}\u00a0${p.dayPeriod.toLowerCase()}`;
 
 /** "Thursday 31 December" */
 export const day = (slot: string) => {
@@ -33,7 +33,7 @@ export const slotLong = (slot: string) => `${day(slot)}, ${time(slot)}`;
 /** For a select below 380 px: "Thu 31 Dec, 10:00 am" */
 export const slotShort = (slot: string) => {
   const p = parts(slot, INDIA);
-  return `${p.weekday!.slice(0, 3)} ${p.day}\u00a0${p.month!.slice(0, 3)}, ${time(slot)}`;
+  return `${p.weekday.slice(0, 3)} ${p.day}\u00a0${p.month.slice(0, 3)}, ${time(slot)}`;
 };
 
 export const clock = (at: string | number) => clockOf(parts(at));

@@ -23,7 +23,7 @@ const footerLinks = [
   ...links,
   { href: "#/visits", label: "Visits" },
   screens[0],
-  { href: "#/desk", label: "Front desk" },
+  { href: "#/desk", label: "Hospital desk" },
   screens[1],
 ];
 
@@ -164,10 +164,7 @@ export function Footer() {
             An identity and consent gateway for AI agents.
           </p>
         </div>
-        <nav
-          aria-label="Footer"
-          className="flex flex-wrap gap-x-6 text-frame"
-        >
+        <nav aria-label="Footer" className="flex flex-wrap gap-x-6 text-frame">
           {footerLinks.map((l) => (
             <a
               key={l.href}

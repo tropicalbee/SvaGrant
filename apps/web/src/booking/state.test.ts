@@ -19,6 +19,7 @@ const op = (state: string, operation = "book_appointment"): Operation => ({
 const grant = (status: string, more: Partial<Grant> = {}): Grant => ({
   grant_id: "g",
   workflow_id: "w",
+  operation_ref: "r",
   service_id: "demo-hospital",
   operation: "book_appointment",
   purpose: "patient_registration",
@@ -50,16 +51,19 @@ describe("the screen comes from the server's state", () => {
     ["ACTIVE", "REVOKED", false, null, "stopped"],
     ["FAILED", "ACTIVE", true, "4B7E", "desk-no"],
     ["FAILED", "ACTIVE", true, null, "failed"],
-  ])("%s with permission %s, form sent %s, ticket %s: %s", (state, status, sent, ticket, screen) => {
-    expect(
-      visitScreen({
-        op: op(state),
-        grant: status ? grant(status) : undefined,
-        visit: sent ? visit : null,
-        deskTicket: ticket,
-      }),
-    ).toBe(screen);
-  });
+  ])(
+    "%s with permission %s, form sent %s, ticket %s: %s",
+    (state, status, sent, ticket, screen) => {
+      expect(
+        visitScreen({
+          op: op(state),
+          grant: status ? grant(status) : undefined,
+          visit: sent ? visit : null,
+          deskTicket: ticket,
+        }),
+      ).toBe(screen);
+    },
+  );
 
   test("the invited person's steps", () => {
     const at = (state: string, status?: string) =>
@@ -83,9 +87,14 @@ describe("the screen comes from the server's state", () => {
           issued_at: "2030-01-01T11:00:00Z",
         }),
         grant("PROPOSED", { grant_id: "work" }),
+        // Newer, but for the branch that was ended before this one.
+        grant("CANCELLED", {
+          grant_id: "old",
+          operation_ref: "gone",
+          issued_at: "2030-01-01T12:00:00Z",
+        }),
       ],
-      "w",
-      "book_appointment",
+      "r",
     );
     expect(found?.grant_id).toBe("work");
   });

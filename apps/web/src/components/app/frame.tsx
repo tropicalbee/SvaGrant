@@ -295,10 +295,7 @@ export function Frame({
         {children}
       </main>
       {/* The developer page is one screenful of its own. */}
-      <footer
-        hidden={current === "developer"}
-        className="border-t"
-      >
+      <footer hidden={current === "developer"} className="border-t">
         <div className="wrap flex flex-wrap justify-between gap-x-8 gap-y-4 py-8 text-frame">
           <div>
             <Brand name={name} href={home} />

@@ -31,12 +31,7 @@ export function Hero() {
 
         {/* No bottom padding: the drawing is cropped on the section border. */}
         <div className="relative flex items-end justify-end sm:justify-center lg:justify-end">
-          <DotPattern
-            width={16}
-            height={16}
-            cr={0.8}
-            className="text-border"
-          />
+          <DotPattern width={16} height={16} cr={0.8} className="text-border" />
           <div className="relative aspect-[1000/1218] h-[300px] lg:h-[380px]">
             <img
               src={meera}
@@ -50,7 +45,7 @@ export function Hero() {
             <div className="absolute bottom-0 left-[-42px] flex h-[84px] w-[248px] flex-col justify-center rounded-t-lg border border-b-0 bg-card px-3 text-frame lg:left-[-96px] lg:h-[108px]">
               <p className="flex items-center gap-2 font-medium">
                 <AgentMark size={20} />
-                demo-agent
+                AI agent
               </p>
               <p>Wants to book one hospital visit</p>
               <p className="text-muted-foreground">Waiting for Meera</p>

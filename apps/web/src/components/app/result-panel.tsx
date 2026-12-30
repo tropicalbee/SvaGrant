@@ -1,6 +1,6 @@
 import { CircleAlert, CircleCheck, CircleX } from "lucide-react";
 
-import { column, Panel } from "@/components/app/page";
+import { column, Facts, Panel } from "@/components/app/page";
 
 const icons = { ok: CircleCheck, no: CircleX, warn: CircleAlert };
 
@@ -30,6 +30,7 @@ export function ResultPanel({
   title,
   text,
   note,
+  facts,
   status,
   children,
 }: {
@@ -38,6 +39,8 @@ export function ResultPanel({
   text: React.ReactNode;
   note?: React.ReactNode;
   status?: boolean;
+  /** Rows under the words, as on the page of what it is about. */
+  facts?: React.ComponentProps<typeof Facts>["items"];
   /** The buttons. */
   children?: React.ReactNode;
 }) {
@@ -53,6 +56,11 @@ export function ResultPanel({
           <p className="mt-3 text-head leading-normal">{text}</p>
           {note && <p className="mt-2 text-muted-foreground">{note}</p>}
         </div>
+        {facts && (
+          <div className="-mx-4 mt-4 border-y min-[760px]:-mx-6">
+            <Facts items={facts} />
+          </div>
+        )}
         {children && <div className="mt-6">{children}</div>}
       </Panel>
     </div>

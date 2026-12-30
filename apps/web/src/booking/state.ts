@@ -183,16 +183,11 @@ export function companion(workflow: Workflow): Companion {
 }
 
 /** The newest permission to work on this branch, never a booking approval. */
-export function delegation(
-  grants: Grant[],
-  workflow: string,
-  operation: string,
-) {
+export function delegation(grants: Grant[], branch: string) {
   return grants
     .filter(
       (grant) =>
-        grant.workflow_id === workflow &&
-        grant.operation === operation &&
+        grant.operation_ref === branch &&
         grant.grant_type !== "OPERATION_AUTHORIZATION",
     )
     .sort((a, b) => Date.parse(b.issued_at) - Date.parse(a.issued_at))[0];

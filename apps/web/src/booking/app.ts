@@ -46,7 +46,7 @@ export function createBooking(
   const finished = new Map<string, KnownVisit>();
   const looked = new Map<string, number>();
   const departments = new Map<string, string>();
-  // Whether she said no, for a cancelled branch: that no longer changes.
+  // Whether she said no, by cancelled branch: that no longer changes.
   const refusals = new Map<string, boolean>();
   // Workflows whose last booking read said that no answer came.
   const unanswered = new Set<string>();
@@ -143,21 +143,25 @@ export function createBooking(
     return unanswered.has(workflow);
   }
 
-  // Her no can be older than the first page of her activity.
-  async function saidNo(workflow: string) {
-    let said = refusals.get(workflow);
-    if (said !== undefined) return said;
+  // Her no can be older than the first page of her activity. Newest first, it
+  // counts only if it came after she last accepted a link.
+  async function saidNo(workflow: string, branch: string) {
+    const known = refusals.get(branch);
+    if (known !== undefined) return known;
+    let found: string | undefined;
     let cursor: string | null | undefined;
     do {
       const page = await gateway.activityPage(cursor ?? undefined);
-      said = page.items.some(
+      found = page.items.find(
         (item) =>
-          item.workflow_id === workflow && REFUSALS.includes(item.event_type),
-      );
+          item.workflow_id === workflow &&
+          [...REFUSALS, "INVITATION_ACCEPTED"].includes(item.event_type),
+      )?.event_type;
       cursor = page.next;
-    } while (!said && cursor);
-    refusals.set(workflow, said!);
-    return said!;
+    } while (!found && cursor);
+    const said = REFUSALS.includes(found ?? "");
+    refusals.set(branch, said);
+    return said;
   }
 
   async function read(
@@ -169,7 +173,7 @@ export function createBooking(
     const operation = owner ? BOOK : PASS;
     const op = workflow.operations.find((o) => o.operation === operation);
     if (!op) return null;
-    const grant = delegation(grants, workflow.workflow_id, operation);
+    const grant = delegation(grants, op.operation_ref);
     const waiting =
       op.state === "EXECUTING" &&
       (await noAnswer(workflow.workflow_id, operation, bookings));
@@ -185,7 +189,8 @@ export function createBooking(
       // Cancelled with a pass made, or without her own no: the visit is gone.
       if (op.state === "CANCELLED") {
         if (await hers()) screen = "pass-ended";
-        else if (!(await saidNo(workflow.workflow_id))) screen = "no-pass";
+        else if (!(await saidNo(workflow.workflow_id, op.operation_ref)))
+          screen = "no-pass";
       }
       const made = screen === "pass" ? await hers() : undefined;
       return {
@@ -222,21 +227,34 @@ export function createBooking(
     );
   }
 
+  // Only the gateway's list tells whether approved details have arrived.
+  type Found = NonNullable<Awaited<ReturnType<typeof read>>>;
+  const mayBeUnsent = (found: Found) =>
+    found.screen === "working" && found.op.state === "AWAITING_VERIFICATION";
+
+  // Approved and not arrived: the person is asked again, not left waiting.
+  function askAgain(found: Found, consent?: Consent) {
+    if (mayBeUnsent(found) && consent?.status === "APPROVED")
+      found.screen = found.owner ? "who" : "share";
+  }
+
   async function visit(id: string) {
     const workflow = await gateway.workflow(id);
     const grants = await gateway.grants();
     const found = await read(workflow, grants);
     if (!found) throw new LiveError("NOT_FOUND");
-    // Details that did not arrive are asked for again, not waited for.
-    if (found.screen === "working" && wallet.unsent(id))
-      found.screen = found.owner ? "who" : "share";
+    const sent = mayBeUnsent(found);
+    let consent =
+      sent || found.screen === "who" || found.screen === "share"
+        ? await consentFor(id)
+        : undefined;
+    if (sent) {
+      askAgain(found, consent);
+      if (found.screen === "working") consent = undefined;
+    }
     // Not awaited: the screen shows while the run is asked for.
     if (AGENTS_TURN.includes(found.screen))
       void ensureRun(found).catch(() => {});
-    const consent =
-      found.screen === "who" || found.screen === "share"
-        ? await consentFor(id)
-        : undefined;
     const stopped = consent ? await wallet.sharingStopped() : false;
     // A new visit is offered only when no other one is open.
     const another = found.screen === "expired" && (await otherOpen(id, grants));
@@ -249,7 +267,7 @@ export function createBooking(
         return false;
       const op = workflow.operations.find((o) => o.operation === BOOK);
       if (!op) return false;
-      const grant = delegation(grants, workflow.workflow_id, BOOK);
+      const grant = delegation(grants, op.operation_ref);
       const deskTicket = workflow.desk_ticket;
       return !ended(visitScreen({ op, grant, visit: null, deskTicket }));
     });
@@ -265,17 +283,25 @@ export function createBooking(
       const found = await read(workflow, grants, bookings);
       if (found) visits.push(found);
     }
-    const waiting = visits.some((item) => item.owner && item.screen === "who")
+    const waiting = visits.some(
+      (item) => (item.owner && item.screen === "who") || mayBeUnsent(item),
+    )
       ? await wallet.pending()
       : [];
+    for (const item of visits)
+      askAgain(
+        item,
+        waiting.find(
+          (consent) => consent.workflow_id === item.workflow.workflow_id,
+        ),
+      );
     const active = grants.find(
       (grant) =>
         grant.grant_type !== "OPERATION_AUTHORIZATION" &&
         grant.status === "ACTIVE" &&
         visits.some(
           (item) =>
-            item.workflow.workflow_id === grant.workflow_id &&
-            item.op.operation === grant.operation &&
+            item.op.operation_ref === grant.operation_ref &&
             !["COMPLETED", "CANCELLED", "EXPIRED", "FAILED"].includes(
               item.op.state,
             ),
@@ -296,11 +322,12 @@ export function createBooking(
     owner: boolean;
     screen: string;
     workflow: Workflow;
+    op: { operation_ref: string };
   }): Promise<void> {
     kept();
     const workflow = found.workflow.workflow_id;
-    // A new step asks at once.
-    const step = `${workflow} ${found.screen}`;
+    // A new step asks at once, and so does a new branch.
+    const step = `${found.op.operation_ref} ${found.screen}`;
     const last = looked.get(step);
     if (last !== undefined && session.now() - last < RUN_AGAIN_MS) return;
     looked.set(step, session.now());
@@ -366,6 +393,30 @@ export function createBooking(
       await runner.stop(run).catch(() => undefined);
   }
 
+  // No to a request: nothing is sent, and what needed it ends. Gives back
+  // whether an earlier try may have gone out.
+  async function refuse(consent: Consent) {
+    const early = await wallet.refuse(consent.request_id);
+    const hospital = consent.service_id === "demo-hospital";
+    const open = async () =>
+      (await gateway.workflow(consent.workflow_id)).operations.find(
+        (item) =>
+          item.operation === (hospital ? BOOK : PASS) &&
+          !["CANCELLED", "EXPIRED", "FAILED"].includes(item.state),
+      );
+    try {
+      if (hospital) await stopVisit(consent.workflow_id);
+      else {
+        const op = await open();
+        if (op) await gateway.declineOperation(op.operation_ref);
+      }
+    } catch (error) {
+      // Refused as already ended is no failure, unless something is open.
+      if (codeOf(error) !== "CONFLICT" || (await open())) throw error;
+    }
+    return early || consent.status === "APPROVED";
+  }
+
   async function cancelVisit(workflow: string) {
     try {
       await gateway.cancelVisit(workflow);
@@ -406,6 +457,7 @@ export function createBooking(
     consentFor,
     book,
     stopVisit,
+    refuse,
     cancelVisit,
     allow,
     form,

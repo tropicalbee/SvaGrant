@@ -38,7 +38,8 @@ export function Faq() {
         <div>
           <h2 className="section-title">What Tara asked her mother first</h2>
           <p className="mt-4 max-w-[44ch] text-muted-foreground">
-            Six fair questions before anyone lets an AI agent near their identity.
+            Six fair questions before anyone lets an AI agent near their
+            identity.
           </p>
         </div>
 

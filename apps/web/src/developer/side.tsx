@@ -17,13 +17,7 @@ import {
 import { cn } from "@/lib/utils";
 
 export type View =
-  | "calls"
-  | "refused"
-  | "receipt"
-  | "audit"
-  | "policy"
-  | "tools"
-  | "results";
+  "calls" | "refused" | "receipt" | "audit" | "policy" | "tools" | "results";
 
 const VIEWS: Record<View, [string, typeof Play]> = {
   calls: ["Calls", ArrowLeftRight],
@@ -84,9 +78,7 @@ export function Side({
         >
           <Icon aria-hidden="true" className="size-4.5 shrink-0" />
           {open && <span className="min-w-0 flex-1">{name}</span>}
-          {open && (
-            <span className="text-muted-foreground">{counts[key]}</span>
-          )}
+          {open && <span className="text-muted-foreground">{counts[key]}</span>}
         </button>
       </li>
     );

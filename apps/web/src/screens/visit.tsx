@@ -185,7 +185,8 @@ export function OwnerVisit({
               <Note>The AI agent can’t see them.</Note>
               <Links
                 items={[
-                  ...(data.consent
+                  // Once approved, the gateway takes no other way.
+                  ...(data.consent && data.consent.status !== "APPROVED"
                     ? [
                         {
                           label: "No digital ID? Go to the hospital desk",
@@ -377,7 +378,7 @@ function Permission({ data, answer, reload }: Props) {
   return (
     <Question
       title="May the AI agent book one visit for you?"
-      lead={`Step 1 of 4. You have until ${when(data.grant!.expires_at, session.now())}, and you can always ask again.`}
+      lead={`Step 1 of 4. You have until ${when(data.grant.expires_at, session.now())}, and you can always ask again.`}
       top={
         <Gets
           title="The AI agent can"
@@ -399,7 +400,7 @@ function Permission({ data, answer, reload }: Props) {
         label: "Yes, allow one visit",
         onClick: () =>
           answer.run("yes", async () => {
-            await booking.allow(data.grant!.grant_id, id, BOOK);
+            await booking.allow(data.grant.grant_id, id, BOOK);
             reload();
           }),
       }}
@@ -698,6 +699,18 @@ function Confirm({ data, answer, reload }: Props) {
   );
 }
 
+// Where to go, on the confirmation and on the visit's page.
+const contact = [
+  {
+    label: "Where",
+    value: <MadeUp what="address">{HOSPITAL_ADDRESS}</MadeUp>,
+  },
+  {
+    label: "Phone",
+    value: <MadeUp what="number">{HOSPITAL_PHONE}</MadeUp>,
+  },
+];
+
 function Booked({ data, mayCancel }: { data: Owner; mayCancel: boolean }) {
   const id = data.workflow.workflow_id;
   const visit = data.visit;
@@ -725,6 +738,7 @@ function Booked({ data, mayCancel }: { data: Owner; mayCancel: boolean }) {
         icon="ok"
         title="Your visit is booked"
         text={`${name} at Demo Hospital, ${day(visit.slot)} at ${time(visit.slot)}.`}
+        facts={contact}
         note={
           <>
             {arrive} {mayCancel && change}
@@ -764,14 +778,7 @@ function Booked({ data, mayCancel }: { data: Owner; mayCancel: boolean }) {
                   { label: "Time", value: time(visit.slot) },
                 ]
               : []),
-            {
-              label: "Where",
-              value: <MadeUp what="address">{HOSPITAL_ADDRESS}</MadeUp>,
-            },
-            {
-              label: "Phone",
-              value: <MadeUp what="number">{HOSPITAL_PHONE}</MadeUp>,
-            },
+            ...contact,
           ]}
         />
         <PanelBody className="flex flex-col gap-4 border-t">
@@ -966,7 +973,7 @@ function TakeBack({ data, answer, reload }: Props) {
         label: "Yes, take it back",
         onClick: () =>
           answer.run("yes", async () => {
-            await booking.gateway.revokeGrant(data.grant!.grant_id);
+            await booking.gateway.revokeGrant(data.grant.grant_id);
             reload();
             // Ends on the screen that says nothing was booked.
             go(`#/visits/${id}`);

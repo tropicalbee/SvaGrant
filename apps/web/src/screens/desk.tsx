@@ -455,7 +455,9 @@ function NextVisit({ visit }: { visit: Visit }) {
   useEffect(() => {
     let gone = false;
     desk.get(`/staff/visits/${visit.visit_id}`).then(
-      (found) => gone || setBorn(String(found.date_of_birth ?? "")),
+      (found) =>
+        gone ||
+        setBorn(String((found.date_of_birth as string | undefined) ?? "")),
       () => {},
     );
     return () => {
@@ -732,7 +734,9 @@ function OneVisit({ id }: { id: string }) {
     setAsking(true);
     try {
       const answer = await desk.get(`/staff/visits/${data.visit_id}/reason`);
-      setReason(String(answer.reason ?? "") || "None given");
+      setReason(
+        String((answer.reason as string | undefined) ?? "") || "None given",
+      );
     } catch {
       setReason("Did not load. Press again later.");
     }

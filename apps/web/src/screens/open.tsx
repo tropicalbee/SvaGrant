@@ -7,12 +7,7 @@ import meera from "@/assets/meera-face.webp";
 import { codeOf } from "@/live/http";
 import { cn } from "@/lib/utils";
 
-import {
-  CopyEnded,
-  Password,
-  passwordProblem,
-  Question,
-} from "./parts";
+import { CopyEnded, Password, passwordProblem, Question } from "./parts";
 
 export function OpenWallet({
   only,
@@ -65,7 +60,11 @@ export function OpenWallet({
         className="size-5 accent-foreground"
       />
       {id === "meera" ? (
-        <img src={meera} alt="" className="size-10 rounded-full border bg-photo" />
+        <img
+          src={meera}
+          alt=""
+          className="size-10 rounded-full border bg-photo"
+        />
       ) : (
         <span
           aria-hidden="true"

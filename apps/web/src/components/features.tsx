@@ -140,7 +140,7 @@ export function Features() {
 
           <Cell
             title="Bring family along"
-            text="Meera can invite Tara as her attendant. Tara approves her own details herself."
+            text="Meera can ask Tara to come with her. Tara approves her own details herself."
             className="md:order-4 md:col-span-2 lg:col-start-1 lg:row-start-3"
           >
             <Piece

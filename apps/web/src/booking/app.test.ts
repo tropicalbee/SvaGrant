@@ -19,7 +19,11 @@ function setup() {
           workflow_id: "w",
           subject_ref: "s",
           operations: [
-            { operation: "book_appointment", state: "READY_FOR_EXECUTION" },
+            {
+              operation: "book_appointment",
+              operation_ref: "r",
+              state: "READY_FOR_EXECUTION",
+            },
           ],
         };
       if (path.includes("/delegations"))
@@ -28,6 +32,7 @@ function setup() {
             {
               workflow_id: "w",
               operation: "book_appointment",
+              operation_ref: "r",
               status: "ACTIVE",
               issued_at: "2030-01-01T10:00:00Z",
             },
@@ -86,6 +91,72 @@ test("the form shows and no agent run is asked for", async () => {
   expect(posted).toEqual(["/api/v1/citizen/workflows/w/intent-input"]);
 });
 
+test.each([
+  [true, "APPROVED", "who"],
+  [false, "APPROVED", "share"],
+  // Arrived: the request is no longer listed.
+  [true, undefined, "working"],
+  // Still listed as not answered: nothing was approved.
+  [true, "PENDING", "working"],
+])(
+  "approved details that did not arrive are asked for again (owner %s, %s)",
+  async (owner, status, screen) => {
+    const posted: string[] = [];
+    const operation = owner ? "book_appointment" : "issue_attendant_pass";
+    const session = {
+      epoch: () => 0,
+      now: () => 0,
+      gateway: async (path: string, body?: object) => {
+        if (body) posted.push(path);
+        if (path.endsWith("/workflows/w"))
+          return {
+            workflow_id: "w",
+            ...(owner ? { subject_ref: "s" } : {}),
+            operations: [
+              { operation, operation_ref: "r", state: "AWAITING_VERIFICATION" },
+            ],
+          };
+        if (path.includes("/delegations"))
+          return {
+            items: [
+              {
+                workflow_id: "w",
+                operation,
+                operation_ref: "r",
+                status: "ACTIVE",
+                issued_at: "2030-01-01T10:00:00Z",
+              },
+            ],
+          };
+        return { input_token: "t", ticket: "k" };
+      },
+      wallet: async () => ({
+        items: status ? [{ workflow_id: "w", status }] : [],
+      }),
+      asPerson: async () => false,
+      withToken: async (_service: string, path: string) =>
+        path === "/visits/current"
+          ? { department: "c", slot: "s", status: "ASKED" }
+          : { slots: [], departments: [] },
+    } as unknown as Session;
+    const booking = createBooking(
+      session,
+      async () => {},
+      async () => {},
+    );
+    const found = await booking.visit("w");
+    expect(found.screen).toBe(screen);
+    expect(found.consent?.status).toBe(
+      screen === "working" ? undefined : status,
+    );
+    await new Promise((done) => setTimeout(done, 0));
+    // The agent is not asked while the next step is the person's.
+    expect(posted.includes("/api/v1/citizen/run-tickets")).toBe(
+      screen === "working",
+    );
+  },
+);
+
 test("a run already going is not taken to a finished visit", async () => {
   const session = {
     epoch: () => 0,
@@ -131,7 +202,7 @@ function sent(owner = true) {
   const workflows = ["w", "x"].map((id) => ({
     workflow_id: id,
     ...(owner ? { subject_ref: "s" } : {}),
-    operations: [{ operation, state: "EXECUTING" }],
+    operations: [{ operation, operation_ref: id, state: "EXECUTING" }],
   }));
   const session = {
     epoch: () => 0,
@@ -159,6 +230,7 @@ function sent(owner = true) {
           items: workflows.map(({ workflow_id }) => ({
             workflow_id,
             operation,
+            operation_ref: workflow_id,
             status: "ACTIVE",
             issued_at: "2030-01-01T08:00:00Z",
           })),
@@ -225,6 +297,7 @@ test.each([
     operations: [
       {
         operation: "book_appointment",
+        operation_ref: id,
         state: id === "w" ? "EXPIRED" : "AWAITING_CONSENT",
       },
     ],
@@ -236,7 +309,7 @@ test.each([
       if (path.includes("/workflows?")) return { items: workflows };
       if (path.endsWith("/workflows/w")) return workflows[0];
       return {
-        items: [{ workflow_id: "x", operation: "book_appointment", status }],
+        items: [{ workflow_id: "x", operation_ref: "x", status }],
       };
     },
   } as unknown as Session;
@@ -287,4 +360,168 @@ test("a pass carries the day its booking was made", async () => {
     passCode: "7K2M",
     passAt: "2029-12-29T10:00:00Z",
   });
+});
+
+test.each([
+  ["APPROVED", "who", "share"],
+  ["PENDING", "working", "working"],
+])(
+  "the list asks again for approved details that did not arrive (%s)",
+  async (status, mine, theirs) => {
+    let reads = 0;
+    const workflows = [
+      ["a", "book_appointment"],
+      ["b", "book_appointment"],
+      ["c", "issue_attendant_pass"],
+    ].map(([workflow_id, operation]) => ({
+      workflow_id,
+      ...(operation === "book_appointment" ? { subject_ref: "s" } : {}),
+      operations: [
+        {
+          operation,
+          operation_ref: workflow_id,
+          state: "AWAITING_VERIFICATION",
+        },
+      ],
+    }));
+    const session = {
+      epoch: () => 0,
+      now: () => 0,
+      gateway: async (path: string) => {
+        if (path.includes("/workflows?")) return { items: workflows };
+        if (path.includes("/delegations"))
+          return {
+            items: workflows.map(({ workflow_id, operations }) => ({
+              workflow_id,
+              operation: operations[0].operation,
+              operation_ref: workflow_id,
+              status: "ACTIVE",
+              issued_at: "2030-01-01T10:00:00Z",
+            })),
+          };
+        return { input_token: "t" };
+      },
+      wallet: async () => {
+        reads += 1;
+        return {
+          items: workflows.map(({ workflow_id }) => ({ workflow_id, status })),
+        };
+      },
+      withToken: async (_service: string, path: string) =>
+        path === "/visits/current"
+          ? { department: "c", slot: "s", status: "ASKED" }
+          : { slots: [], departments: [] },
+    } as unknown as Session;
+    const booking = createBooking(
+      session,
+      async () => {},
+      async () => {},
+    );
+    const found = await booking.home();
+    expect(found.visits.map((item) => item.screen)).toEqual([
+      mine,
+      mine,
+      theirs,
+    ]);
+    expect(reads).toBe(1);
+  },
+);
+
+test.each([
+  // Ended meanwhile: the no stands, with nothing left to end.
+  ["demo-hospital", "CANCELLED", "ok"],
+  ["demo-hospital", "AWAITING_CONSENT", "CONFLICT"],
+  ["demo-attendant", "CANCELLED", "ok"],
+  ["demo-attendant", "AWAITING_CONSENT", "CONFLICT"],
+])("no to %s when the branch is %s: %s", async (service_id, state, result) => {
+  const operation =
+    service_id === "demo-hospital"
+      ? "book_appointment"
+      : "issue_attendant_pass";
+  const session = {
+    epoch: () => 0,
+    now: () => 0,
+    wallet: async () => ({}),
+    gateway: async (_path: string, body?: object) => {
+      if (body) throw new LiveError("CONFLICT");
+      return {
+        workflow_id: "w",
+        operations: [{ operation, operation_ref: "op", state }],
+      };
+    },
+  } as unknown as Session;
+  const said = createBooking(session).refuse({
+    request_id: "c",
+    workflow_id: "w",
+    service_id,
+  } as never);
+  if (result === "ok") await expect(said).resolves.toBe(false);
+  else await expect(said).rejects.toThrow(result);
+});
+
+// She said no to the first link and accepted a second: the gateway lists the
+// live branch first, and each grant names its own branch.
+function asked() {
+  let runs = 0;
+  const server = {
+    branch: "new",
+    grants: [] as { operation_ref: string; status: string }[],
+  };
+  const operation = "issue_attendant_pass";
+  const session = {
+    epoch: () => 0,
+    now: () => 0,
+    gateway: async (path: string) => {
+      if (path.endsWith("/run-tickets")) runs += 1;
+      if (path.endsWith("/workflows/w"))
+        return {
+          workflow_id: "w",
+          operations: [
+            { operation, operation_ref: server.branch, state: "ACTIVE" },
+            { operation, operation_ref: "old", state: "CANCELLED" },
+          ],
+        };
+      if (path.includes("/delegations"))
+        return {
+          items: [
+            { operation_ref: "old", status: "CANCELLED" },
+            ...server.grants,
+          ].map((grant) => ({
+            ...grant,
+            workflow_id: "w",
+            operation,
+            issued_at: "2030-01-01T10:00:00Z",
+          })),
+        };
+      return { ticket: "k" };
+    },
+    withToken: async () => ({ run_id: "r", run_token: "t" }),
+  } as unknown as Session;
+  const booking = createBooking(
+    session,
+    async () => {},
+    async () => {},
+  );
+  const screen = async () => {
+    const found = await booking.visit("w");
+    await new Promise((done) => setTimeout(done, 0));
+    return found.screen;
+  };
+  return { server, screen, runs: () => runs };
+}
+
+test("a new branch is not judged by the refused one's grant", async () => {
+  const { server, screen, runs } = asked();
+  expect(await screen()).toBe("working");
+  expect(runs()).toBe(1);
+  server.grants = [{ operation_ref: "new", status: "PROPOSED" }];
+  expect(await screen()).toBe("permission");
+});
+
+test("another new branch is asked for at once", async () => {
+  const { server, screen, runs } = asked();
+  await screen();
+  server.branch = "newer";
+  await screen();
+  expect(runs()).toBe(2);
 });

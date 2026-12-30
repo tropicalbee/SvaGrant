@@ -63,7 +63,7 @@ export function How() {
           Try it yourself
         </h3>
         <p className="mt-1 text-muted-foreground">
-          You get your own private copy. Everyone in it is made up.
+          You get your own practice copy. Everyone in it is made up.
         </p>
         <ul className="mt-4 grid grid-cols-[minmax(0,1fr)] divide-y overflow-hidden rounded-xl border bg-card lg:grid-cols-3 lg:divide-x lg:divide-y-0">
           {doors.map(([href, title, text]) => (

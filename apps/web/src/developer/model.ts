@@ -53,8 +53,7 @@ export const TOOLS: Record<string, string> = {
   get_alternative_methods: "List supported alternative verification methods.",
   create_workflow: "Create a proposed workflow for the configured citizen.",
   request_delegation: "Create a delegation request for the citizen to decide.",
-  request_identity_verification:
-    "Request policy-bound identity verification.",
+  request_identity_verification: "Request policy-bound identity verification.",
   get_workflow_status: "Read the restricted state of an accessible workflow.",
   get_pending_actions: "List the workflow's required human action.",
   execute_authorized_operation: "Execute a citizen-authorized operation.",
@@ -62,7 +61,8 @@ export const TOOLS: Record<string, string> = {
   cancel_pending_workflow: "Cancel pending activity in the caller's workflow.",
   get_private_input_link: "Read the reviewed public service input form URL.",
   request_operation_authorization: "Request citizen operation approval.",
-  reconcile_pending_operation: "Ask the service how an unanswered booking ended.",
+  reconcile_pending_operation:
+    "Ask the service how an unanswered booking ended.",
 };
 /** The name a call has here, where the tool has another. */
 export const TOOL_OF: Record<string, string> = {
@@ -76,7 +76,8 @@ export const TOOL_OF: Record<string, string> = {
 };
 
 const FIXES: Record<string, string> = {
-  VALIDATION_ERROR: "Send only the fields this route takes, with allowed values.",
+  VALIDATION_ERROR:
+    "Send only the fields this route takes, with allowed values.",
   REAUTH_REQUIRED: "The person signs in again, then call again.",
   UNAUTHENTICATED: "Sign in again and use the new token.",
   FORBIDDEN: "Call with the caller this route is for.",
@@ -85,7 +86,8 @@ const FIXES: Record<string, string> = {
   CONSENT_REQUIRED: "Wait until the details have been shared and checked.",
   CONSENT_REJECTED: "The person said no. Do not ask again.",
   CONSENT_EXPIRED: "Ask for consent again.",
-  GRANT_REQUIRED: "Wait until the person has approved this step, then call again.",
+  GRANT_REQUIRED:
+    "Wait until the person has approved this step, then call again.",
   GRANT_REVOKED: "The person took the permission back. Stop.",
   GRANT_CONSUMED:
     "Don’t call again. The one execution was used. A new one needs a new approval.",
@@ -201,8 +203,7 @@ export async function sampleRun(now: number): Promise<Run> {
     ...call,
     refused: Boolean(call.refused),
     fix: SAMPLE_FIXES[call.id] ?? fixFor(Boolean(call.refused), call.outcome),
-    mcp:
-      call.from === "agent" ? (TOOL_OF[call.name] ?? call.name) : undefined,
+    mcp: call.from === "agent" ? (TOOL_OF[call.name] ?? call.name) : undefined,
     policy: HOSPITAL,
     lines: call.lines ?? [],
   }));
@@ -231,7 +232,11 @@ const STATE_WORDS: Record<string, string> = {
   EXPIRED: "Time ran out",
   FAILED: "Not booked",
 };
-export const stateWord = (state: string) => STATE_WORDS[state] ?? "Not finished";
+// The state is the same whether the visit was booked first.
+export const stateWord = (state: string, wasBooked = false) =>
+  state === "CANCELLED" && wasBooked
+    ? "Cancelled"
+    : (STATE_WORDS[state] ?? "Not finished");
 
 export function liveRun(
   trace: Trace,
@@ -274,7 +279,10 @@ export function liveRun(
   return {
     sample: false,
     title: `Book a visit, ${startedAt(createdAt, now)}`,
-    lead: `${stateWord(trace.state)}. ${counted(calls, trace.truncated)}`,
+    lead: `${stateWord(
+      trace.state,
+      trace.audit.some((row) => row.event_type === "VISIT_CANCELLED"),
+    )}. ${counted(calls, trace.truncated)}`,
     truncated: trace.truncated,
     started: createdAt,
     lanes: ORDER.filter((lane) => used.has(lane)),
@@ -315,9 +323,10 @@ export const changeRow = (rows: ChainedRow[], at: number): ChainedRow[] =>
     i === Math.min(at, rows.length) - 1
       ? {
           ...row,
-          event_type: (row.event_type === "OPERATION_DECLINED"
-            ? "OPERATION_AUTHORIZED"
-            : "OPERATION_DECLINED") as ChainedRow["event_type"],
+          event_type:
+            row.event_type === "OPERATION_DECLINED"
+              ? "OPERATION_AUTHORIZED"
+              : "OPERATION_DECLINED",
         }
       : row,
   );

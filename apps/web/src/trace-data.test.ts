@@ -34,7 +34,7 @@ describe("trace data", () => {
 
   test("a changed row is found by its hash", async () => {
     const chain = await buildChain(AUDIT_ROWS);
-    const row = chain[3]!;
+    const row = chain[3];
     chain[3] = { ...row, agent_ref: "someone-else" };
     expect(await verifyChain(chain)).toEqual({
       ok: false,
@@ -50,7 +50,7 @@ describe("trace data", () => {
     );
     const statuses = new Map(
       [...source.matchAll(/"([A-Z_]+)": \((\d{3}),/g)].map(
-        ([, code, status]) => [code!, Number(status)],
+        ([, code, status]) => [code, Number(status)],
       ),
     );
     const refused = CALLS.filter((call) => call.refused);

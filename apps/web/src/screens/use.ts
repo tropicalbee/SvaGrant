@@ -52,7 +52,7 @@ export function useLoad<T>(load: () => Promise<T>, key: string, every = 5000) {
           }));
         if (code === "GUEST_ENDED" || code === "SIGNED_OUT") return;
       }
-      timer = setTimeout(next, wait);
+      timer = setTimeout(() => void next(), wait);
     };
     void next();
     return () => {

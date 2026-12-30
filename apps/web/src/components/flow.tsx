@@ -16,7 +16,7 @@ const nodes: Record<
   Place,
   { x: number; y: number; name: string; detail: string }
 > = {
-  agent: { x: 4, y: 24, name: "AI agent", detail: "demo-agent" },
+  agent: { x: 4, y: 24, name: "AI agent", detail: "books visits" },
   gateway: { x: 212, y: 24, name: "SvaGrant", detail: "policy 1.0.0" },
   meera: { x: 4, y: 300, name: "Meera", detail: "her wallet" },
   hospital: { x: 212, y: 300, name: "Hospital", detail: "verifier" },
@@ -116,7 +116,7 @@ export function FlowMap({ link, run }: { link: Link | null; run: number }) {
         const [x2, y2] = active && !forward ? line.from : line.to;
         const angle = (Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI;
         const [lx, ly, anchor] = line.label;
-        const drawKey = active ? `${run}-${a}-${link!.to}-${link!.label}` : "";
+        const drawKey = active ? `${run}-${a}-${link.to}-${link.label}` : "";
         return (
           <g key={`${a}-${b}`} fill="none" strokeLinecap="round">
             <path
@@ -157,7 +157,7 @@ export function FlowMap({ link, run }: { link: Link | null; run: number }) {
                   : "fill-muted-foreground",
               )}
             >
-              {active ? link!.label : line.rest}
+              {active ? link.label : line.rest}
             </text>
           </g>
         );

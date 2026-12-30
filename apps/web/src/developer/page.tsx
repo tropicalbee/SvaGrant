@@ -53,17 +53,25 @@ async function sample(): Promise<Loaded> {
   };
 }
 
-async function load(id?: string): Promise<Loaded> {
+export async function load(id?: string): Promise<Loaded> {
   const person = session.who();
   if (!person || session.expired()) return sample();
   try {
     const own = (await booking.gateway.workflows()).filter(
       (item) => item.subject_ref !== undefined,
     );
+    // Which cancelled ones had been booked: one read for the whole list.
+    const cancelled = new Set(
+      own.some((item) => item.state === "CANCELLED")
+        ? (await booking.gateway.bookings())
+            .filter((made) => made.cancelled_at)
+            .map((made) => made.workflow_id)
+        : [],
+    );
     const runs = own.map((item) => ({
       id: item.workflow_id,
       name: "Book a visit",
-      detail: `${stamp(item.created_at, session.now())}. ${stateWord(item.state)}.`,
+      detail: `${stamp(item.created_at, session.now())}. ${stateWord(item.state, cancelled.has(item.workflow_id))}.`,
       href: `#/developer/${item.workflow_id}`,
     }));
     const current = id ?? own[0]?.workflow_id;
@@ -261,7 +269,9 @@ export function DeveloperPage({ id }: { id?: string }) {
           lead="A run shows here as soon as an AI agent asks for something."
         />
         <Button size="app" className="mt-5" asChild>
-          <a href="#/visits">Book a visit as {names[session.who() ?? "meera"]}</a>
+          <a href="#/visits">
+            Book a visit as {names[session.who() ?? "meera"]}
+          </a>
         </Button>
       </>
     );
@@ -430,7 +440,8 @@ export function DeveloperPage({ id }: { id?: string }) {
       }
       className={cn(
         "relative min-[761px]:grid min-[761px]:h-[calc(100dvh-95px)] min-[761px]:min-h-120 min-[761px]:grid-cols-[var(--sw)_minmax(0,1fr)]",
-        detailsOpen && "min-[1181px]:grid-cols-[var(--sw)_minmax(0,1fr)_var(--dw)]",
+        detailsOpen &&
+          "min-[1181px]:grid-cols-[var(--sw)_minmax(0,1fr)_var(--dw)]",
       )}
     >
       <div

@@ -103,7 +103,7 @@ export function useDemo(seen: boolean) {
     outcomeUnknown: isLive && snapshot.outcomeUnknown,
     // The scripted example has no grant to read.
     permission: isLive ? snapshot.permission : { uses: 1, minutes: 15 },
-    replay() {
+    replay: () => {
       if (isLive) {
         setSnapshot(initialSnapshot);
         setGeneration((n) => n + 1);
@@ -122,11 +122,11 @@ export function useDemo(seen: boolean) {
       if (isLive) session.current?.sendForm(intent);
       else story.sendForm(intent);
     },
-    allow(password: string) {
+    allow: (password: string) => {
       if (isLive) session.current?.allow(password);
       else story.approve();
     },
-    decline() {
+    decline: () => {
       if (isLive) session.current?.decline();
       else story.stop();
     },

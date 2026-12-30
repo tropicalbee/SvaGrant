@@ -72,7 +72,7 @@ export function PermissionCard({ demo }: { demo: Demo }) {
 }
 
 export function VisitForm({ demo }: { demo: Demo }) {
-  const [department, setDepartment] = useState(departments[0]!);
+  const [department, setDepartment] = useState(departments[0]);
   const [chosen, setChosen] = useState("");
   const [reason, setReason] = useState("");
   // A time that was taken leaves the list: fall back to the first free one.

@@ -6,6 +6,7 @@ import { createBooking } from "@/booking/app";
 
 import { setPerson } from "./person";
 import { createSession, names, WHO_KEY } from "./session";
+import { dropLeftovers } from "./wallet";
 
 export const session = createSession({
   fetch: (input, init) => fetch(input, init),
@@ -16,6 +17,8 @@ export const session = createSession({
 });
 
 export const booking = createBooking(session);
+
+void dropLeftovers(globalThis.indexedDB);
 
 function header() {
   // A copy that has ended has nobody in it.

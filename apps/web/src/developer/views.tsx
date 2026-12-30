@@ -54,7 +54,7 @@ export function Audit({ run }: { run: Run }) {
   useEffect(() => {
     if (!available) return;
     let gone = false;
-    checkRows(rows).then((next) => gone || setResult(next));
+    void checkRows(rows).then((next) => gone || setResult(next));
     return () => {
       gone = true;
     };
@@ -76,10 +76,7 @@ export function Audit({ run }: { run: Run }) {
           <>
             <div
               role="status"
-              className={cn(
-                "flex gap-3",
-                bad.length > 0 && "text-destructive",
-              )}
+              className={cn("flex gap-3", bad.length > 0 && "text-destructive")}
             >
               {bad.length ? (
                 <CircleX aria-hidden="true" className="size-5 shrink-0" />
@@ -112,7 +109,11 @@ export function Audit({ run }: { run: Run }) {
               <thead>
                 <tr>
                   {["Row", "Event", "Before", "This row"].map((name) => (
-                    <th key={name} scope="col" className="py-2 pr-3 font-medium">
+                    <th
+                      key={name}
+                      scope="col"
+                      className="py-2 pr-3 font-medium"
+                    >
                       {name}
                     </th>
                   ))}
@@ -291,9 +292,9 @@ export function Results() {
         </table>
         <p className="mt-4 font-medium">{HELD_OUT}.</p>
         <p className="mt-2 text-muted-foreground">
-          The ordinary AI agent is one common design, not every AI agent: it holds a
-          broad token and sees the whole identity record. SvaGrant’s time
-          includes no model time or network. Source: evaluation/REPORT.md.
+          The ordinary AI agent is one common design, not every AI agent: it
+          holds a broad token and sees the whole identity record. SvaGrant’s
+          time includes no model time or network. Source: evaluation/REPORT.md.
         </p>
       </div>
     </>

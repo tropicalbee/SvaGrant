@@ -125,9 +125,7 @@ export function Share({
       }
       top={
         <Gets
-          title={
-            hospital ? "The hospital will get" : "The pass desk will get"
-          }
+          title={hospital ? "The hospital will get" : "The pass desk will get"}
           notTitle={
             hospital
               ? "The hospital will not get"
@@ -169,14 +167,19 @@ export function Share({
       links={
         hospital
           ? [
-              {
-                label: "No digital ID? Go to the hospital desk",
-                onClick: () =>
-                  void answer("yes", async () => {
-                    await booking.gateway.chooseDesk(consent.request_id);
-                    location.hash = `#/visits/${consent.workflow_id}`;
-                  }),
-              },
+              // Once approved, the gateway takes no other way.
+              ...(consent.status === "APPROVED"
+                ? []
+                : [
+                    {
+                      label: "No digital ID? Go to the hospital desk",
+                      onClick: () =>
+                        void answer("yes", async () => {
+                          await booking.gateway.chooseDesk(consent.request_id);
+                          location.hash = `#/visits/${consent.workflow_id}`;
+                        }),
+                    },
+                  ]),
               { label: "I don’t trust this request", href: "#/wallet/stop" },
             ]
           : undefined

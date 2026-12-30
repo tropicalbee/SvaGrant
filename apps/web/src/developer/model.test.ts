@@ -31,7 +31,7 @@ const now = Date.parse("2026-12-29T12:00:00Z");
 describe("the sample run", () => {
   test("has one timeline: the title, the calls and created_at agree", async () => {
     const run = await sampleRun(now);
-    const made = run.calls[0]!.received as { created_at: string };
+    const made = run.calls[0].received as { created_at: string };
     expect(Date.parse(made.created_at)).toBe(Date.parse(run.started));
     expect(run.title).toMatch(/^Book a visit, 24\sDecember at /);
     expect(run.sample).toBe(true);
@@ -54,10 +54,10 @@ test("the tools listed are the MCP server's", () => {
   const dict = (name: string) =>
     [
       ...server
-        .split(`\n${name} = {\n`)[1]!
-        .split("\n}")[0]!
+        .split(`\n${name} = {\n`)[1]
+        .split("\n}")[0]
         .matchAll(/"(\w+)": "(.*)",/g),
-    ].map(([, key, value]) => [key!, value!]);
+    ].map(([, key, value]) => [key, value]);
   expect(TOOLS).toEqual(Object.fromEntries(dict("TOOL_DESCRIPTIONS")));
   // The calls are named after the gateway's methods, where that differs.
   // The page also names calls that have no alias there (create_invitation).
@@ -74,6 +74,27 @@ test("a visit with no pass in the end is still booked", () => {
   expect(stateWord("PARTIALLY_COMPLETED")).toBe("Booked");
 });
 
+test("a booked visit that was cancelled is not called stopped", () => {
+  const lead = (events: string[]) =>
+    liveRun(
+      {
+        workflow_id: "w",
+        state: "CANCELLED",
+        calls: [],
+        audit: events.map((event_type) => ({ event_type })) as never,
+        receipts: [],
+        truncated: false,
+      },
+      "2026-12-29T10:00:00Z",
+      "Meera",
+      now,
+    ).lead;
+  expect(lead(["VISIT_CANCELLED"])).toBe("Cancelled. 0 calls, 0 refused.");
+  expect(lead(["WORKFLOW_CANCELLED"])).toBe("Stopped. 0 calls, 0 refused.");
+  // Only a cancelled state can be a cancelled booking.
+  expect(stateWord("COMPLETED", true)).toBe("Booked");
+});
+
 describe("the audit check", () => {
   test("every untouched row matches", async () => {
     const rows = await buildChain(AUDIT_ROWS);
@@ -85,13 +106,13 @@ describe("the audit check", () => {
     const altered = changeRow(rows, 7);
     expect(await checkRows(altered)).toEqual({
       total: rows.length,
-      changed: [altered[6]!.chain_seq],
+      changed: [altered[6].chain_seq],
     });
   });
 
   test("rows that are not next to each other are checked one by one", async () => {
     const rows = await buildChain(AUDIT_ROWS);
-    expect((await checkRows([rows[1]!, rows[5]!])).changed).toEqual([]);
+    expect((await checkRows([rows[1], rows[5]])).changed).toEqual([]);
   });
 
   test("a missing reference is hashed as empty, as the gateway does", async () => {
@@ -158,18 +179,13 @@ describe("a recorded run", () => {
     const html = renderToStaticMarkup(
       createElement(Diagram, { run, calls: run.calls, onSelect: () => {} }),
     );
-    expect(html.includes("Only the newest calls are kept. Older ones are gone.")).toBe(
-      truncated,
-    );
+    expect(
+      html.includes("Only the newest calls are kept. Older ones are gone."),
+    ).toBe(truncated);
   });
 
   test("takes lanes, times and answers from the calls", () => {
-    const run = liveRun(
-      trace,
-      "2026-12-29T09:00:00Z",
-      "Meera",
-      now,
-    );
+    const run = liveRun(trace, "2026-12-29T09:00:00Z", "Meera", now);
     expect(run.lanes).toEqual(["agent", "gateway", "wallet", "attendant"]);
     expect(run.names.wallet).toBe("Meera’s wallet");
     const [first, second, third] = run.calls;
@@ -186,15 +202,15 @@ describe("a recorded run", () => {
       refused: true,
       seconds: 2.5,
     });
-    expect(second!.fix).toBeTruthy();
-    expect(second!.mcp).toBeUndefined();
-    expect(third!.policy.file).toContain("issue_attendant_pass");
+    expect(second.fix).toBeTruthy();
+    expect(second.mcp).toBeUndefined();
+    expect(third.policy.file).toContain("issue_attendant_pass");
   });
 
   test("claims nothing it did not record", () => {
     const run = liveRun(trace, "2026-12-29T09:00:00Z", "Meera", now);
     expect(run.lead).toBe("Booked. 3 calls, 1 refused.");
-    expect(run.calls[0]!.kept).toBeUndefined();
+    expect(run.calls[0].kept).toBeUndefined();
   });
 });
 

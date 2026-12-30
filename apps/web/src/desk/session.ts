@@ -85,7 +85,7 @@ export function createDesk(deps: {
 
   return {
     state: () => state,
-    subscribe(listener: () => void) {
+    subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
@@ -105,7 +105,7 @@ export function createDesk(deps: {
     again: () => set({ status: "out" }),
     check,
     /** Someone pressed or typed: the 15 minutes start again. */
-    used() {
+    used: () => {
       check();
       if (token) last = now();
     },
