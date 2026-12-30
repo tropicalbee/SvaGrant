@@ -6,6 +6,7 @@
 *.mjs text eol=lf
 *.cjs text eol=lf
 *.json text eol=lf
+*.css text eol=lf
 *.py text eol=lf
 *.toml text eol=lf
 *.yml text eol=lf
