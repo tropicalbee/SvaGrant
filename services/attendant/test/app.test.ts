@@ -663,15 +663,9 @@ const conflict = () =>
     }),
   );
 
-test.each([
-  ["ISSUE-057 a receipt lost once still completes the verification", undefined],
-  [
-    "ISSUE-057 a lost answer followed by CONFLICT counts as delivered",
-    conflict,
-  ],
-] as const)("%s", async (_name, second) => {
+test("ISSUE-057 a receipt lost once still completes the verification", async () => {
   const { h, challenge, presentation } = await verified();
-  h.queueGateway(lost, ...(second ? [second] : []));
+  h.queueGateway(lost);
   const response = await h.submit({
     challenge_ref: challenge.challenge_ref,
     presentation,
@@ -681,6 +675,20 @@ test.each([
   expect(h.sent).toHaveLength(2);
   expect(sentReceipt(h, 1)).toBe(sentReceipt(h, 0));
   expect(h.memory.receipts.size).toBe(1);
+});
+
+test("ISSUE-065 a lost answer followed by CONFLICT is not delivered", async () => {
+  const { h, challenge, presentation } = await verified();
+  h.queueGateway(lost, conflict);
+  const response = await h.submit({
+    challenge_ref: challenge.challenge_ref,
+    presentation,
+  });
+  expect(response.statusCode).toBe(502);
+  expect(response.json<{ error: { code: string } }>().error.code).toBe(
+    "RECEIPT_DELIVERY_FAILED",
+  );
+  expect(h.sent).toHaveLength(2);
 });
 
 test("ISSUE-057 VC-08: a failed delivery does not reopen the challenge", async () => {

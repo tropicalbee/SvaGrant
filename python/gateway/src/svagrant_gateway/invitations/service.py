@@ -21,6 +21,7 @@ from svagrant_gateway.delegation.records import (
     InvitationRecord,
     WorkflowRecord,
 )
+from svagrant_gateway.delegation.repository import Transaction
 from svagrant_gateway.policy.models import LONG_WAIT
 from svagrant_gateway.registry.errors import ApiError
 from svagrant_gateway.workflows.service import planned_operation
@@ -42,6 +43,12 @@ LIVE_STATUSES = frozenset({PENDING, "APPROVED"})
 def is_open(workflow: WorkflowRecord, now: datetime) -> bool:
     """An invitation only matters while the workflow is active and unexpired."""
     return workflow.state == "ACTIVE" and workflow.expires_at > now
+
+
+def _still_on(tx: Transaction, workflow: WorkflowRecord, now: datetime) -> bool:
+    """Read under the workflow lock: a link made while a cancel waited for that lock
+    stays live, and the stored state stays ACTIVE."""
+    return is_open(workflow, now) and not tx.visit_cancelled(workflow.id)
 
 
 def create_invitation(
@@ -182,7 +189,7 @@ def decide_invitation(
                 expires_at=invitation.expires_at,
             )
         workflow = tx.workflow(invitation.workflow_id, lock=True)
-        if workflow is None or not is_open(workflow, ctx.now):
+        if workflow is None or not _still_on(tx, workflow, ctx.now):
             raise ApiError("CONFLICT")
         # The reference is reserved before the call so a retry after a lost reply sends
         # the same pair; the attendant rejects a second reference for the workflow.
@@ -217,7 +224,7 @@ def decide_invitation(
         ):
             raise ApiError("CONFLICT")
         workflow = tx.workflow(invitation.workflow_id, lock=True)
-        if workflow is None or not is_open(workflow, ctx.now):
+        if workflow is None or not _still_on(tx, workflow, ctx.now):
             raise ApiError("CONFLICT")
         invitation = replace(invitation, token_sha256=digest(token))
         tx.save_invitation(invitation)
@@ -250,7 +257,7 @@ def accept_invitation(
         ):
             raise ApiError("NOT_FOUND")
         workflow = tx.workflow(invitation.workflow_id, lock=True)
-        if workflow is None or not is_open(workflow, ctx.now):
+        if workflow is None or not _still_on(tx, workflow, ctx.now):
             raise ApiError("NOT_FOUND")
         if invitation.inviter_ref == citizen.ref:
             raise ApiError("SUBJECT_MISMATCH")

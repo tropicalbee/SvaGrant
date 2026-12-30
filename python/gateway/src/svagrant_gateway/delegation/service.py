@@ -14,7 +14,12 @@ from svagrant_gateway.registry.errors import ApiError
 from .context import Context, workflow_access
 from .records import WORKFLOW_DELEGATION, GrantRecord
 from .rules import delegation_is_open, effective_grant_state, move
-from .schemas import DelegationRequest, GrantResponse, grant_response
+from .schemas import (
+    DelegationRequest,
+    GrantResponse,
+    citizen_grant_response,
+    grant_response,
+)
 
 Decision = Literal["approve", "reject", "revoke"]
 BLOCKING_STATES = frozenset({"PROPOSED", "ACTIVE", "RESERVED"})
@@ -110,7 +115,12 @@ def read_grant(
         grant.agent_ref if isinstance(principal, AgentPrincipal) else grant.subject_ref
     )
     require_visible(principal.ref == owner)
-    return grant_response(grant, effective_grant_state(grant, ctx.now))
+    view = (
+        grant_response
+        if isinstance(principal, AgentPrincipal)
+        else citizen_grant_response
+    )
+    return view(grant, effective_grant_state(grant, ctx.now))
 
 
 def decide_grant(

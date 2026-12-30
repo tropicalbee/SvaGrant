@@ -157,6 +157,11 @@ def accept_receipt(ctx: ExecutionContext, service: str, token: str) -> dict:
         verification = tx.verification(verification.id, lock=True)
         if consent is None or verification is None:
             raise ApiError("VERIFIER_MISMATCH")
+        token_sha256 = hashlib.sha256(token.encode()).hexdigest()
+        accepted = tx.receipt(receipt.jti)
+        # The same token again is a lost answer: repeat it and write nothing.
+        if accepted is not None and accepted.token_sha256 == token_sha256:
+            return {"receipt_ref": str(receipt.jti), "status": receipt.result}
         if branch is None or branch.state != "AWAITING_VERIFICATION":
             raise ApiError("CONFLICT")
         if (
@@ -210,7 +215,7 @@ def accept_receipt(ctx: ExecutionContext, service: str, token: str) -> dict:
                 uuid4(),
                 receipt,
                 consent.subject_ref,
-                hashlib.sha256(token.encode()).hexdigest(),
+                token_sha256,
             )
         )
         received = move("verification", verification.state, "PRESENTATION_RECEIVED")

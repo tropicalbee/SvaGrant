@@ -10,7 +10,7 @@ from datetime import timedelta
 from uuid import uuid4
 
 import pytest
-from test_alt import ALTERNATIVE, choose, events, verification_of
+from test_alt import ALTERNATIVE, choose, claims_for, events, verification_of
 from test_execution import ExecutionFlow
 from test_execution import env as env
 from test_workflow_cancel import cancel
@@ -614,3 +614,82 @@ def test_ISSUE_011_AUTH_non_owner_learns_nothing_of_a_call_in_flight(env, path):
     assert sender(env, path)(request_id).status_code == 200
     (reply,) = replies
     assert (reply.status_code, code(reply)) == (status, expected)
+
+
+# ISSUE-069: an approved request whose details never arrived stays listed
+
+
+def pending(env: ExecutionFlow, account=None) -> list[dict]:
+    response = env.client.get(
+        "/api/v1/wallet/consents/pending",
+        params={"account_ref": str(account or env.data.owner.wallet_account)},
+        headers=env.data.wallet_headers,
+    )
+    assert response.status_code == 200, response.text
+    assert "nonce" not in response.text
+    assert FIRST not in response.text
+    return response.json()["items"]
+
+
+def listed(env: ExecutionFlow) -> list[tuple[str, str]]:
+    return [(item["request_id"], item["status"]) for item in pending(env)]
+
+
+def test_ISSUE_069_CONS_01_an_approved_request_is_listed_until_its_receipt(env):
+    workflow, consent = lost_approval(env)
+    request_id = consent["request_id"]
+    assert listed(env) == [(request_id, "APPROVED")]
+    assert pending(env, env.data.other.wallet_account) == []
+    assert reissue(env, request_id).status_code == 200
+    claims = claims_for(
+        env, workflow, consent, method="sd_jwt_demo", level="credential_demo"
+    )
+    assert env.receipt(claims).status_code == 200
+    assert listed(env) == []
+    assert env.receipt({**claims, "jti": str(uuid4())}).status_code == 409
+    assert code(reissue(env, request_id)) == "CONFLICT"
+
+
+def branch_moved_on(env, workflow, consent):
+    repo = env.data.repository
+    ref = env.stored(consent["request_id"]).operation_ref
+    repo.operations[ref] = replace(repo.operations[ref], state="CANCELLED")
+
+
+def presentation_received(env, workflow, consent):
+    verification = verification_of(env, consent)
+    env.data.repository.verifications[verification.id] = replace(
+        verification, state="VERIFIED"
+    )
+
+
+def old_policy(env, workflow, consent):
+    stored = env.stored(consent["request_id"])
+    env.data.repository.consents[stored.id] = replace(stored, policy_version="0.9.0")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda env, workflow, consent: cancel(env, workflow),
+        lambda env, workflow, consent: revoke(env),
+        lambda env, workflow, consent: expire(env, consent["request_id"]),
+        branch_moved_on,
+        presentation_received,
+        old_policy,
+    ],
+    ids=["cancel", "revocation", "expiry", "branch", "verification", "policy"],
+)
+def test_ISSUE_069_CONS_01_a_request_reissue_would_refuse_is_not_listed(env, change):
+    workflow, consent = lost_approval(env)
+    assert listed(env) == [(consent["request_id"], "APPROVED")]
+    change(env, workflow, consent)
+    assert listed(env) == []
+    assert reissue(env, consent["request_id"]).status_code != 200
+
+
+def test_ISSUE_069_CONS_01_a_desk_approval_is_not_listed(env):
+    _, consent = env.consent()
+    assert choose(env, consent["request_id"]).status_code == 200
+    assert env.stored(consent["request_id"]).state == "APPROVED"
+    assert listed(env) == []

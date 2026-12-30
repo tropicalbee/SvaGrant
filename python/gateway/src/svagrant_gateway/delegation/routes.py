@@ -23,7 +23,7 @@ from .schemas import (
     CitizenGrantResponse,
     DelegationRequest,
     GrantResponse,
-    grant_response,
+    citizen_grant_response,
 )
 from .service import Decision, decide_grant, read_grant, request_delegation
 
@@ -56,11 +56,8 @@ def install_delegation_routes(app: FastAPI, paginator: Paginator | None = None) 
             cursor,
             fetch=fetch,
             position=lambda grant: (grant.issued_at, grant.id),
-            public=lambda grant: CitizenGrantResponse(
-                **grant_response(
-                    grant, effective_grant_state(grant, ctx.now)
-                ).model_dump(),
-                grant_type=grant.grant_type,
+            public=lambda grant: citizen_grant_response(
+                grant, effective_grant_state(grant, ctx.now)
             ),
         )
 
@@ -88,7 +85,9 @@ def install_delegation_routes(app: FastAPI, paginator: Paginator | None = None) 
     def agent_grant(grant_id: UUID, request: Request, agent: Agent) -> GrantResponse:
         return read_grant(context(request), agent, grant_id)
 
-    @app.get("/api/v1/citizen/delegations/{grant_id}", response_model=GrantResponse)
+    @app.get(
+        "/api/v1/citizen/delegations/{grant_id}", response_model=CitizenGrantResponse
+    )
     def citizen_grant(
         grant_id: UUID, request: Request, citizen: Citizen
     ) -> GrantResponse:

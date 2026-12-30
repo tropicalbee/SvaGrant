@@ -262,3 +262,25 @@ def test_sql_a_demonstration_is_stored_and_left_out_of_the_visit_list(engine):
         assert tx.workflow(normal).demonstration is False
         listed = tx.citizen_workflows(OWNER, after=None, limit=50)
         assert [item.id for item in listed] == [normal]
+
+
+def test_PRIV_09_sql_a_lookup_by_name_meets_the_live_branch_first(engine):
+    with Session(engine) as db, db.begin():
+        tx = SqlExecutionTransaction(db, services())
+        workflow = seed(tx, OWNER, NOW)["workflow"]
+        declined = replace(branch(workflow.id, INVITED_ROLE, OTHER), state="CANCELLED")
+        again = replace(
+            branch(workflow.id, INVITED_ROLE, OTHER),
+            participant_id=declined.participant_id,
+        )
+        for item, at in ((declined, NOW), (again, LATER)):
+            tx.add_branch(item)
+            db.get(WorkflowOperation, item.id).created_at = at
+    with Session(engine) as db:
+        tx = SqlExecutionTransaction(db, services())
+        same = [
+            item.id
+            for item in tx.operations(workflow.id)
+            if item.operation == again.operation
+        ]
+        assert same == [again.id, declined.id]

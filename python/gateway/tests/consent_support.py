@@ -68,7 +68,7 @@ class MemoryConsentTransaction(MemoryTransaction):
             item
             for item in self.store.consents.values()
             if item.subject_ref == subject_ref
-            and item.state == "PENDING"
+            and item.state in {"PENDING", "APPROVED"}
             and item.expires_at > now
         ]
 

@@ -128,8 +128,13 @@ def test_a_demonstration_is_marked_for_its_owner_and_ends_in_15_minutes(env) -> 
     assert record.expires_at - record.created_at == timedelta(minutes=15)
     assert view(env, workflow)["demonstration"] is True
     assert trace(env, workflow)["workflow_id"] == workflow["workflow_id"]
-    activity = env.client.get("/api/v1/citizen/activity").text
-    assert workflow["workflow_id"] in activity
+    items = env.client.get("/api/v1/citizen/activity").json()["items"]
+    marks = [
+        item["demonstration"]
+        for item in items
+        if item["workflow_id"] == workflow["workflow_id"]
+    ]
+    assert marks and all(mark is True for mark in marks)
     # The agent's own view carries no such field.
     agent = env.client.get(
         f"/api/v1/workflows/{workflow['workflow_id']}",

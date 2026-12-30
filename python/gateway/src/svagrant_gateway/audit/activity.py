@@ -78,6 +78,8 @@ class ActivityItem(BaseModel):
     service_id: str | None
     claim_categories: list[str]
     result: str
+    # True only for the owner of a demonstration workflow.
+    demonstration: bool = False
 
 
 @dataclass(frozen=True)
@@ -88,6 +90,7 @@ class Activity:
     workflow_id: UUID | None
     service_id: str | None
     claim_categories: tuple[str, ...]
+    demonstration: bool = False
 
     def key(self) -> str:
         timestamp = (
@@ -109,6 +112,7 @@ class Activity:
             service_id=self.service_id,
             claim_categories=list(self.claim_categories),
             result=RESULTS[self.event_type],
+            demonstration=self.demonstration,
         )
 
 

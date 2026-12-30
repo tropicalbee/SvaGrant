@@ -493,6 +493,38 @@ def _choose(
     return None
 
 
+def _awaits_presentation(
+    tx: ConsentTransaction,
+    consent: ConsentRecord,
+    verification: VerificationRecord | None,
+) -> bool:
+    """An approval whose details the wallet may still have to send."""
+    return (
+        verification is not None
+        and verification.state == "AWAITING_PRESENTATION"
+        and verification.verification_method == "sd_jwt_demo"
+        and any(
+            item.id == consent.operation_ref and item.state == "AWAITING_VERIFICATION"
+            for item in tx.operations(consent.workflow_id)
+        )
+    )
+
+
+def _listed(ctx: ConsentContext, tx: ConsentTransaction, item: ConsentRecord) -> bool:
+    """Waiting for an answer, or approved and still open to `_reissue`."""
+    if item.state == "PENDING":
+        return True
+    try:
+        current = ctx.registry.public(item.service_id).policy_version
+    except KeyError:
+        return False
+    return (
+        current == item.policy_version
+        and _awaits_presentation(tx, item, tx.verification_for(item.id))
+        and active_grant(tx, item.workflow_id, item.operation, ctx.now) is not None
+    )
+
+
 def pending_for_wallet(
     ctx: ConsentContext, account_ref: UUID
 ) -> list[WalletConsentView]:
@@ -503,6 +535,7 @@ def pending_for_wallet(
         consents = [
             (item, method_of(tx.verification_for(item.id)))
             for item in tx.pending_for_subject(identity.ref, ctx.now)
+            if _listed(ctx, tx, item)
         ]
     return [
         WalletConsentView(
@@ -728,22 +761,9 @@ def _reissue(
         if current != consent.policy_version:
             raise ApiError("POLICY_CHANGED")
         verification = tx.verification_for(consent.id)
-        branch = next(
-            (
-                item
-                for item in tx.operations(consent.workflow_id)
-                if item.id == consent.operation_ref
-            ),
-            None,
-        )
-        if (
-            verification is None
-            or verification.state != "AWAITING_PRESENTATION"
-            or verification.verification_method != "sd_jwt_demo"
-            or branch is None
-            or branch.state != "AWAITING_VERIFICATION"
-        ):
+        if not _awaits_presentation(tx, consent, verification):
             raise ApiError("CONFLICT")
+        assert verification is not None
         if (
             active_grant(tx, consent.workflow_id, consent.operation, ctx.now, lock=True)
             is None

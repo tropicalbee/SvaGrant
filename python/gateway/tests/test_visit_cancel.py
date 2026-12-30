@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 from execution_support import MemoryExecutionTransaction
-from test_invitations import InviteFlow, StubLinks, delegation
+from test_invitations import InviteFlow, StubLinks, delegation, snapshot
 from test_invitations import env as env
 from test_practice_intent import Recording
 from test_verifier_client import ROOT, TOKEN, FakeHttp, Reply
@@ -439,6 +439,59 @@ def test_AUTH_08_a_waiting_invitation_cannot_be_approved(flow):
     assert cancel(flow, workflow).status_code == 200
     assert flow.decide_invite(invitation_id).status_code == 409
     assert flow.data.links.calls == [] and flow.visits.calls == []
+
+
+def revive(flow) -> None:
+    """An invitation made while the cancel waited for the workflow: still live."""
+    for ref, item in list(flow.repo.invitations.items()):
+        flow.repo.invitations[ref] = replace(item, revoked_at=None)
+
+
+def test_AUTH_08_a_live_link_left_after_a_cancel_cannot_be_approved(flow):
+    workflow = flow.executed()
+    invitation_id = flow.invite(workflow).json()["invitation_id"]
+    assert cancel(flow, workflow).status_code == 200
+    revive(flow)
+    before = snapshot(flow)
+    response = flow.decide_invite(invitation_id)
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "CONFLICT"
+    assert "token" not in response.json()
+    assert flow.visits.calls == []
+    assert snapshot(flow) == before
+    stopped = flow.decide_invite(invitation_id, "REJECTED")
+    assert stopped.status_code == 200, stopped.text
+    assert flow.invitation().revoked_at is not None
+
+
+def test_AUTH_08_a_cancel_during_the_link_call_refuses_the_approval(flow):
+    workflow = flow.executed()
+    invitation_id = flow.invite(workflow).json()["invitation_id"]
+    after = []
+
+    def link(service, workflow_id, reference) -> None:
+        assert cancel(flow, workflow).status_code == 200
+        revive(flow)
+        after.append(snapshot(flow))
+
+    flow.visits.link = link
+    response = flow.decide_invite(invitation_id)
+    assert response.status_code == 409
+    assert "token" not in response.json()
+    assert flow.invitation().token_sha256 is None
+    assert [snapshot(flow)] == after
+
+
+def test_AUTH_08_a_live_link_left_after_a_cancel_cannot_be_accepted(flow):
+    workflow = flow.executed()
+    _, token = flow.approved(workflow)
+    assert cancel(flow, workflow).status_code == 200
+    revive(flow)
+    before = snapshot(flow)
+    response = flow.accept(token)
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "NOT_FOUND"
+    assert snapshot(flow) == before
 
 
 def test_AUTH_08_an_unfinished_invited_branch_is_cancelled_with_its_grants(flow):

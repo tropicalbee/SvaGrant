@@ -3,13 +3,6 @@ import { setTimeout as sleep } from "node:timers/promises";
 // Waits before the second and third attempt.
 const retryDelaysMs = [250, 1000];
 
-async function conflicted(response: Response): Promise<boolean> {
-  const body = (await response.json().catch(() => null)) as {
-    error?: { code?: unknown };
-  } | null;
-  return body?.error?.code === "CONFLICT";
-}
-
 // shortcut: a gateway that stays down longer than the retries still ends the
 // booking; store undelivered receipts when that matters.
 export async function deliverReceipt(
@@ -29,10 +22,8 @@ export async function deliverReceipt(
         body: JSON.stringify({ receipt: token }),
         signal: AbortSignal.timeout(10000),
       });
-      // The gateway accepts a receipt once, so CONFLICT on a later attempt
-      // means an earlier one arrived and only its answer was lost.
-      if (attempt > 0 && response.status === 409)
-        return await conflicted(response);
+      // The gateway answers the same receipt again with 200, so a 4xx on any
+      // attempt means it was not accepted.
       await response.body?.cancel();
       if (response.status < 500) return response.ok && !response.redirected;
     } catch {

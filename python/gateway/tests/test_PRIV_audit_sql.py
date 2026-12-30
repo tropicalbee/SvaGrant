@@ -17,6 +17,7 @@ from svagrant_gateway.db.models import (
     ConsentRequest,
     ConsentRequestClaim,
     Service,
+    Workflow,
 )
 from svagrant_gateway.delegation.repository import SqlTransaction
 from svagrant_gateway.registry import load_registry
@@ -27,7 +28,7 @@ SINCE = datetime.now(UTC) - timedelta(days=1)
 @pytest.fixture
 def engine():
     database = create_engine("sqlite://")
-    for model in (AuditEvent, Service, ConsentRequest, ConsentRequestClaim):
+    for model in (AuditEvent, Service, ConsentRequest, ConsentRequestClaim, Workflow):
         model.__table__.create(database)
     yield database
     database.dispose()
@@ -87,6 +88,38 @@ def test_PRIV_03_record_requires_closed_enum_and_existing_transaction(engine):
         with db.begin():
             with pytest.raises(ValueError, match="Invalid audit reference"):
                 record(db, "arbitrary_event")
+
+
+def test_PRIV_07_sql_activity_marks_a_demonstration_for_its_owner_only(engine):
+    owner, other = uuid4(), uuid4()
+    demonstration, ordinary = uuid4(), uuid4()
+    with Session(engine) as db, db.begin():
+        tx = SqlTransaction(db, {})
+        for ref, flag in ((demonstration, True), (ordinary, False)):
+            db.add(
+                Workflow(
+                    id=ref,
+                    owner_ref=owner,
+                    agent_ref=uuid4(),
+                    state="ACTIVE",
+                    expires_at=datetime.now(UTC),
+                    demonstration=flag,
+                )
+            )
+        for subject in (owner, other):
+            for ref in (demonstration, ordinary, uuid4(), None):
+                tx.audit(
+                    EventType.WORKFLOW_CREATED,
+                    References(subject_ref=subject, workflow_id=ref),
+                )
+
+        def marks(reader):
+            rows = tx.activity(reader, since=SINCE, after=None, limit=50)
+            assert len(rows) == 4
+            return {row.workflow_id for row in rows if row.demonstration}
+
+        assert marks(owner) == {demonstration}
+        assert marks(other) == set()
 
 
 def test_PRIV_07_sql_activity_filters_owner_and_joins_categories(engine):

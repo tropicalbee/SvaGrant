@@ -86,6 +86,7 @@ class MemoryTransaction:
                 )
                 else ()
             )
+            workflow = self.store.workflows.get(row.workflow_id)
             result.append(
                 Activity(
                     row.id,
@@ -94,6 +95,9 @@ class MemoryTransaction:
                     row.workflow_id,
                     self.store.audit_service_ids.get(row.service_ref),
                     claims,
+                    workflow is not None
+                    and workflow.demonstration
+                    and workflow.owner_ref == subject_ref,
                 )
             )
         return result[: limit + 1]

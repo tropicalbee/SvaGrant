@@ -39,9 +39,19 @@ class GrantResponse(BaseModel):
 
 
 class CitizenGrantResponse(GrantResponse):
-    """The citizen's list only; the agent's GrantResponse has no grant_type."""
+    """The citizen's list and single read; the agent's view has neither field."""
 
     grant_type: str
+    # A declined and re-invited person has two branches with one operation name.
+    operation_ref: UUID | None
+
+
+def citizen_grant_response(grant: GrantRecord, status: str) -> CitizenGrantResponse:
+    return CitizenGrantResponse(
+        **grant_response(grant, status).model_dump(),
+        grant_type=grant.grant_type,
+        operation_ref=grant.operation_ref,
+    )
 
 
 def grant_response(grant: GrantRecord, status: str) -> GrantResponse:

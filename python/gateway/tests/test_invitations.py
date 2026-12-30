@@ -892,6 +892,21 @@ def test_P3_INVITE_audit_events_carry_references_only(env):
     assert token not in json.dumps(invitee) + json.dumps(owner)
 
 
+def test_PRIV_07_an_invited_person_never_reads_a_workflow_as_a_demonstration(env):
+    workflow = env.executed()
+    _, token = env.approved(workflow)
+    assert env.accept(token).status_code == 200
+    ref = UUID(workflow["workflow_id"])
+    env.repo.workflows[ref] = replace(env.repo.workflows[ref], demonstration=True)
+
+    def marks(client):
+        items = client.get("/api/v1/citizen/activity").json()["items"]
+        return {i["demonstration"] for i in items if i["workflow_id"] == str(ref)}
+
+    assert marks(env.client) == {True}
+    assert marks(env.other_client) == {False}
+
+
 def test_P3_INVITE_rejection_is_audited_by_reference_and_failed_link_is_not(env):
     workflow = env.executed()
     first = env.invite(workflow).json()["invitation_id"]
@@ -1137,3 +1152,62 @@ def test_CONS_09_the_owner_stops_a_sent_link_but_not_an_accepted_one(env):
     second_id, second = env.approved(workflow)
     assert env.accept(second).status_code == 200
     assert env.decide_invite(second_id, "REJECTED").status_code == 409
+
+
+def test_CONS_09_each_grant_view_names_its_branch_after_a_second_link(env):
+    workflow = env.executed()
+    _, token = env.approved(workflow)
+    first = env.accept(token).json()["operation_ref"]
+    old = delegation(env, workflow).json()["grant_id"]
+    declined = env.other_client.post(
+        f"/api/v1/citizen/operations/{first}/decline", headers=env.other_headers
+    )
+    assert declined.status_code == 200, declined.text
+    _, again = env.approved(workflow)
+    second = env.accept(again).json()["operation_ref"]
+
+    # The agent's side picks the live branch for the same operation name.
+    ticket = env.other_client.post(
+        "/api/v1/citizen/run-tickets",
+        json={
+            "purpose": ATTENDANT["operation"],
+            "workflow_id": workflow["workflow_id"],
+        },
+        headers=env.other_headers,
+    )
+    assert ticket.status_code == 201, ticket.text
+    requested = delegation(env, workflow)
+    assert requested.status_code == 201, requested.text
+    new = requested.json()["grant_id"]
+    assert env.repo.grants[UUID(new)].operation_ref == UUID(second)
+    seen = env.client.get(
+        f"/api/v1/workflows/{workflow['workflow_id']}",
+        headers=env.data.agent_headers(),
+    ).json()
+    passes = [
+        item["state"]
+        for item in seen["operations"]
+        if item["operation"] == ATTENDANT["operation"]
+    ]
+    assert passes == ["ACTIVE", "CANCELLED"]
+
+    listed = env.other_client.get("/api/v1/citizen/delegations").json()["items"]
+    assert {row["grant_id"]: row["operation_ref"] for row in listed} == {
+        old: first,
+        new: second,
+    }
+    for grant_id, branch in ((old, first), (new, second)):
+        read = env.other_client.get(f"/api/v1/citizen/delegations/{grant_id}")
+        assert read.json()["operation_ref"] == branch
+        # The owner still sees nothing of the invited person's grants.
+        assert (
+            env.client.get(f"/api/v1/citizen/delegations/{grant_id}").status_code == 404
+        )
+        agent = env.client.get(
+            f"/api/v1/delegations/{grant_id}", headers=env.data.agent_headers()
+        )
+        assert agent.status_code == 200
+        assert "operation_ref" not in agent.json()
+        assert "grant_type" not in agent.json()
+    owned = env.client.get("/api/v1/citizen/delegations").json()["items"]
+    assert not {old, new} & {row["grant_id"] for row in owned}

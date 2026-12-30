@@ -166,8 +166,16 @@ class SqlTransaction:
         limit: int,
     ) -> list[Activity]:
         query = (
-            select(AuditEvent, Service.service_id)
+            select(AuditEvent, Service.service_id, Workflow.demonstration)
             .outerjoin(Service, AuditEvent.service_ref == Service.id)
+            # Joined for the reader's own workflows only, so nobody else sees the mark.
+            .outerjoin(
+                Workflow,
+                and_(
+                    Workflow.id == AuditEvent.workflow_id,
+                    Workflow.owner_ref == subject_ref,
+                ),
+            )
             .where(
                 AuditEvent.subject_ref == subject_ref,
                 AuditEvent.occurred_at >= utc(since),
@@ -189,7 +197,7 @@ class SqlTransaction:
         # One query for the rows of this page only; the extra row is never returned.
         consent_ids = {
             row.consent_request_id
-            for row, _ in rows[:limit]
+            for row, _, _ in rows[:limit]
             if EventType(row.event_type) in CATEGORY_EVENTS
             and row.consent_request_id is not None
         }
@@ -220,8 +228,9 @@ class SqlTransaction:
                 tuple(sorted(names.get(row.consent_request_id, ())))
                 if EventType(row.event_type) in CATEGORY_EVENTS
                 else (),
+                bool(demonstration),
             )
-            for row, service_id in rows
+            for row, service_id, demonstration in rows
         ]
 
     def _service_ref(self, service_id: str) -> UUID:

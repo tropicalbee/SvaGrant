@@ -174,7 +174,7 @@ class SqlConsentTransaction(SqlTransaction):
             select(ConsentRequest)
             .where(
                 ConsentRequest.subject_ref == subject_ref,
-                ConsentRequest.state == "PENDING",
+                ConsentRequest.state.in_(("PENDING", "APPROVED")),
                 ConsentRequest.expires_at > now,
             )
             .order_by(ConsentRequest.id)

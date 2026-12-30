@@ -797,3 +797,78 @@ def test_AUTH_03_workflow_expired_before_delegation_shows_expired_branches(env):
     ).json()
     env.data.advance(timedelta(days=1))
     assert view(env, created) == ("EXPIRED", ["EXPIRED"])
+
+
+def signed_receipt(env, claims):
+    return jwt.encode(
+        claims,
+        env.data.receipt_key,
+        algorithm="ES256",
+        headers={"typ": "svagrant-receipt+jwt"},
+    )
+
+
+def written(env):
+    repository = env.data.repository
+    return (
+        len(repository.receipt_rows),
+        [str(row.event_type) for row in repository.audit_events],
+        {k: v.state for k, v in repository.verifications.items()},
+        {k: v.state for k, v in repository.operations.items()},
+    )
+
+
+@pytest.mark.parametrize("result", ["VERIFIED", "REJECTED"])
+def test_AUTH_05_an_identical_receipt_is_answered_again_and_writes_nothing(env, result):
+    workflow, _, claims = env.prepared(receipt=False)
+    token = signed_receipt(env, {**claims, "result": result})
+    first = env.receipt(claims, token=token)
+    assert first.status_code == 200
+    before = written(env)
+    again = env.receipt(claims, token=token)
+    assert again.status_code == 200
+    assert again.json() == first.json()
+    assert again.json() == {"receipt_ref": claims["jti"], "status": result}
+    assert written(env) == before
+
+
+def test_AUTH_05_an_identical_receipt_after_a_cancel_leaves_it_cancelled(env):
+    workflow, _, claims = env.prepared(receipt=False)
+    token = signed_receipt(env, claims)
+    first = env.receipt(claims, token=token)
+    cancelled = env.client.post(
+        f"/api/v1/workflows/{workflow['workflow_id']}/cancel",
+        json={},
+        headers=env.data.agent_headers(),
+    )
+    assert cancelled.status_code == 200, cancelled.text
+    before = written(env)
+    again = env.receipt(claims, token=token)
+    assert again.status_code == 200
+    assert again.json() == first.json()
+    assert written(env) == before
+    assert env.branch_state(workflow["workflow_id"]) == "CANCELLED"
+
+
+def test_AUTH_05_a_changed_receipt_with_an_accepted_jti_is_refused(env):
+    _, _, claims = env.prepared(receipt=False)
+    assert env.receipt(claims).status_code == 200
+    before = written(env)
+    changed = env.receipt({**claims, "result": "REJECTED"})
+    assert changed.status_code == 409
+    assert changed.json()["error"]["code"] == "CONFLICT"
+    assert written(env) == before
+
+
+def test_AUTH_05_a_first_delivery_after_a_cancel_is_refused(env):
+    workflow, _, claims = env.prepared(receipt=False)
+    cancelled = env.client.post(
+        f"/api/v1/workflows/{workflow['workflow_id']}/cancel",
+        json={},
+        headers=env.data.agent_headers(),
+    )
+    assert cancelled.status_code == 200, cancelled.text
+    response = env.receipt(claims)
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "CONFLICT"
+    assert env.data.repository.receipt_rows == {}
