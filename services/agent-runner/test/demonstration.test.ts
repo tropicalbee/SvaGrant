@@ -353,6 +353,41 @@ test("H3-STOPPED the gateway's refusal of the person is 404, and a half-made one
   expect(h.calls.at(-1)!.path).toBe(`/api/v1/workflows/${workflow}/cancel`);
 });
 
+test("H3-STOPPED two starts at once for one person make one demonstration", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const paths: string[] = [];
+  const subjects: unknown[] = [];
+  const h = harness({
+    // Only the first call is held, so a second start cannot hang the test.
+    fetchImpl: (async (input: URL, init: RequestInit) => {
+      paths.push(input.pathname);
+      if (input.pathname === "/api/v1/workflows")
+        subjects.push(
+          (JSON.parse(init.body as string) as { subject_ref: string })
+            .subject_ref,
+        );
+      if (paths.length === 1) await gate;
+      const [status, body] = ordinary(input.pathname);
+      return Response.json(body, { status });
+    }) as typeof fetch,
+  });
+  const sub = randomUUID();
+  const start = async (person: string) =>
+    h.post("/demonstrations", await ticket({ sub: person }), {});
+  // inject sends nothing until it is awaited or given a then.
+  const first = start(sub).then((response) => response);
+  await expect.poll(() => paths.length).toBe(1);
+  const second = await start(sub);
+  expect(second.statusCode).toBe(409);
+  expect(code(second)).toBe("RUN_ACTIVE");
+  expect((await start(randomUUID())).statusCode).toBe(201);
+  release();
+  expect((await first).statusCode).toBe(201);
+  expect(subjects.filter((value) => value === sub)).toHaveLength(1);
+  expect((await start(sub)).statusCode).toBe(201);
+});
+
 test("H3-STOPPED a demonstration is over after 15 minutes", async () => {
   const h = harness();
   const demo = await h.begin();
