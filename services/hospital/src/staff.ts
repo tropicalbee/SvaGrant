@@ -173,8 +173,12 @@ export function registerStaffRoutes(
       now.getTime() - session.createdAt.getTime() >= lifetimeMs
     )
       return fail(reply, 401, "SESSION_ENDED");
-    // The page asks for the desk by itself; that is nobody using the session.
-    if (request.routeOptions.url !== "/staff/desk")
+    // What the page repeats by itself is nobody using the session. The header
+    // can only let a session end sooner, never keep it open longer.
+    if (
+      request.routeOptions.url !== "/staff/desk" &&
+      request.headers["x-unattended"] === undefined
+    )
       await repository.touchStaffSession(hash, now);
     sessions.set(request, session);
     return undefined;

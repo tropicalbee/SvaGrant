@@ -15,7 +15,12 @@ const TOKEN = `sgk_${"t".repeat(43)}`;
 
 function desk() {
   let time = 0;
-  const calls: { key: string; auth: string; body?: string }[] = [];
+  const calls: {
+    key: string;
+    auth: string;
+    unattended: string | null;
+    body?: string;
+  }[] = [];
   const answers = new Map<string, () => Response | Promise<Response>>();
   const fetch = (async (input: string | URL, init: RequestInit = {}) => {
     const url = new URL(String(input));
@@ -23,6 +28,7 @@ function desk() {
     calls.push({
       key,
       auth: new Headers(init.headers).get("authorization") ?? "",
+      unattended: new Headers(init.headers).get("x-unattended"),
       body: init.body as string,
     });
     const answer = answers.get(key);
@@ -88,6 +94,60 @@ describe("PRIV: the staff session ends without use", () => {
     d.pass(IDLE_MS);
     d.it.used();
     expect(d.it.state().status).toBe("out");
+  });
+
+  test("AUTH: only the first request after a press is not marked unattended", async () => {
+    const d = desk();
+    await d.it.signIn("priya", "secret-pass");
+    const sent = async (path = "/staff/visits") => {
+      await d.it.get(path);
+      return d.calls.at(-1)!.unattended;
+    };
+    expect([await sent(), await sent()]).toEqual(["1", "1"]);
+    d.pass(1000);
+    d.it.used();
+    expect([await sent(), await sent()]).toEqual([null, "1"]);
+
+    // A request that fails has not told the hospital: the press is still owed.
+    d.pass(1000);
+    d.it.used();
+    d.answers.set("GET /svc/hospital/staff/visits", () => {
+      throw new TypeError("offline");
+    });
+    await expect(sent()).rejects.toThrow();
+    expect(d.calls.at(-1)!.unattended).toBeNull();
+    d.answers.delete("GET /svc/hospital/staff/visits");
+    expect([await sent(), await sent()]).toEqual([null, "1"]);
+
+    // The hospital does not count the desk, so it uses nothing up.
+    d.pass(1000);
+    d.it.used();
+    await sent("/staff/desk");
+    expect([await sent(), await sent()]).toEqual([null, "1"]);
+  });
+
+  test("AUTH: a repeat answered late does not make the press count twice", async () => {
+    const d = desk();
+    await d.it.signIn("priya", "secret-pass");
+    let release!: () => void;
+    d.answers.set(
+      "GET /svc/hospital/staff/visits",
+      () =>
+        new Promise<Response>((resolve) => {
+          release = () => resolve(Response.json({ items: [] }));
+        }),
+    );
+    // Marked, and still waiting while the press is counted by another request.
+    const slow = d.it.get("/staff/visits");
+    d.pass(1000);
+    d.it.used();
+    await d.it.get("/staff/visits/v");
+    expect(d.calls.at(-1)!.unattended).toBeNull();
+    release();
+    await slow;
+    d.answers.delete("GET /svc/hospital/staff/visits");
+    await d.it.get("/staff/visits");
+    expect(d.calls.at(-1)!.unattended).toBe("1");
   });
 
   test("AUTH: the server ending the session ends it here too", async () => {

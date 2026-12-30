@@ -23,11 +23,15 @@ async function desk(options: { rateLimit?: boolean } = {}) {
     url: string,
     token?: string,
     payload?: object,
+    headers: Record<string, string> = {},
   ) =>
     h.app.inject({
       method,
       url,
-      headers: token ? { authorization: `Bearer ${token}` } : {},
+      headers: {
+        ...headers,
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
       ...(payload ? { payload } : {}),
     });
   const signIn = (value = password, name = "Desk One") =>
@@ -457,6 +461,27 @@ test("AUTH the page's own desk calls do not keep a session alive", async () => {
   }
   h.advance(10_000);
   expect((await h.request("GET", "/staff/desk", token)).json()).toMatchObject({
+    error: { code: "SESSION_ENDED" },
+  });
+});
+
+test("AUTH a repeat the page marks as unattended does not keep a session alive", async () => {
+  const h = await desk({ rateLimit: false });
+  const token = await h.staffToken();
+  const repeat = () =>
+    h.request("GET", "/staff/visits", token, undefined, {
+      "x-unattended": "1",
+    });
+  h.advance(10 * 60_000);
+  expect((await repeat()).statusCode).toBe(200);
+  // Somebody uses it: the 15 minutes start again.
+  expect((await h.request("GET", "/staff/visits", token)).statusCode).toBe(200);
+  for (let i = 0; i < 29; i++) {
+    h.advance(30_000);
+    expect((await repeat()).statusCode).toBe(200);
+  }
+  h.advance(30_000);
+  expect((await repeat()).json()).toMatchObject({
     error: { code: "SESSION_ENDED" },
   });
 });
