@@ -16,7 +16,11 @@ import { Loaded } from "./parts";
 import { useLoad } from "./use";
 
 type Owner = Extract<VisitData, { owner: true }>;
-type Line = { who: "you" | "agent" | "hospital" | "wallet"; at: string; lines: string[] };
+type Line = {
+  who: "you" | "agent" | "hospital" | "wallet";
+  at: string;
+  lines: string[];
+};
 
 const said: Record<Line["who"], string> = {
   you: "You",
@@ -120,15 +124,14 @@ export function story(
     hidden,
     "CONSENT_APPROVED",
     "wallet",
-    name && born
-      ? `${name}, ${birth(born)}.`
-      : "Your name and date of birth.",
+    name && born ? `${name}, ${birth(born)}.` : "Your name and date of birth.",
   );
   const end: Line[] = [];
   add(end, "OPERATION_AUTHORIZED", "you", "Yes, book it.");
   // Only a booking that worked uses up the permission; a refused one does not.
   add(end, "GRANT_CONSUMED", "hospital", "Your visit is booked.");
   add(end, "VERIFICATION_FAILED", "hospital", "We could not accept your ID.");
+  add(end, "VISIT_CANCELLED", "hospital", "You cancelled this visit.");
   return { open, hidden, end };
 }
 
@@ -154,12 +157,7 @@ export function SoFar({ data }: { data: Owner }) {
   return (
     <Loaded load={load} title="What happened so far" what="Loading your visit.">
       {({ events, visit, reason, claims }) => {
-        const { open, hidden, end } = story(
-          events,
-          visit,
-          reason,
-          claims,
-        );
+        const { open, hidden, end } = story(events, visit, reason, claims);
         return (
           <Page
             title="What happened so far"
@@ -190,4 +188,3 @@ export function SoFar({ data }: { data: Owner }) {
     </Loaded>
   );
 }
-

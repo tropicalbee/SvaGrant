@@ -40,11 +40,13 @@ const place = (claim: string) => {
 
 const words = (claims: string[]) =>
   list(
-    [...claims].sort((a, b) => place(a) - place(b)).map(
-      (claim) =>
-        details.find((item) => item.id === claim)?.word ??
-        (claim === "age_over_18" ? "proof that you are 18 or older" : claim),
-    ),
+    [...claims]
+      .sort((a, b) => place(a) - place(b))
+      .map(
+        (claim) =>
+          details.find((item) => item.id === claim)?.word ??
+          (claim === "age_over_18" ? "proof that you are 18 or older" : claim),
+      ),
   );
 
 /** Which service holds which detail. Only a passed check puts one there. */
@@ -90,10 +92,14 @@ function sentence(item: Activity): string | null {
         : "You let the AI agent book one visit.";
     case "WORKFLOW_CREATED":
       return "You asked for a hospital visit.";
+    case "VISIT_CANCELLED":
+      return "You cancelled a visit.";
     case "WORKFLOW_CANCELLED":
       return "You stopped a visit.";
     case "OPERATION_AUTHORIZED":
-      return pass ? "You said yes to the pass." : "You said yes to the booking.";
+      return pass
+        ? "You said yes to the pass."
+        : "You said yes to the booking.";
     // Not OPERATION_EXECUTED: the gateway records that for a refusal too.
     case "GRANT_CONSUMED":
       return pass ? `${who} made your pass.` : `${who} booked your visit.`;

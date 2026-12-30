@@ -34,6 +34,7 @@ const proxies = Object.fromEntries([
     "/api/v1/citizen/workflows",
     `/api/v1/citizen/workflows/${id}`,
     `/api/v1/citizen/workflows/${id}/(intent-input|cancel|invitations)`,
+    `/api/v1/citizen/workflows/${id}/visit/cancel`,
     "/api/v1/citizen/delegations",
     `/api/v1/citizen/delegations/${id}`,
     `/api/v1/citizen/delegations/${id}/(approve|revoke)`,
@@ -79,6 +80,8 @@ const proxies = Object.fromEntries([
     "/runs",
     `/runs/${id}`,
     `/runs/${id}/stop`,
+    "/demonstrations",
+    `/demonstrations/${id}/(attempts|end)`,
   ]),
   proxy("/svc/agent", 3005, "agent", [
     "/healthz",

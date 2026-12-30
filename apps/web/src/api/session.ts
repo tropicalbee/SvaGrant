@@ -28,6 +28,7 @@ export interface Dependencies {
   origin: string;
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem">;
   openStore: (databaseName: string) => WalletStore;
+  deleteStore?: (databaseName: string) => void;
   now?: () => number;
 }
 
@@ -331,6 +332,9 @@ export function createSession(deps: Dependencies) {
   return {
     http,
     origin: deps.origin,
+    openStore: deps.openStore,
+    /** Only for a database made for one demonstration. */
+    deleteStore: (name: string) => deps.deleteStore?.(name),
     now,
     practice,
     who,

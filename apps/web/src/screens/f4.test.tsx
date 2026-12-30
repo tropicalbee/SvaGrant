@@ -217,7 +217,9 @@ test("the practice desk has an address of its own", () => {
 });
 
 test("an untrusted request: refuse only it, or stop all", () => {
-  const out = html(<Stop consent={consent()} reload={() => {}} done={() => {}} />);
+  const out = html(
+    <Stop consent={consent()} reload={() => {}} done={() => {}} />,
+  );
   expect(out).toContain("Back to the question");
   expect(out.indexOf("Stop all sharing<")).toBeGreaterThan(0);
   expect(out.indexOf("Stop all sharing<")).toBeLessThan(
@@ -243,7 +245,9 @@ describe("sharing stopped while a request waits", () => {
   });
   test("in the visit", () => {
     const given = data("who", {}, { stopped: true });
-    expect(html(<OwnerVisit data={given} reload={() => {}} />)).toContain(words);
+    expect(html(<OwnerVisit data={given} reload={() => {}} />)).toContain(
+      words,
+    );
   });
 });
 
@@ -275,10 +279,7 @@ test("what happened so far: her answers are hers, to the booking", () => {
 
 test("a booking the hospital refused is not said to be booked", () => {
   // The gateway records OPERATION_EXECUTED for a refusal too.
-  const refused = [
-    item("OPERATION_AUTHORIZED"),
-    item("OPERATION_EXECUTED"),
-  ];
+  const refused = [item("OPERATION_AUTHORIZED"), item("OPERATION_EXECUTED")];
   const { end } = story(refused, null, "", {});
   expect(end.flatMap((line) => line.lines).join(" ")).toBe("Yes, book it.");
   expect(entries(refused).map((entry) => entry.text)).toEqual([
@@ -368,10 +369,7 @@ describe("the list never invites a second booking", () => {
 describe("after time ran out", () => {
   const expired = (another: boolean) =>
     html(
-      <OwnerVisit
-        data={data("expired", {}, { another })}
-        reload={() => {}}
-      />,
+      <OwnerVisit data={data("expired", {}, { another })} reload={() => {}} />,
     );
 
   test("the button starts a booking and does not only open the list", () => {
@@ -454,11 +452,14 @@ describe("taking something away asks first", () => {
   });
 });
 
-test.each(["confirm", "desk-yes"])("%s: the last step is numbered", (screen) => {
-  expect(
-    html(<OwnerVisit data={data(screen)} reload={() => {}} />),
-  ).toContain("Step 4 of 4");
-});
+test.each(["confirm", "desk-yes"])(
+  "%s: the last step is numbered",
+  (screen) => {
+    expect(
+      html(<OwnerVisit data={data(screen)} reload={() => {}} />),
+    ).toContain("Step 4 of 4");
+  },
+);
 
 test("a pass says how long it works", () => {
   const given = data("pass", {}, { owner: false, passCode: "7K2M" });
@@ -494,13 +495,14 @@ describe("the second review", () => {
   const list = (visits: object[], active?: object) =>
     html(<List data={{ visits, waiting: [], active } as never} />);
   const shown = (screen: string, extra: object = {}, more: object = {}) =>
-    html(
-      <OwnerVisit data={data(screen, more, extra)} reload={() => {}} />,
-    );
+    html(<OwnerVisit data={data(screen, more, extra)} reload={() => {}} />);
 
   test("no screen says a booked visit can be changed", () => {
     const out = shown("booked");
-    expect(out).toContain("This demo can’t change or cancel a booked visit.");
+    // Since T13 a visit can be cancelled, but still not moved.
+    expect(out).toContain(
+      "To change the day, cancel this visit and book a new one.",
+    );
     expect(out).not.toContain("To change or cancel");
   });
 
@@ -510,9 +512,7 @@ describe("the second review", () => {
       row("later", "booked", "2030-01-09T04:30:00Z"),
       row("next", "booked"),
     ]);
-    expect(out).toContain(
-      "Your next visit is Thursday 3 January, 10:00 am.",
-    );
+    expect(out).toContain("Your next visit is Thursday 3 January, 10:00 am.");
     expect(out).toContain(">Book another visit<");
   });
 
@@ -554,10 +554,11 @@ describe("the second review", () => {
     expect(booked).not.toContain("not booked yet");
   });
 
-  test("only the desk path says the ID is checked again", () => {
-    const AGAIN = "and the desk checks your ID again.";
-    expect(shown("desk-yes")).toContain(AGAIN);
-    expect(shown("confirm")).not.toContain(AGAIN);
+  test("changing the time does not send her to the desk again", () => {
+    for (const screen of ["desk-yes", "confirm"]) {
+      expect(shown(screen)).not.toContain("checks your ID again");
+      expect(shown(screen)).toContain('href="#/visits/w/change"');
+    }
   });
 
   test("a wait has a way out, and stops only what can be stopped", () => {
@@ -572,11 +573,7 @@ describe("the second review", () => {
   const pass = (extra: object) =>
     html(
       <GuestVisit
-        data={data(
-          "pass",
-          {},
-          { owner: false, passCode: "7K2M", ...extra },
-        )}
+        data={data("pass", {}, { owner: false, passCode: "7K2M", ...extra })}
         reload={() => {}}
       />,
     );
@@ -591,26 +588,27 @@ describe("the second review", () => {
   test.each([
     ["booking", "It is booking one visit."],
     ["unsure", "We don’t know yet if it has booked."],
-  ])("while %s the agent page and the list do not say it can", (screen, words) => {
-    const agent = html(
-      <OwnerVisit data={data(screen)} part="agent" reload={() => {}} />,
-    );
-    expect(agent).toContain(words);
-    expect(agent).not.toContain("It can book one visit");
-    const out = list([row("w", screen)], {
-      workflow_id: "w",
-      expires_at: GRANT_END,
-    });
-    expect(out).toContain(words);
-    expect(out).not.toContain("It can book one visit");
-  });
+  ])(
+    "while %s the agent page and the list do not say it can",
+    (screen, words) => {
+      const agent = html(
+        <OwnerVisit data={data(screen)} part="agent" reload={() => {}} />,
+      );
+      expect(agent).toContain(words);
+      expect(agent).not.toContain("It can book one visit");
+      const out = list([row("w", screen)], {
+        workflow_id: "w",
+        expires_at: GRANT_END,
+      });
+      expect(out).toContain(words);
+      expect(out).not.toContain("It can book one visit");
+    },
+  );
 
   test("what happened on another day names the day", () => {
     const out = html(
       talk({
-        lines: [
-          { who: "you", at: "2029-12-28T10:00:00Z", lines: ["Book."] },
-        ],
+        lines: [{ who: "you", at: "2029-12-28T10:00:00Z", lines: ["Book."] }],
       }),
     );
     expect(out).toContain("Friday 28 December");

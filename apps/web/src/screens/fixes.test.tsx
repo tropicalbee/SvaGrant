@@ -303,7 +303,7 @@ describe("what is said about the other person's link", () => {
 
   test("a link that does not open promises no new one", () => {
     const html = renderToStaticMarkup(<LinkEnded />);
-    expect(html).toContain("We cannot open this link");
+    expect(html).toContain("We can’t open this link");
     expect(html).toContain("tell the person who sent it");
     expect(html).not.toContain("new one");
   });

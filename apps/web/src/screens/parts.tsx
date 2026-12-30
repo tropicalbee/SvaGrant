@@ -67,8 +67,7 @@ export function Values({ items }: { items: [string, React.ReactNode][] }) {
 
 // A link goes somewhere or does something: never neither.
 type LinkItem = { label: string } & (
-  | { href: string; onClick?: never }
-  | { onClick: () => void; href?: never }
+  { href: string; onClick?: never } | { onClick: () => void; href?: never }
 );
 
 export function Links({ items }: { items: LinkItem[] }) {
@@ -136,7 +135,9 @@ export function Question({
       {links && <Links items={links} />}
       {stop && (
         <div className="border-t pt-3">
-          <Links items={[{ label: "Stop, I don’t want this visit", href: stop }]} />
+          <Links
+            items={[{ label: "Stop, I don’t want this visit", href: stop }]}
+          />
         </div>
       )}
     </PanelBody>
@@ -162,7 +163,7 @@ export function Result({
   links,
   ...props
 }: Omit<React.ComponentProps<typeof ResultPanel>, "children"> & {
-  actions?: { no?: Answer; yes?: Answer };
+  actions?: { no?: Answer; yes?: Answer; sending?: "no" | "yes" };
   links?: LinkItem[];
 }) {
   useTitle(props.title);

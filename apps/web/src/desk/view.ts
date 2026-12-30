@@ -16,7 +16,7 @@ export interface Visit {
   name: string | null;
   department: string;
   slot: string;
-  status: "WAITING" | "CHECKED" | "BOOKED" | "REFUSED";
+  status: "WAITING" | "CHECKED" | "BOOKED" | "REFUSED" | "CANCELLED";
   checked_with: "DIGITAL_ID" | "STAFF" | null;
 }
 export interface Counts {
@@ -35,12 +35,15 @@ export const statusWord = {
   CHECKED: "Checked",
   BOOKED: "Booked",
   REFUSED: "Refused",
+  CANCELLED: "Cancelled",
 };
 
 export const department = (id: string) => shortDepartment(departmentName(id));
 
 export function visitTitle(visit: Visit) {
   if (visit.name) return visit.name;
+  // A ticket that waits is typed from the person's phone, never read off here.
+  if (visit.status === "WAITING") return "Waiting at the desk";
   if (visit.ticket) return `Ticket ${visit.ticket}`;
   return visit.status === "REFUSED" && visit.checked_with === null
     ? "Digital ID not accepted"
@@ -60,12 +63,12 @@ export function countsLine(counts: Counts) {
 }
 
 export type HomeView =
-  | { kind: "ticket"; ticket: Waiting }
-  | { kind: "which" | "none" };
+  { kind: "ticket"; ticket: Waiting } | { kind: "which" | "none" };
 
 /**
- * Which question the desk asks. A ticket on screen stays, and so does a field
- * that is being typed in, whatever arrives meanwhile.
+ * Which question the desk asks. Only the typed ticket opens a waiting person's
+ * card. It stays, and so does a field that is being typed in, whatever arrives
+ * meanwhile.
  */
 export function homeView(
   waiting: Waiting[],
@@ -73,8 +76,5 @@ export function homeView(
   typing: boolean,
 ): HomeView {
   if (pinned) return { kind: "ticket", ticket: pinned };
-  if (typing || waiting.length > 1) return { kind: "which" };
-  return waiting[0]
-    ? { kind: "ticket", ticket: waiting[0] }
-    : { kind: "none" };
+  return { kind: typing || waiting.length ? "which" : "none" };
 }

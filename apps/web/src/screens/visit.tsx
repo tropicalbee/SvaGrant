@@ -1,8 +1,9 @@
 // The owner's visit: one question at a time, taken from what the server says.
 import { useEffect, useState } from "react";
-import { CircleAlert } from "lucide-react";
+import { CalendarPlus, CircleAlert } from "lucide-react";
 
 import { booking, session } from "@/api/browser";
+import { ANSWER_LOST } from "@/api/checks";
 import { BOOK } from "@/api/gateway";
 import { names } from "@/api/session";
 import { Actions } from "@/components/app/actions";
@@ -18,10 +19,13 @@ import {
   companion,
   ended,
 } from "@/booking/state";
+import { saveCalendarFile } from "@/booking/calendar";
 import {
   clock,
   day,
   deskHours,
+  HOSPITAL_ADDRESS,
+  HOSPITAL_PHONE,
   shortDepartment,
   slotLong,
   slotShort,
@@ -62,7 +66,7 @@ const soFar = (id: string) => ({
 const myVisits = { yes: { label: "Go to my visits", href: "#/visits" } };
 // What a booked visit says, wherever it is shown.
 const arrive = "When you arrive, say your name at the hospital desk.";
-const change = "This demo can’t change or cancel a booked visit.";
+const change = "To change the day, cancel this visit and book a new one.";
 const toVisits = { href: "#/visits", label: "Back to your visits" };
 
 export function facts(data: Owner) {
@@ -74,6 +78,28 @@ export function facts(data: Owner) {
         { label: "Time", value: time(visit.slot) },
       ]
     : [{ label: "Hospital", value: "Demo Hospital" }];
+}
+
+export function AnswerFailed({
+  part,
+  answer,
+  cancel,
+}: {
+  part?: Extract<Route, { page: "visits" }>["part"];
+  answer: Parameters<typeof Failed>[0]["answer"];
+  cancel: () => void;
+}) {
+  if (part !== "cancel" || !ANSWER_LOST.includes(answer.failed ?? ""))
+    return <Failed answer={answer} />;
+  return (
+    <Result
+      icon="warn"
+      title="We don’t know yet if your visit is cancelled"
+      text="Check your internet connection, then try again."
+      note="It is safe to try again."
+      actions={{ yes: { label: "Try again", onClick: cancel } }}
+    />
+  );
 }
 
 export function OwnerVisit({
@@ -88,20 +114,44 @@ export function OwnerVisit({
   const answer = useAnswer();
   const props = { data, answer, reload };
   const id = data.workflow.workflow_id;
+  // A visit whose time has passed cannot be cancelled.
+  const mayCancel =
+    Boolean(data.visit) && Date.parse(data.visit!.slot) > session.now();
+  const cancel = () =>
+    void answer.run("yes", async () => {
+      try {
+        await booking.cancelVisit(id);
+      } finally {
+        reload();
+      }
+      go(`#/visits/${id}`);
+    });
   if (answer.waiting)
     return <AskAgain answer={answer} name={names[session.who() ?? "meera"]} />;
-  if (answer.failed) return <Failed answer={answer} />;
+  // Before any other screen: it must never read as booked or as cancelled.
+  if (data.screen === "cancel-unfinished")
+    return (
+      <Unfinished
+        again={cancel}
+        failed={Boolean(answer.failed)}
+        sending={answer.sending}
+      />
+    );
+  if (answer.failed)
+    return <AnswerFailed part={part} answer={answer} cancel={cancel} />;
+  if (part === "cancel" && data.screen === "booked" && mayCancel)
+    return <Cancel data={data} answer={answer} yes={cancel} />;
+  if (part === "change" && ["confirm", "desk-yes"].includes(data.screen))
+    return <Form {...props} change />;
   if (part === "agent") return <Agent {...props} />;
   // Asked first; an old address falls through to the screens below.
   if (part === "take-back")
     return mayTakeBack(data) ? <TakeBack {...props} /> : <Agent {...props} />;
-  if (
-    part === "stop-link" &&
-    data.workflow.invitation?.status === "APPROVED"
-  )
+  if (part === "stop-link" && data.workflow.invitation?.status === "APPROVED")
     return <StopLink {...props} />;
   if (part === "so-far") return <SoFar data={data} />;
-  if (part === "add") return <Companion data={data} />;
+  if (part === "add" && data.screen !== "cancelled")
+    return <Companion data={data} />;
   // The address can outlive the question, as after the browser's back button.
   if (part === "stop" && !ended(data.screen) && !atService(data.screen))
     return <Stop {...props} />;
@@ -184,7 +234,23 @@ export function OwnerVisit({
         </Pending>
       );
     case "booked":
-      return <Booked data={data} />;
+      return <Booked data={data} mayCancel={mayCancel} />;
+    case "cancelled":
+      return (
+        <Result
+          icon="no"
+          title="You cancelled this visit"
+          text="Someone else can now take this time."
+          note={
+            <>
+              If someone had a pass for this visit, it has stopped working. The
+              hospital keeps the details you already sent.
+            </>
+          }
+          actions={myVisits}
+          links={[soFar(id)]}
+        />
+      );
     case "unsure":
       return (
         <Result
@@ -226,9 +292,7 @@ export function OwnerVisit({
           title="You stopped. Nothing was booked."
           text="The AI agent has no permission from you any more."
           note={
-            data.visit
-              ? "The hospital keeps what you already sent."
-              : undefined
+            data.visit ? "The hospital keeps what you already sent." : undefined
           }
           actions={myVisits}
         />
@@ -362,8 +426,13 @@ export function Form({
   data,
   answer,
   reload,
+  change,
   loaded,
-}: Props & { loaded?: { options: FormOptions; reason?: string | null } }) {
+}: Props & {
+  /** Opened from the last question, with everything that was sent. */
+  change?: boolean;
+  loaded?: { options: FormOptions; reason?: string | null };
+}) {
   const id = data.workflow.workflow_id;
   const narrow = useNarrow();
   const title = "What is the visit for?";
@@ -376,9 +445,10 @@ export function Form({
   const [failed, setFailed] = useState(false);
   const [round, setRound] = useState(0);
   const [taken, setTaken] = useState(lost?.slot);
+  const before = change ? data.visit : lost;
   const [choice, setChoice] = useState({
-    department: lost?.department ?? "",
-    slot: "",
+    department: before?.department ?? "",
+    slot: change ? (data.visit?.slot ?? "") : "",
     reason: loaded?.reason ?? "",
   });
   const [missing, setMissing] = useState(false);
@@ -387,7 +457,7 @@ export function Form({
     let gone = false;
     setFailed(false);
     // Read once, before the form first shows: never over what she typed.
-    loadForm(id, Boolean(lost) && earlier === undefined).then(
+    loadForm(id, Boolean(before) && earlier === undefined).then(
       ({ options: found, reason }) => {
         if (gone) return;
         setOptions(found);
@@ -419,9 +489,7 @@ export function Form({
       />
     );
   if (!options)
-    return (
-      <LoadingPage title={title} what="Loading the question for you." />
-    );
+    return <LoadingPage title={title} what="Loading the question for you." />;
 
   const send = (event: React.FormEvent) => {
     event.preventDefault();
@@ -440,6 +508,7 @@ export function Form({
         return;
       }
       reload();
+      if (change) go(`#/visits/${id}`);
     });
   };
   const gone =
@@ -456,6 +525,11 @@ export function Form({
     <Page
       title={title}
       lead="Step 2 of 4. Only the hospital sees your answer. The AI agent can’t."
+      back={
+        change
+          ? { href: `#/visits/${id}`, label: "Back to the question" }
+          : undefined
+      }
     >
       <Panel>
         <form onSubmit={send} noValidate>
@@ -583,10 +657,7 @@ function Confirm({ data, answer, reload }: Props) {
       : []),
   ];
   return (
-    <Page
-      title={title}
-      lead={`Step 4 of 4. You have until ${until}.`}
-    >
+    <Page title={title} lead={`Step 4 of 4. You have until ${until}.`}>
       <Panel>
         <Facts items={items} />
         <PanelBody className="flex flex-col gap-4 border-t">
@@ -611,19 +682,23 @@ function Confirm({ data, answer, reload }: Props) {
                 }),
             }}
           />
-          <Note>
-            If you say no, nothing is booked. Wrong day? Say no, then ask for a
-            new visit. You answer the questions again
-            {desk && ", and the desk checks your ID again"}.
-          </Note>
-          {!desk && <Links items={[soFar(id)]} />}
+          <Note>If you say no, nothing is booked.</Note>
+          <Links
+            items={[
+              {
+                label: "Change the day or time",
+                href: `#/visits/${id}/change`,
+              },
+              ...(desk ? [] : [soFar(id)]),
+            ]}
+          />
         </PanelBody>
       </Panel>
     </Page>
   );
 }
 
-function Booked({ data }: { data: Owner }) {
+function Booked({ data, mayCancel }: { data: Owner; mayCancel: boolean }) {
   const id = data.workflow.workflow_id;
   const visit = data.visit;
   const name = visit ? shortDepartment(visit.name) : "Hospital visit";
@@ -636,6 +711,14 @@ function Booked({ data }: { data: Owner }) {
     href: `#/visits/${id}/add`,
   };
   useTitle(justBooked ? "Your visit is booked" : name);
+  const calendar = visit && {
+    label: "Add to calendar",
+    icon: CalendarPlus,
+    onClick: () => saveCalendarFile(visit.slot),
+  };
+  const cancelling = mayCancel
+    ? [{ label: "Cancel this visit", href: `#/visits/${id}/cancel` }]
+    : [];
   if (justBooked && visit)
     return (
       <Result
@@ -644,14 +727,21 @@ function Booked({ data }: { data: Owner }) {
         text={`${name} at Demo Hospital, ${day(visit.slot)} at ${time(visit.slot)}.`}
         note={
           <>
-            {arrive} {change}
+            {arrive} {mayCancel && change}
             <span className="mt-2 block">
               The AI agent can’t book again without asking you.
             </span>
           </>
         }
         actions={{ no: mayAdd ? add : undefined, ...myVisits }}
-        links={[soFar(id)]}
+        // This tab keeps showing this screen, so both are here too.
+        links={[
+          soFar(id),
+          ...(calendar
+            ? [{ label: calendar.label, onClick: calendar.onClick }]
+            : []),
+          ...cancelling,
+        ]}
       />
     );
   return (
@@ -668,25 +758,105 @@ function Booked({ data }: { data: Owner }) {
         <Facts
           items={[
             ...(ticket ? [{ label: "Your ticket", value: ticket }] : []),
-            ...facts(data),
+            ...(visit
+              ? [
+                  { label: "Day", value: day(visit.slot) },
+                  { label: "Time", value: time(visit.slot) },
+                ]
+              : []),
+            {
+              label: "Where",
+              value: <MadeUp what="address">{HOSPITAL_ADDRESS}</MadeUp>,
+            },
+            {
+              label: "Phone",
+              value: <MadeUp what="number">{HOSPITAL_PHONE}</MadeUp>,
+            },
           ]}
         />
         <PanelBody className="flex flex-col gap-4 border-t">
           {along === "none" ? (
-            mayAdd && <Actions no={add} />
+            (calendar || mayAdd) && (
+              <Actions
+                no={calendar || add}
+                yes={calendar && mayAdd ? { ...add, outline: true } : undefined}
+              />
+            )
           ) : (
-            <Companion data={data} inline />
+            <>
+              {calendar && <Actions no={calendar} />}
+              <Companion data={data} inline />
+            </>
           )}
           <Note>
             {ticket
               ? "The hospital did not store your name, so it finds you by this ticket."
               : arrive}{" "}
-            {change}
+            {mayCancel && change}
           </Note>
-          <Links items={[soFar(id)]} />
+          <Links items={[soFar(id), ...cancelling]} />
         </PanelBody>
       </Panel>
     </Page>
+  );
+}
+
+function MadeUp({ what, children }: { what: string; children: string }) {
+  return (
+    <>
+      {children}
+      <span className="block font-normal text-muted-foreground">
+        Made-up {what}
+      </span>
+    </>
+  );
+}
+
+function Cancel({
+  data,
+  answer,
+  yes,
+}: {
+  data: Owner;
+  answer: Answering;
+  yes: () => void;
+}) {
+  const id = data.workflow.workflow_id;
+  const visit = data.visit!;
+  return (
+    <Question
+      title="Cancel this visit?"
+      lead={`${shortDepartment(visit.name)}, ${slotLong(visit.slot)}.`}
+      no={{ label: "No, keep it", href: `#/visits/${id}` }}
+      yes={{ label: "Yes, cancel the visit", onClick: yes }}
+      sending={answer.sending}
+      note="Someone else can then take this time. If someone has a pass for this visit, it stops working. The hospital keeps the details you already sent."
+    />
+  );
+}
+
+function Unfinished({
+  again,
+  failed,
+  sending,
+}: {
+  again: () => void;
+  failed: boolean;
+  sending?: "no" | "yes";
+}) {
+  return (
+    <Result
+      icon="warn"
+      title="We could not finish cancelling"
+      text="The time is free again, but a pass for this visit may still work."
+      note={
+        failed
+          ? "It did not work just now. Try again in a little while."
+          : undefined
+      }
+      actions={{ yes: { label: "Try again", onClick: again }, sending }}
+      links={[{ label: "Go to my visits", href: "#/visits" }]}
+    />
   );
 }
 

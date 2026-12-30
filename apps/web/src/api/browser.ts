@@ -12,6 +12,7 @@ export const session = createSession({
   origin: window.location.origin,
   storage: window.localStorage,
   openStore: (databaseName) => new WalletStore({ databaseName }),
+  deleteStore: (databaseName) => void indexedDB.deleteDatabase(databaseName),
 });
 
 export const booking = createBooking(session);

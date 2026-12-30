@@ -2,13 +2,21 @@
 // read the credential and present the approved details.
 import {
   buildPresentation,
+  requestCredential,
   sendPresentation,
+  type WalletStore,
 } from "@svagrant/wallet-core";
 
-import { codeOf, list, LiveError } from "@/live/http";
+import { codeOf, list, LiveError, text } from "@/live/http";
 
 import { ANSWER_LOST, requireMatch } from "./checks";
-import type { Session } from "./session";
+import { ISSUER, type Session } from "./session";
+
+/** Another place than the person's own wallet to present from. */
+export interface Holder {
+  store: WalletStore;
+  profileId: string;
+}
 
 export interface Consent {
   request_id: string;
@@ -162,8 +170,43 @@ export function walletClient(session: Session) {
         if (!approved || codeOf(error) !== "CONFLICT") throw error;
       }
     },
+    /**
+     * A credential whose time has run out, for the demonstration. It gets a
+     * database of its own, so that no visit can ever pick it up.
+     */
+    async expired<T>(work: (from: Holder) => Promise<T>): Promise<T> {
+      const name = `svagrant-expired-${crypto.randomUUID()}`;
+      const store = session.openStore(name);
+      const profileId = "expired";
+      try {
+        await store.createProfile(profileId, name);
+        await store.unlock(profileId, name);
+        const offer = await session.wallet("/v1/credential-offers", {
+          body: { expired: true },
+          expect: 201,
+        });
+        await session.http.viaWallet("CREDENTIAL_FAILED", () =>
+          requestCredential(store, profileId, {
+            url: session.origin,
+            identifier: ISSUER,
+            preAuthorizedCode: text(offer, "pre_authorized_code"),
+            fetch: session.http.guarded,
+          }),
+        );
+        return await work({ store, profileId });
+      } finally {
+        store.lock();
+        await store.close().catch(() => {});
+        session.deleteStore(name);
+      }
+    },
     // Call only after the password check, for the request that is on screen.
-    async share(shown: Consent, service: Verifier) {
+    // `twice` sends the same copy again and gives back the second answer.
+    async share(
+      shown: Consent,
+      service: Verifier,
+      { from, twice }: { from?: Holder; twice?: boolean } = {},
+    ): Promise<string | undefined> {
       checkConsent(shown, service);
       // Stopped sharing stops the approval too, not only the sending.
       const stopped = await session.asPerson(async ({ store, profileId }) =>
@@ -184,14 +227,21 @@ export function walletClient(session: Session) {
           throw error;
         throw new LiveError("PRESENTATION_FAILED");
       };
+      // Kept in this function only, and only for the one copy of `twice`.
+      let presentation = "";
       const sending = session.asPerson(({ store, profileId }) =>
-        session.http.viaWallet("PRESENTATION_FAILED", async () =>
-          sendPresentation(
-            await buildPresentation(store!, profileId, {
+        session.http.viaWallet("PRESENTATION_FAILED", async () => {
+          presentation = await buildPresentation(
+            from?.store ?? store!,
+            from?.profileId ?? profileId,
+            {
               approvedClaims: claims,
               audience: service,
               nonce: String(approved.nonce),
-            }),
+            },
+          );
+          return sendPresentation(
+            presentation,
             service,
             {
               [service]: `${session.origin}/svc/${
@@ -200,13 +250,32 @@ export function walletClient(session: Session) {
             },
             shown.verifier_challenge_ref,
             session.http.guarded,
-          ),
-        ),
+          );
+        }),
       );
       const sent = await sending.catch(unclear);
       held().delete(shown.request_id);
       if (sent.status !== 200 || sent.result !== "VERIFIED")
         throw new LiveError("REJECTED");
+      if (!twice) return;
+      // wallet-core reads no refusal code, so the copy goes on the page's own
+      // road: the same two fields to the same address.
+      try {
+        const again = await session.http.send(
+          service === "demo-hospital" ? "hospital" : "attendant",
+          "/verifications/presentations",
+          {
+            body: {
+              challenge_ref: shown.verifier_challenge_ref,
+              presentation,
+            },
+          },
+        );
+        return String(again.result);
+      } catch (error) {
+        if (codeOf(error) === "NONCE_REPLAY") return "NONCE_REPLAY";
+        throw error;
+      }
     },
   };
 }

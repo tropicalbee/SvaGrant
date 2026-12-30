@@ -22,6 +22,11 @@ import { delegation, ended, passScreen, visitScreen } from "./state";
 const AGENTS_TURN = ["working", "booking", "unsure"];
 // How long before a run that ended, or never started, is asked about again.
 const RUN_AGAIN_MS = 30_000;
+const REFUSALS = [
+  "OPERATION_DECLINED",
+  "CONSENT_REJECTED",
+  "DELEGATION_REJECTED",
+];
 
 export type KnownVisit = Visit & { name: string };
 
@@ -41,6 +46,8 @@ export function createBooking(
   const finished = new Map<string, KnownVisit>();
   const looked = new Map<string, number>();
   const departments = new Map<string, string>();
+  // Whether she said no, for a cancelled branch: that no longer changes.
+  const refusals = new Map<string, boolean>();
   // Workflows whose last booking read said that no answer came.
   const unanswered = new Set<string>();
   let run: { id: string; token: string; workflow?: string } | null = null;
@@ -51,6 +58,7 @@ export function createBooking(
     finished.clear();
     looked.clear();
     unanswered.clear();
+    refusals.clear();
     run = null;
   }
 
@@ -135,6 +143,23 @@ export function createBooking(
     return unanswered.has(workflow);
   }
 
+  // Her no can be older than the first page of her activity.
+  async function saidNo(workflow: string) {
+    let said = refusals.get(workflow);
+    if (said !== undefined) return said;
+    let cursor: string | null | undefined;
+    do {
+      const page = await gateway.activityPage(cursor ?? undefined);
+      said = page.items.some(
+        (item) =>
+          item.workflow_id === workflow && REFUSALS.includes(item.event_type),
+      );
+      cursor = page.next;
+    } while (!said && cursor);
+    refusals.set(workflow, said!);
+    return said!;
+  }
+
   async function read(
     workflow: Workflow,
     grants: Grant[],
@@ -149,14 +174,20 @@ export function createBooking(
       op.state === "EXECUTING" &&
       (await noAnswer(workflow.workflow_id, operation, bookings));
     if (!owner) {
-      const screen = passScreen({ op, grant, unanswered: waiting });
-      const made =
-        screen === "pass"
-          ? (await bookings()).find(
-              (item) =>
-                item.workflow_id === workflow.workflow_id && item.pass_code,
-            )
-          : undefined;
+      let screen = passScreen({ op, grant, unanswered: waiting });
+      const hers = async () =>
+        (await bookings()).find(
+          (item) =>
+            item.workflow_id === workflow.workflow_id &&
+            item.operation === PASS &&
+            item.state === "SUCCEEDED",
+        );
+      // Cancelled with a pass made, or without her own no: the visit is gone.
+      if (op.state === "CANCELLED") {
+        if (await hers()) screen = "pass-ended";
+        else if (!(await saidNo(workflow.workflow_id))) screen = "no-pass";
+      }
+      const made = screen === "pass" ? await hers() : undefined;
       return {
         owner: false as const,
         workflow,
@@ -168,6 +199,8 @@ export function createBooking(
         passAt: made?.created_at,
       };
     }
+    // Cancelled meanwhile: the booked visit kept here is out of date.
+    if (op.state === "CANCELLED") finished.delete(workflow.workflow_id);
     // Before the permission there is nothing at the hospital to read.
     const visit =
       grant && grant.status !== "PROPOSED"
@@ -206,8 +239,7 @@ export function createBooking(
         : undefined;
     const stopped = consent ? await wallet.sharingStopped() : false;
     // A new visit is offered only when no other one is open.
-    const another =
-      found.screen === "expired" && (await otherOpen(id, grants));
+    const another = found.screen === "expired" && (await otherOpen(id, grants));
     return { ...found, consent, stopped, another };
   }
 
@@ -334,6 +366,15 @@ export function createBooking(
       await runner.stop(run).catch(() => undefined);
   }
 
+  async function cancelVisit(workflow: string) {
+    try {
+      await gateway.cancelVisit(workflow);
+    } finally {
+      // Also after a failure: part of it may be done.
+      finished.delete(workflow);
+    }
+  }
+
   async function allow(grantId: string, workflow: string, operation: string) {
     const grant = await gateway.grant(grantId);
     requireMatch(grant, {
@@ -358,12 +399,14 @@ export function createBooking(
     gateway,
     wallet,
     hospital,
+    runner,
     facts,
     visit,
     home,
     consentFor,
     book,
     stopVisit,
+    cancelVisit,
     allow,
     form,
     async reason(workflow: string) {

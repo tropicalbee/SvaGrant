@@ -191,6 +191,16 @@ const consent = (change: Partial<Consent> = {}): Consent => ({
 
 afterEach(() => vi.restoreAllMocks());
 
+test("the limit on digital ID offers arrives as RATE_LIMITED", async () => {
+  const tab = await signedIn();
+  tab.server.override.set("POST /svc/wallet/v1/credential-offers", () =>
+    Response.json({ error: "RATE_LIMITED" }, { status: 429 }),
+  );
+  await expect(tab.wallet.expired(async () => {})).rejects.toThrow(
+    "RATE_LIMITED",
+  );
+});
+
 describe("session", () => {
   test("PRIV: storage and the log never get a token, nonce, claim or link", async () => {
     const log = (["log", "info", "warn", "error", "debug"] as const).map(

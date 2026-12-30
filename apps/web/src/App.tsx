@@ -20,7 +20,9 @@ function NotLoaded() {
       <h1 tabIndex={-1} className="text-title font-medium">
         This screen did not load
       </h1>
-      <p className="mt-2">Check your connection, then reload the page.</p>
+      <p className="mt-2">
+        Check your internet connection, then reload the page.
+      </p>
     </div>
   );
 }
@@ -37,7 +39,12 @@ const Start = screen(() => import("@/screens/start").then((m) => m.default));
 const Visits = screen(() => import("@/screens/visits").then((m) => m.default));
 const Join = screen(() => import("@/screens/join").then((m) => m.default));
 const Desk = screen(() => import("@/screens/desk").then((m) => m.default));
-const Missing = screen(() => import("@/screens/missing").then((m) => m.default));
+const Stopped = screen(() =>
+  import("@/screens/stopped").then((m) => m.default),
+);
+const Missing = screen(() =>
+  import("@/screens/missing").then((m) => m.default),
+);
 const Wallet = screen(() => import("@/screens/wallet").then((m) => m.default));
 const Developer = screen(() =>
   import("@/developer/page").then((m) => m.DeveloperPage),
@@ -46,6 +53,7 @@ const Developer = screen(() =>
 // Which link of the frame is the current one.
 const current: Partial<Record<Route["page"], Screen>> = {
   visits: "visits",
+  stopped: "visits",
   wallet: "wallet",
   desk: "desk",
   developer: "developer",
@@ -92,9 +100,7 @@ export function App() {
                   }
                 : undefined
           }
-          onSignOut={
-            route.page === "desk" ? staff?.signOut : person?.signOut
-          }
+          onSignOut={route.page === "desk" ? staff?.signOut : person?.signOut}
           signOutLabel={route.page === "desk" ? staff?.label : undefined}
         >
           {/* Keyed: no screen waits behind the one before it. */}
@@ -117,6 +123,7 @@ export function App() {
             {route.page === "start" && <Start />}
             {route.page === "visits" && <Visits route={route} />}
             {route.page === "join" && <Join />}
+            {route.page === "stopped" && <Stopped kind={route.id} />}
             {route.page === "wallet" && <Wallet route={route} />}
             {route.page === "desk" && <Desk route={route} />}
             {route.page === "developer" && <Developer id={route.id} />}

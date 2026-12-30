@@ -3,7 +3,13 @@ import { describe, expect, test } from "vitest";
 import { departments } from "../../../../services/hospital/src/visits";
 
 import { createDesk, departments as names, IDLE_MS } from "./session";
-import { homeView, visitTitle, visitLine, countsLine, type Visit } from "./view";
+import {
+  homeView,
+  visitTitle,
+  visitLine,
+  countsLine,
+  type Visit,
+} from "./view";
 
 const TOKEN = `sgk_${"t".repeat(43)}`;
 
@@ -140,12 +146,14 @@ const waiting = (ticket: string) => ({
 });
 
 describe("what the desk shows", () => {
+  test("a waiting person's card opens only after the ticket was typed", () => {
+    expect(homeView([waiting("4B7E")], undefined, false)).toEqual({
+      kind: "which",
+    });
+  });
+
   test("a new ticket never replaces the one on screen", () => {
     const first = waiting("4B7E");
-    expect(homeView([first], undefined, false)).toEqual({
-      kind: "ticket",
-      ticket: first,
-    });
     expect(homeView([waiting("9C2D"), first], first, false)).toEqual({
       kind: "ticket",
       ticket: first,
@@ -185,6 +193,16 @@ describe("what the desk shows", () => {
     expect(visitLine(visit({ ticket: "7A10" }))).toMatch(
       /^No name stored\. Eye clinic, /,
     );
+  });
+
+  test("a waiting person's ticket is in no title, so it cannot be copied", () => {
+    const at = {
+      status: "WAITING",
+      ticket: "4B7E",
+      checked_with: null,
+    } as const;
+    expect(visitTitle(visit(at))).toBe("Waiting at the desk");
+    expect(visitLine(visit(at))).not.toContain("4B7E");
   });
 
   test("counts leave the zeros out", () => {

@@ -6,7 +6,7 @@ import type { Session } from "./session";
 export interface Visit {
   department: string;
   slot: string;
-  status: "ASKED" | "BOOKED" | "NOT_BOOKED";
+  status: "ASKED" | "BOOKED" | "NOT_BOOKED" | "CANCELLED";
 }
 
 export function hospitalClient(session: Session) {

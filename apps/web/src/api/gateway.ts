@@ -43,6 +43,8 @@ export interface Booking {
   state: string;
   created_at: string;
   pass_code?: string | null;
+  /** Set once the visit is cancelled; then there is no pass code. */
+  cancelled_at?: string | null;
 }
 export interface Activity {
   event_type: string;
@@ -79,6 +81,16 @@ export function gatewayClient(session: Session) {
     grants: () => items<Grant>("/delegations?limit=50"),
     bookings: () => items<Booking>("/bookings?limit=50"),
     activity: () => items<Activity>("/activity?limit=50"),
+    /** One page, newest first, with the cursor of the older one. */
+    activityPage: async (cursor?: string) => {
+      const page = await session.gateway(
+        `${api}/activity?limit=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+      );
+      return {
+        items: list(page, "items") as Activity[],
+        next: page.next_cursor as string | null | undefined,
+      };
+    },
     invitations: () => items<Invitation>("/invitations?limit=50"),
     /** The owner's record of one workflow (docs/app-contract.md, "Trace"). */
     trace: async (id: string) => {
@@ -89,12 +101,13 @@ export function gatewayClient(session: Session) {
       return found as unknown as Trace;
     },
     grant: async (id: string) =>
-      (await session.gateway(
-        `${api}/delegations/${id}`,
-      )) as unknown as Grant,
+      (await session.gateway(`${api}/delegations/${id}`)) as unknown as Grant,
     approveGrant: (id: string) => post(`/delegations/${id}/approve`),
     revokeGrant: (id: string) => post(`/delegations/${id}/revoke`),
     cancel: (workflow: string) => post(`/workflows/${workflow}/cancel`),
+    /** Safe to send again: it finishes what an earlier call left. */
+    cancelVisit: (workflow: string) =>
+      post(`/workflows/${workflow}/visit/cancel`),
     approveOperation: (ref: string) => post(`/operations/${ref}/approve`),
     declineOperation: (ref: string) => post(`/operations/${ref}/decline`),
     chooseDesk: (consent: string) =>
@@ -125,7 +138,10 @@ export function gatewayClient(session: Session) {
         { service_id: "demo-attendant", operation: PASS },
         201,
       );
-      return { token: text(made, "token"), expiresAt: text(made, "expires_at") };
+      return {
+        token: text(made, "token"),
+        expiresAt: text(made, "expires_at"),
+      };
     },
     stopInvitation: (id: string) =>
       post(`/invitations/${id}/decision`, { decision: "REJECTED" }),

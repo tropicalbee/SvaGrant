@@ -1,5 +1,7 @@
 import { ChevronRight, type LucideIcon } from "lucide-react";
 
+import { cn } from "@/lib/utils";
+
 export function ChoiceList({ children }: { children: React.ReactNode }) {
   return (
     <ul className="min-w-0 divide-y overflow-hidden rounded-xl border bg-card">
@@ -9,7 +11,7 @@ export function ChoiceList({ children }: { children: React.ReactNode }) {
 }
 
 const row =
-  "grid min-h-21 w-full cursor-pointer grid-cols-[26px_minmax(0,1fr)_22px] items-center gap-4 p-4 text-left hover:bg-muted focus-visible:-outline-offset-2 min-[760px]:gap-5 min-[760px]:px-6";
+  "grid min-h-21 w-full cursor-pointer items-center gap-4 p-4 text-left hover:bg-muted focus-visible:-outline-offset-2 min-[760px]:gap-5 min-[760px]:px-6";
 
 // A choice carries its short answer already.
 export function ChoiceRow({
@@ -19,15 +21,21 @@ export function ChoiceRow({
   href,
   onClick,
 }: {
-  icon: LucideIcon | React.ComponentType<{ size?: number }>;
+  icon?: LucideIcon | React.ComponentType<{ size?: number }>;
   name: string;
   answer: React.ReactNode;
   href?: string;
   onClick?: () => void;
 }) {
+  const classes = cn(
+    row,
+    Icon
+      ? "grid-cols-[26px_minmax(0,1fr)_22px]"
+      : "grid-cols-[minmax(0,1fr)_22px]",
+  );
   const content = (
     <>
-      <Icon size={26} aria-hidden="true" />
+      {Icon && <Icon size={26} aria-hidden="true" />}
       <span className="min-w-0">
         <span className="block text-head font-medium">{name}</span>
         <span className="block text-muted-foreground">{answer}</span>
@@ -38,11 +46,11 @@ export function ChoiceRow({
   return (
     <li>
       {href ? (
-        <a href={href} onClick={onClick} className={row}>
+        <a href={href} onClick={onClick} className={classes}>
           {content}
         </a>
       ) : (
-        <button type="button" onClick={onClick} className={row}>
+        <button type="button" onClick={onClick} className={classes}>
           {content}
         </button>
       )}

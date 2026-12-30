@@ -2,16 +2,23 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 export type Route =
   | { page: "home" | "start" | "join" | "missing" }
-  | { page: "visits"; id?: string; part?:
+  | {
+      page: "visits";
+      id?: string;
+      part?:
         | "agent"
         | "so-far"
         | "add"
         | "ticket"
         | "stop"
         | "take-back"
-        | "stop-link" }
+        | "stop-link"
+        | "cancel"
+        | "change";
+    }
   | { page: "wallet"; part?: "who" | "log" | "stop" | "switch" }
   | { page: "desk"; part?: "visits" | "pass" | "practice"; id?: string }
+  | { page: "stopped"; id?: "too-much" | "taken-back" | "twice" | "run-out" }
   | { page: "developer"; id?: string };
 
 const id = "[A-Za-z0-9_-]{1,64}";
@@ -19,12 +26,15 @@ const id = "[A-Za-z0-9_-]{1,64}";
 const table: [RegExp, Route["page"], ...("id" | "part")[]][] = [
   [/^#\/start$/, "start"],
   [
-    new RegExp(`^#/visits(?:/(${id})(?:/(agent|so-far|add|ticket|stop|take-back|stop-link))?)?$`),
+    new RegExp(
+      `^#/visits(?:/(${id})(?:/(agent|so-far|add|ticket|stop|take-back|stop-link|cancel|change))?)?$`,
+    ),
     "visits",
     "id",
     "part",
   ],
   [/^#\/desk\/(pass|practice)$/, "desk", "part"],
+  [/^#\/stopped(?:\/(too-much|taken-back|twice|run-out))?$/, "stopped", "id"],
   [/^#\/join$/, "join"],
   [/^#\/wallet(?:\/(who|log|stop|switch))?$/, "wallet", "part"],
   [new RegExp(`^#/desk(?:/(visits)(?:/(${id}))?)?$`), "desk", "part", "id"],
@@ -134,8 +144,6 @@ function watchMain(changed: () => void) {
 
 const titles: Partial<Record<Route["page"], string>> = {
   home: "SvaGrant",
-  desk: "Front desk - Demo Hospital",
-  developer: "Workflow trace - SvaGrant",
   missing: "This page does not exist - SvaGrant",
 };
 

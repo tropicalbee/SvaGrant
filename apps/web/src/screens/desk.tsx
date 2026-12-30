@@ -80,11 +80,7 @@ export default function Desk({
   ) : undefined;
   if (route.part === "pass") return <CheckPass />;
   if (route.part === "visits")
-    return route.id ? (
-      <OneVisit key={route.id} id={route.id} />
-    ) : (
-      <AllVisits />
-    );
+    return route.id ? <OneVisit key={route.id} id={route.id} /> : <AllVisits />;
   return <Home notice={practice} practising={Boolean(practice)} />;
 }
 
@@ -143,6 +139,18 @@ function NoConnection({ since, retry }: { since?: number; retry: () => void }) {
 
 type Outcome = "registered" | "refused" | "ended" | "lost";
 
+// A page of the home screen, with its own tab title.
+function DeskPage(props: React.ComponentProps<typeof Page>) {
+  useTitle(props.title);
+  return <Page {...props} />;
+}
+
+function DeskLoading() {
+  const title = "Front desk";
+  useTitle(title);
+  return <LoadingPage title={title} what="Loading who is waiting." />;
+}
+
 function Home({
   notice,
   practising,
@@ -173,9 +181,8 @@ function Home({
   const view = data && homeView(data.waiting, pinned, typed !== "");
 
   useEffect(() => {
-    if (view?.kind === "ticket" && !pinned) setPinned(view.ticket);
     // Answered at another desk, or ran out, while nobody was answering it.
-    else if (
+    if (
       pinned &&
       !sending &&
       !refusing &&
@@ -211,9 +218,9 @@ function Home({
   }
 
   if (outcome) return <Answered {...outcome} done={back} />;
-  if (error) return <NoConnection since={updated.current} retry={load.reload} />;
-  if (!data || !view)
-    return <LoadingPage title="Front desk" what="Loading who is waiting." />;
+  if (error)
+    return <NoConnection since={updated.current} retry={load.reload} />;
+  if (!data || !view) return <DeskLoading />;
 
   const quiet = data !== seen.current;
   const rows = (
@@ -251,7 +258,7 @@ function Home({
   if (view.kind === "ticket") {
     const { ticket } = view;
     screen = refusing ? (
-      <Page
+      <DeskPage
         title={`Refuse ticket ${ticket.ticket}?`}
         lead="The visit will not be booked. You can’t undo this."
         notice={notice}
@@ -269,25 +276,23 @@ function Home({
             <Note>They can ask for a new visit and get a new ticket.</Note>
           </PanelBody>
         </Panel>
-      </Page>
+      </DeskPage>
     ) : (
-      <Page
+      <DeskPage
         title={`Ticket ${ticket.ticket}: is the ID theirs?`}
         lead={`Their phone must show ${ticket.ticket}. Look at the ID and the person. Don’t copy anything from it.`}
         notice={notice}
-        // Picked from several: the way back to the others.
-        back={
-          data.waiting.length > 1
-            ? {
-                href: "#/desk",
-                label: `Back to the ${data.waiting.length} people waiting`,
-                onClick: () => {
-                  seen.current = data;
-                  setPinned(undefined);
-                },
-              }
-            : undefined
-        }
+        back={{
+          href: "#/desk",
+          label:
+            data.waiting.length > 1
+              ? `Back to the ${data.waiting.length} people waiting`
+              : "Back to the desk",
+          onClick: () => {
+            seen.current = data;
+            setPinned(undefined);
+          },
+        }}
       >
         <Panel>
           <Facts
@@ -315,7 +320,7 @@ function Home({
           </PanelBody>
         </Panel>
         {rows}
-      </Page>
+      </DeskPage>
     );
   } else if (view.kind === "which")
     screen = (
@@ -335,7 +340,7 @@ function Home({
     );
   else
     screen = (
-      <Page
+      <DeskPage
         title="No one is waiting"
         lead="You don’t need to do anything."
         notice={notice}
@@ -347,18 +352,20 @@ function Home({
                 To get a ticket, book a visit as Meera and choose “No digital
                 ID?”
               </p>
-              <Actions no={{ label: "Book a visit as Meera", href: "#/start" }} />
+              <Actions
+                no={{ label: "Book a visit as Meera", href: "#/start" }}
+              />
             </PanelBody>
           </Panel>
         )}
         {data.next && <NextVisit visit={data.next} />}
         {rows}
-      </Page>
+      </DeskPage>
     );
   return <div data-quiet={quiet}>{screen}</div>;
 }
 
-function Which({
+export function Which({
   waiting,
   typed,
   onType,
@@ -423,18 +430,6 @@ function Which({
           </form>
         </PanelBody>
       </Panel>
-      <h2 className="mt-2">Or press it here</h2>
-      <ChoiceList>
-        {waiting.map((item) => (
-          <ChoiceRow
-            key={item.ticket}
-            icon={Ticket}
-            name={`Ticket ${item.ticket}`}
-            answer={`${department(item.department)}, ${slotLong(item.slot)}.`}
-            onClick={() => pick(item)}
-          />
-        ))}
-      </ChoiceList>
       {children}
     </Page>
   );
@@ -469,7 +464,10 @@ function NextVisit({ visit }: { visit: Visit }) {
   }, [visit.visit_id]);
   return (
     <Panel aria-labelledby="next-visit">
-      <h2 id="next-visit" className="px-4 pt-5 text-head font-medium min-[760px]:px-6">
+      <h2
+        id="next-visit"
+        className="px-4 pt-5 text-head font-medium min-[760px]:px-6"
+      >
         Next visit
       </h2>
       <Facts
@@ -586,7 +584,8 @@ function AllVisits() {
   useTitle("All visits");
 
   const { data, error } = load;
-  if (error) return <NoConnection since={updated.current} retry={load.reload} />;
+  if (error)
+    return <NoConnection since={updated.current} retry={load.reload} />;
   if (!data)
     return <LoadingPage title="All visits" what="Loading the list." rows={4} />;
   const { counts } = data;
@@ -595,7 +594,11 @@ function AllVisits() {
     all: counts.waiting + counts.booked + counts.refused,
   };
   return (
-    <Page title="All visits" lead="Waiting first, then the soonest." back={toDesk}>
+    <Page
+      title="All visits"
+      lead="Waiting first, then the soonest."
+      back={toDesk}
+    >
       <Field label="Find a ticket or a name">
         {(control) => (
           <Input
@@ -680,7 +683,9 @@ function AllVisits() {
         </Panel>
       )}
       {data.more && (
-        <Actions no={{ label: "Show more", onClick: () => setPages(pages + 1) }} />
+        <Actions
+          no={{ label: "Show more", onClick: () => setPages(pages + 1) }}
+        />
       )}
     </Page>
   );
@@ -711,7 +716,8 @@ function OneVisit({ id }: { id: string }) {
         actions={{ yes: { label: "All visits", href: "#/desk/visits" } }}
       />
     );
-  if (error) return <NoConnection since={updated.current} retry={load.reload} />;
+  if (error)
+    return <NoConnection since={updated.current} retry={load.reload} />;
   if (!data)
     return <LoadingPage title="One moment" what="Loading the visit." />;
 
@@ -720,6 +726,7 @@ function OneVisit({ id }: { id: string }) {
     CHECKED: "Checked. They still have to say yes on their phone. For",
     BOOKED: "Booked for",
     REFUSED: "Refused. Nothing was booked for",
+    CANCELLED: "The patient cancelled. Nothing is booked for",
   }[data.status];
   const show = async () => {
     setAsking(true);
@@ -825,7 +832,11 @@ function CheckPass() {
       />
     );
   return (
-    <Page title={title} lead="The person shows a code on their phone." back={toDesk}>
+    <Page
+      title={title}
+      lead="The person shows a code on their phone."
+      back={toDesk}
+    >
       <Panel>
         <PanelBody>
           <form onSubmit={check} noValidate className="flex flex-col gap-4">

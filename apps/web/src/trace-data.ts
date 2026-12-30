@@ -83,6 +83,7 @@ export type AuditEventType =
   | "VERIFICATION_SUCCEEDED"
   | "OPERATION_AUTHORIZED"
   | "OPERATION_DECLINED"
+  | "VISIT_CANCELLED"
   | "OPERATION_EXECUTED"
   | "GRANT_CONSUMED";
 
@@ -202,7 +203,7 @@ export const CALLS: Call[] = [
     outcome: "ACTIVE",
     sent: {},
     received: grant("ACTIVE"),
-    rule: "Only the grant's subject can approve, with a citizen session and CSRF token. No agent route exists.",
+    rule: "Only the grant's subject can approve, with a citizen session and CSRF token. No AI agent route exists.",
     lines: [[18, 19]],
     kept: ["citizen session cookie", "CSRF token"],
     audit: ["DELEGATION_APPROVED"],
@@ -224,7 +225,7 @@ export const CALLS: Call[] = [
     },
     rule: "Needs an active workflow delegation. The URL is fixed registry data with no citizen value in it.",
     kept: ["department", "time slot", "reason for the visit"],
-    note: "Offered to MCP agents. SvaGrant's own agent waits instead.",
+    note: "Offered to AI agents over MCP. SvaGrant's own AI agent waits instead.",
   },
   {
     id: "intent",
@@ -422,7 +423,7 @@ export const CALLS: Call[] = [
     },
     rule: "This route changes no state, creates no grant and approves nothing.",
     kept: ["the private booking details", "the power to approve"],
-    note: "Offered to MCP agents. SvaGrant's own agent waits instead.",
+    note: "Offered to AI agents over MCP. SvaGrant's own AI agent waits instead.",
   },
   {
     id: "operation-approval",

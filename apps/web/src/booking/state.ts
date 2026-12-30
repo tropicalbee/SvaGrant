@@ -17,7 +17,9 @@ export type VisitScreen =
   | "unsure"
   | "expired"
   | "stopped"
-  | "failed";
+  | "failed"
+  | "cancelled"
+  | "cancel-unfinished";
 
 export type PassScreen =
   | "permission"
@@ -29,7 +31,9 @@ export type PassScreen =
   | "unsure"
   | "said-no"
   | "not-accepted"
-  | "link-ended";
+  | "link-ended"
+  | "pass-ended"
+  | "no-pass";
 
 const REFUSED = ["REVOKED", "CANCELLED", "REJECTED"];
 
@@ -49,7 +53,8 @@ export function visitScreen({
 }): VisitScreen {
   switch (op.state) {
     case "COMPLETED":
-      return "booked";
+      // The hospital has freed the time, and the gateway has not said so yet.
+      return visit?.status === "CANCELLED" ? "cancel-unfinished" : "booked";
     case "EXECUTING":
       return unanswered ? "unsure" : "booking";
     case "READY_FOR_EXECUTION":
@@ -61,7 +66,7 @@ export function visitScreen({
     case "EXPIRED":
       return "expired";
     case "CANCELLED":
-      return "stopped";
+      return visit?.status === "CANCELLED" ? "cancelled" : "stopped";
     case "FAILED":
       // Only a refused check of the ID fails a branch (citizen_branch).
       return deskTicket ? "desk-no" : "failed";
@@ -129,19 +134,22 @@ export const asks = (screen: VisitScreen) =>
 
 /** Nothing is left to ask or to stop on the owner's visit. */
 export const ended = (screen: VisitScreen) =>
-  ["booked", "stopped", "expired", "failed", "desk-no"].includes(screen);
+  [
+    "booked",
+    "stopped",
+    "expired",
+    "failed",
+    "desk-no",
+    "cancelled",
+    "cancel-unfinished",
+  ].includes(screen);
 
 /** Sent to the service: it can no longer be stopped. */
 export const atService = (screen: VisitScreen) =>
   screen === "booking" || screen === "unsure";
 
 export type Companion =
-  | "none"
-  | "waiting"
-  | "has-pass"
-  | "said-no"
-  | "no-pass"
-  | "link-ended";
+  "none" | "waiting" | "has-pass" | "said-no" | "no-pass" | "link-ended";
 
 /**
  * The gateway takes a new link only after the booking, and while no pass is

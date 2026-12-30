@@ -67,3 +67,7 @@ export const birth = (date: string) => {
 
 /** "Cardiology (heart)" as a heading or a row: "Cardiology". */
 export const shortDepartment = (name: string) => name.replace(/ \(.*\)$/, "");
+
+// Made up, and marked so wherever they show.
+export const HOSPITAL_ADDRESS = "Demo Hospital, 12 Sample Road";
+export const HOSPITAL_PHONE = "000 000 0000";

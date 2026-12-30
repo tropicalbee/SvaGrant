@@ -267,7 +267,7 @@ export function Results() {
                 Measure
               </th>
               <th scope="col" className="pb-2 pl-3 text-right font-medium">
-                Ordinary agent
+                Ordinary AI agent
               </th>
               <th scope="col" className="pb-2 pl-3 text-right font-medium">
                 SvaGrant
@@ -291,7 +291,7 @@ export function Results() {
         </table>
         <p className="mt-4 font-medium">{HELD_OUT}.</p>
         <p className="mt-2 text-muted-foreground">
-          The ordinary agent is one common design, not every agent: it holds a
+          The ordinary AI agent is one common design, not every AI agent: it holds a
           broad token and sees the whole identity record. SvaGrant’s time
           includes no model time or network. Source: evaluation/REPORT.md.
         </p>

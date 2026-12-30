@@ -97,7 +97,9 @@ export function GuestVisit({
         <Working what="your pass" />
       );
     case "confirm":
-      return <Confirm data={data} answer={answer} no={decline} reload={reload} />;
+      return (
+        <Confirm data={data} answer={answer} no={decline} reload={reload} />
+      );
     case "working":
       return <Working what="your pass" />;
     case "booking":
@@ -143,6 +145,27 @@ export function GuestVisit({
           actions={myVisits}
         />
       );
+    case "pass-ended":
+      // Not why: what the owner did with the visit is the owner's (story.md 25.14).
+      return (
+        <Result
+          icon="no"
+          title="Your pass has ended"
+          text="It does not let you in any more."
+          note="Ask the person you were going with."
+          actions={myVisits}
+        />
+      );
+    case "no-pass":
+      return (
+        <Result
+          icon="no"
+          title="There is no pass to get any more"
+          text="No pass was made."
+          note="Ask the person you were going with."
+          actions={myVisits}
+        />
+      );
     case "link-ended":
       // The link was used, and the gateway takes no second one.
       return (
@@ -171,7 +194,9 @@ export function SaidNo({
       title="You said no"
       // Only on the link itself is it known that nothing was sent.
       text={
-        untold ? "You have no pass. Nothing of yours was sent." : "You have no pass."
+        untold
+          ? "You have no pass. Nothing of yours was sent."
+          : "You have no pass."
       }
       note={
         <>
@@ -192,7 +217,7 @@ export function LinkEnded() {
   return (
     <Result
       icon="no"
-      title="We cannot open this link"
+      title="We can’t open this link"
       text="It may have run out or been used already."
       note="Open it again from your message. If it still does not open, tell the person who sent it."
       actions={myVisits}

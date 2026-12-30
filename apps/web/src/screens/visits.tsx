@@ -1,4 +1,4 @@
-import { CalendarDays, CircleX } from "lucide-react";
+import { CalendarDays, CircleAlert, CircleX } from "lucide-react";
 
 import { booking, session } from "@/api/browser";
 import { AgentMark } from "@/components/agent-mark";
@@ -7,7 +7,13 @@ import { ChoiceList, ChoiceRow } from "@/components/app/choice-list";
 import { Page, Panel, PanelBody } from "@/components/app/page";
 import type { HomeData } from "@/booking/app";
 import { answerBy, asks, atService } from "@/booking/state";
-import { day, deskHours, shortDepartment, slotLong, when } from "@/booking/words";
+import {
+  day,
+  deskHours,
+  shortDepartment,
+  slotLong,
+  when,
+} from "@/booking/words";
 import type { Route } from "@/route";
 
 import { GuestVisit } from "./guest";
@@ -77,6 +83,8 @@ export function rowOf(item: Item, waiting: HomeData["waiting"]) {
               "said-no": "You said no. You have no pass.",
               "not-accepted": "You did not get a pass.",
               "link-ended": "Time ran out. You have no pass.",
+              "pass-ended": "Your pass has ended.",
+              "no-pass": "There is no pass to get any more.",
             }[item.screen as string] ?? "Open it to see the next step."),
     };
   const visit = item.visit;
@@ -99,6 +107,8 @@ export function rowOf(item: Item, waiting: HomeData["waiting"]) {
     "desk-no": asked("The desk could not accept your ID."),
     ticket: "Show your ticket at the hospital desk.",
     unsure: "We don’t know yet if it is booked.",
+    cancelled: "You cancelled this visit.",
+    "cancel-unfinished": "Cancelling is not finished.",
     booking: "Booking your visit.",
     working: "The AI agent is getting things ready.",
   }[item.screen as string];
@@ -110,6 +120,9 @@ export function List({ data }: { data: HomeData }) {
   const { visits, waiting, active } = data;
   const needs = visits.filter((item) => item.owner && asks(item.screen));
   const unsure = visits.filter((i) => i.owner && i.screen === "unsure");
+  const unfinished = visits.filter(
+    (i) => i.owner && i.screen === "cancel-unfinished",
+  );
   const busy = visits.some(
     (i) => i.owner && (i.screen === "booking" || i.screen === "working"),
   );
@@ -135,6 +148,16 @@ export function List({ data }: { data: HomeData }) {
     onClick: () => void bookVisit(answer),
   };
 
+  // Practice copies only: the servers give a real account nothing here.
+  const stopped = session.practice() && (
+    <ChoiceRow
+      icon={CircleX}
+      name="See what gets stopped"
+      answer="Four situations to try. Nothing is booked."
+      href="#/stopped"
+    />
+  );
+
   if (!visits.length)
     return (
       <Page title={title} lead="You have no visits yet.">
@@ -147,10 +170,11 @@ export function List({ data }: { data: HomeData }) {
             <Actions yes={book} />
           </PanelBody>
         </Panel>
+        {stopped && <ChoiceList>{stopped}</ChoiceList>}
       </Page>
     );
 
-  const first = [...needs, ...unsure];
+  const first = [...needs, ...unsure, ...unfinished];
   const sorted = [...first, ...visits.filter((item) => !first.includes(item))];
   const unknown = (which: string) =>
     `We don’t know yet if ${which} visit is booked. Please don’t book again.`;
@@ -164,11 +188,13 @@ export function List({ data }: { data: HomeData }) {
           ? `${needs.length === 1 ? "One visit needs" : `${needs.length} visits need`} your answer.${unsure.length ? ` ${unknown("another")}` : ""}`
           : unsure.length
             ? unknown("one")
-            : busy
-              ? "The AI agent is working on a visit."
-              : next
-                ? `Your next visit is ${slotLong(next)}.`
-                : "Nothing needs your answer right now."
+            : unfinished.length
+              ? "Cancelling a visit is not finished."
+              : busy
+                ? "The AI agent is working on a visit."
+                : next
+                  ? `Your next visit is ${slotLong(next)}.`
+                  : "Nothing needs your answer right now."
       }
     >
       {needs.length > 0 ? null : unsure.length > 0 ? (
@@ -179,7 +205,9 @@ export function List({ data }: { data: HomeData }) {
               href: `#/visits/${unsure[0].workflow.workflow_id}`,
             }}
           />
-          <Note>Still no answer? Ask at the hospital desk, open {deskHours}.</Note>
+          <Note>
+            Still no answer? Ask at the hospital desk, open {deskHours}.
+          </Note>
         </div>
       ) : (
         !busy && <Actions yes={book} />
@@ -191,29 +219,35 @@ export function List({ data }: { data: HomeData }) {
             icon={
               needs.includes(item)
                 ? AgentMark
-                : item.owner && item.screen === "stopped"
+                : item.owner &&
+                    (item.screen === "stopped" || item.screen === "cancelled")
                   ? CircleX
-                  : CalendarDays
+                  : unfinished.includes(item)
+                    ? CircleAlert
+                    : CalendarDays
             }
             {...rowOf(item, waiting)}
             href={`#/visits/${item.workflow.workflow_id}`}
           />
         ))}
       </ChoiceList>
-      {agentVisit && (
+      {(agentVisit || stopped) && (
         <ChoiceList>
-          <ChoiceRow
-            icon={AgentMark}
-            name="What can the AI agent do?"
-            answer={
-              sent?.owner && atService(sent.screen)
-                ? sentNow(sent.screen)
-                : active
-                  ? `It can book one visit, until ${when(active.expires_at, session.now())}.`
-                  : "Nothing. It has no permission from you."
-            }
-            href={`#/visits/${agentVisit}/agent`}
-          />
+          {agentVisit && (
+            <ChoiceRow
+              icon={AgentMark}
+              name="What can the AI agent do?"
+              answer={
+                sent?.owner && atService(sent.screen)
+                  ? sentNow(sent.screen)
+                  : active
+                    ? `It can book one visit, until ${when(active.expires_at, session.now())}.`
+                    : "Nothing. It has no permission from you."
+              }
+              href={`#/visits/${agentVisit}/agent`}
+            />
+          )}
+          {stopped}
         </ChoiceList>
       )}
     </Page>
