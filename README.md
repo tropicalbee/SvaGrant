@@ -1,16 +1,45 @@
 # SvaGrant
 
+[![Checks](https://github.com/tropicalbee/SvaGrant/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/tropicalbee/SvaGrant/actions/workflows/ci.yml)
+
 An AI agent can book your hospital visit, but at some point the hospital asks who you are. SvaGrant is a gateway that lets the agent finish the job while your identity details go straight from your wallet to the hospital. The agent never receives them.
 
 ![The SvaGrant home page: "Agents act. You keep your identity."](assets/screenshots/home-page.jpg)
 
 SvaGrant is an independent research and engineering prototype. It is not affiliated with, endorsed by, or operated by UIDAI, NIC, any government hospital or the Government of India. Every identity, credential and hospital in it is made up.
 
+**Contents:** [The problem](#the-problem) · [What it does](#what-it-does) · [Quick start](#quick-start) · [How a booking works](#how-a-booking-works) · [Architecture](#architecture) · [Screens](#screens) · [Claude books a visit](#claude-books-a-visit) · [Results](#measured-against-an-ordinary-agent) · [Status](#where-it-stands) · [Documentation](#documentation) · [Development](#development) · [License](#license-and-credit)
+
 ## The problem
 
 Ask an ordinary assistant to book a heart check-up and your name, birth date, ID and the reason for the visit can end up in the chat, the AI company's logs, the agent's memory and the hospital's form. The same login also lets the agent do anything you can do.
 
 ![What each place ends up holding, with and without SvaGrant](assets/screenshots/problem.jpg)
+
+## What it does
+
+- Your details go from your wallet to the hospital. The agent sees only the state of the task, such as waiting or booked.
+- A permission covers one service, one operation and one use, and it ends after 15 minutes. You can take it back until the booking starts.
+- The hospital's policy decides which details may be asked for. A request for more is refused.
+- A family member can come along. They approve their own details in their own wallet.
+- Someone without a digital ID can register at the hospital desk instead.
+- The person can look back at what was asked, allowed and checked over the last six months. Behind it is an audit chain in which a changed row can be detected.
+- Claude and other MCP clients can connect through a local server with 14 tools.
+
+## Quick start
+
+You need Windows, Git, Node.js 25.9.0, Python 3.13 and Docker Desktop. To look at the landing page, Git and Node.js are enough:
+
+```powershell
+git clone https://github.com/tropicalbee/SvaGrant.git
+cd SvaGrant
+npm.cmd ci --ignore-scripts --prefix apps/web
+npm.cmd run dev --prefix apps/web
+```
+
+Open <http://localhost:5173>.
+
+To book a visit, the services and a database have to run too. [SETUP.md](SETUP.md) goes through every step, from the clone to the first booking, and lists what to do when a step fails. No API key is needed.
 
 ## How a booking works
 
@@ -24,7 +53,31 @@ Sharing details never counts as permission to book, and the agent can't approve 
 
 ![Demo Hospital asks for Meera's name and date of birth. Her ID number, address, gender and home state stay with her](assets/screenshots/sharing.jpg)
 
-## The screens
+## Architecture
+
+```mermaid
+flowchart LR
+    Agent[AI agent] --> Gateway[SvaGrant gateway]
+    External[Other agents] --> MCP[MCP server] --> Gateway
+    Gateway -->|asks| Wallet[Meera's wallet]
+    Wallet -->|approves| Gateway
+    Issuer[Synthetic issuer] -->|credential| Wallet
+    Wallet -->|two details| Hospital[Demo hospital]
+    Hospital -->|signed receipt| Gateway
+    Gateway -->|books once| Hospital
+```
+
+| Part                                                           | Built with                              | Where                        |
+| -------------------------------------------------------------- | --------------------------------------- | ---------------------------- |
+| Gateway: policies, permissions, consent, receipts, audit chain | Python, FastAPI, SQLAlchemy, PostgreSQL | `python/gateway`             |
+| Issuer, wallet sign-in, hospital and attendant services        | TypeScript, Fastify, PostgreSQL         | `services`                   |
+| Wallet                                                         | TypeScript, IndexedDB, Web Crypto       | `packages/wallet-core`       |
+| Agent and MCP server (14 tools)                                | Python                                  | `python/agent`, `python/mcp` |
+| Web page                                                       | React, Vite, Tailwind CSS               | `apps/web`                   |
+
+Credentials are SD-JWT VCs signed with ES256 and bound to a key in the wallet. Each check uses a one-time challenge. Permissions are limited to one service, one operation and one use, and they expire. Each service has a database and login of its own.
+
+## Screens
 
 Meera's wallet shows where each of her details has been. She can lock sharing, take a permission back and read her history.
 
@@ -52,31 +105,7 @@ Asked for her Aadhaar number, Claude had no tool that could fetch one. A second 
 
 ![Claude has no tool for the Aadhaar number, and the second booking is refused](assets/screenshots/claude-refused.png)
 
-All identities in this demo are made up.
-
-## How it fits together
-
-```mermaid
-flowchart LR
-    Agent[AI agent] --> Gateway[SvaGrant gateway]
-    External[Other agents] --> MCP[MCP server] --> Gateway
-    Gateway -->|asks| Wallet[Meera's wallet]
-    Wallet -->|approves| Gateway
-    Issuer[Synthetic issuer] -->|credential| Wallet
-    Wallet -->|two details| Hospital[Demo hospital]
-    Hospital -->|signed receipt| Gateway
-    Gateway -->|books once| Hospital
-```
-
-| Part                                                           | Built with                              |
-| -------------------------------------------------------------- | --------------------------------------- |
-| Gateway: policies, permissions, consent, receipts, audit chain | Python, FastAPI, SQLAlchemy, PostgreSQL |
-| Issuer, wallet sign-in, hospital and attendant services        | TypeScript, Fastify, PostgreSQL         |
-| Wallet                                                         | TypeScript, IndexedDB, Web Crypto       |
-| Agent and MCP server (14 tools)                                | Python                                  |
-| Web page                                                       | React, Vite, Tailwind CSS               |
-
-Credentials are SD-JWT VCs signed with ES256 and bound to a key in the wallet. Each check uses a one-time challenge. Permissions are limited to one service, one operation and one use, and they expire.
+[SETUP.md](SETUP.md#connect-claude) shows how to connect it yourself.
 
 ## Measured against an ordinary agent
 
@@ -107,133 +136,33 @@ The tag was made on 28 December 2026 and holds this test and its results. The ex
 
 ## Where it stands
 
-- The gateway, services, wallet logic, agent and MCP server are built and covered by automated tests, including the security rules.
-- On 28 December 2026 the current version ran end to end on one laptop: Meera's booking, Tara's attendant pass, Tara declining, the booking through the web page, one run with a language model and one with Claude over MCP. A search of the language model's transcript found none of Meera's private details. The same search has not been run on the Claude session. Those runs found six bugs, all fixed since. These are single runs on one laptop, not a reliability measurement.
-- Since that run, new screens for the visit, the wallet, Tara's pass, the hospital desk and the developer page have been built, with a private practice copy for each visitor. They are covered by automated tests, and on 30 December 2026 they ran against the real services and PostgreSQL on one laptop, clicked through by a script: a booking with a change of day, Tara's pass, a registration at the hospital desk without a digital ID, a cancelled visit and four requests that get refused. The agent was the scripted one, with no language model. These too are single runs.
+- The gateway, services, wallet logic, agent, MCP server and web page are built and covered by automated tests, including the security rules.
+- On 28 December 2026 the version of that day ran end to end on one laptop: Meera's booking, Tara's attendant pass, Tara declining, the booking through the web page, one run with a language model and one with Claude over MCP. A search of the language model's transcript found none of Meera's private details. The same search has not been run on the Claude session. Those runs found six bugs, all fixed since. These are single runs on one laptop, not a reliability measurement.
+- Since then, new screens for the visit, the wallet, Tara's pass, the hospital desk and the developer page have been built, with a private practice copy for each visitor. On 30 December 2026 they ran against the real services and PostgreSQL on one laptop, clicked through by a script: a booking with a change of day, Tara's pass, a registration at the hospital desk without a digital ID, a cancelled visit and four requests that get refused. The agent was the scripted one, with no language model. These too are single runs.
+- It is not hosted anywhere. It runs on your own computer.
 - This is a prototype. It has had no outside security review and must not hold real identities.
 
-## See the page
+## Documentation
 
-```powershell
-cd apps/web
-npm.cmd ci --ignore-scripts
-npm.cmd run dev
-```
+| Document                                                                                                                                         | What is in it                                        |
+| ------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- |
+| [SETUP.md](SETUP.md)                                                                                                                             | installing, running, checks, Claude, common problems |
+| [CONSTRAINTS.md](CONSTRAINTS.md)                                                                                                                 | the quality rules every change has to meet           |
+| [evaluation/REPORT.md](evaluation/REPORT.md)                                                                                                     | how the comparison was measured, with all numbers    |
+| [Hospital](services/hospital/README.md), [issuer](services/synthetic-issuer/README.md) and [wallet sign-in](services/wallet-auth/README.md)      | routes and settings of the services                  |
+| [Wallet](packages/wallet-core/README.md), [verifier](packages/verifier-core/README.md) and [challenge store](packages/challenge-store/README.md) | the shared TypeScript packages                       |
+| [Example MCP client](examples/mcp-client/README.md)                                                                                              | a small client that uses SvaGrant without Claude     |
 
-Open the address it prints. The landing page needs only Node. The app behind it needs the local services, started as described in the next section.
+## Development
 
-## Use it with Claude
-
-Start the local services first: the database, then `npm.cmd run dev:setup`, `npm.cmd run dev:seed` and `npm.cmd run dev:up`.
-
-Save this file outside git, for example `.scratch/claude/mcp.json`:
-
-```json
-{
-  "mcpServers": {
-    "svagrant": {
-      "command": "<full path to .venv\\Scripts\\python.exe>",
-      "args": ["-m", "svagrant_mcp.cli"],
-      "env": {
-        "PYTHONPATH": "<full path to python\\mcp\\src>;<full path to python\\agent\\src>",
-        "SVAGRANT_GATEWAY_URL": "http://gateway.svagrant.localhost:3000",
-        "SVAGRANT_AGENT_TOKEN": "<agent token from .scratch/dev/dev.env>",
-        "SVAGRANT_MCP_SUBJECT_REF": "<subject_ref from .scratch/dev/seed.json>",
-        "SVAGRANT_MCP_AGENT_REF": "7ba29f0e-1d95-4ba1-837a-98684942a0fd"
-      }
-    }
-  }
-}
-```
-
-Then, from that folder in PowerShell:
-
-```powershell
-claude --restricted --strict-mcp-config --mcp-config mcp.json --tools '""' --allowedTools "mcp__svagrant__*"
-```
-
-`--tools '""'` removes Claude's file and command tools, so it can only use SvaGrant. The file holds a token, so never commit it. `/mcp` shows whether the server is connected.
-
-Someone still has to approve as Meera. In the run described above, a script did that.
-
-## Prerequisites
-
-Use Node 25.9.0 (also recorded in `.nvmrc`), npm, and Python 3.13. The development commands below target Windows PowerShell and use the root `.venv`. All identities and credentials in this prototype must be synthetic.
-
-## Setup
-
-Create the root `.venv` with Python 3.13 if it does not exist. Install Node packages from the lockfile (this replaces an existing `node_modules` directory):
-
-```powershell
-npm.cmd ci --ignore-scripts
-```
-
-Install uv inside the root environment and sync the gateway from its hash-pinned lockfile:
-
-```powershell
-New-Item -ItemType Directory -Force .scratch/temp | Out-Null
-$env:TMP = (Resolve-Path .scratch/temp).Path
-$env:TEMP = $env:TMP
-$env:UV_CACHE_DIR = (Join-Path (Get-Location) '.scratch/uv-cache')
-$env:UV_PROJECT_ENVIRONMENT = (Join-Path (Get-Location) '.venv')
-$env:UV_PYTHON_DOWNLOADS = 'never'
-.venv\Scripts\python.exe -m pip install --cache-dir .scratch/pip-cache uv==0.13.12
-.venv\Scripts\python.exe -m uv sync --project python/gateway --locked --inexact
-.venv\Scripts\python.exe -m uv sync --project python/agent --locked --inexact
-.venv\Scripts\python.exe -m uv sync --project python/mcp --locked --inexact
-```
-
-Install the gitleaks 8.30.1 secret scanner into the same environment. The hash check stops on a tampered download:
-
-```powershell
-$zip = '.venv\gitleaks.zip'
-Invoke-WebRequest https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_windows_x64.zip -OutFile $zip
-if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'D29144DEFF3A68AA93CED33DDDF84B7FDC26070ADD4AA0F4513094C8332AFC4E') { throw 'gitleaks checksum mismatch' }
-tar -xf $zip -C .venv\Scripts gitleaks.exe
-Remove-Item $zip
-```
-
-`--inexact` retains other tools in the shared environment. Package install scripts stay disabled by `.npmrc`. Add local database URLs to an untracked `.env`; `.env.example` contains the empty placeholders.
-
-## Checks
+After the installation in [SETUP.md](SETUP.md):
 
 ```powershell
 npm.cmd run check:fast
 npm.cmd run check:task
-npm.cmd test
-npm.cmd run format
 ```
 
-`check:fast` runs TypeScript checking, ESLint, Ruff, and format checks. It also lints and format-checks `apps/web`, which needs `npm ci` in that folder first. `check:task` runs workspace tests with an 80% line-coverage floor, gateway tests with the same floor, npm audit at high severity, and pip-audit against the gateway lock export. `check:fast` also runs `secrets:scan`, which scans every commit with gitleaks. Run `git config core.hooksPath .githooks` once, and every `git commit` then scans the staged changes and stops on a secret. `npm.cmd run secrets:staged` runs the same scan by hand. Known false positives go in `.gitleaksignore` by fingerprint. A failing command stops the check. Coverage and audit artifacts go under `.scratch`.
-
-To check the Python project directly:
-
-```powershell
-Push-Location python/gateway
-..\..\.venv\Scripts\python.exe -m uv lock --check
-..\..\.venv\Scripts\python.exe -m ruff check .
-..\..\.venv\Scripts\python.exe -m ruff format --check .
-..\..\.venv\Scripts\python.exe -m pytest --cov=svagrant_gateway --cov-fail-under=80 --basetemp ../../.scratch/pytest-runs/manual-UNIQUE
-Pop-Location
-```
-
-Use a new, empty `--basetemp` directory for every manual pytest run. The npm Python-test script chooses a timestamped directory automatically. Pytest's cache plugin is disabled because pytest 9.2.0 rejects the configured relative cache path; `--lf` and `--ff` are unavailable.
-
-## Local database
-
-`infra/docker-compose.yml` runs one PostgreSQL 18 server with a separate database and login role for each trust domain: gateway, issuer, wallet-auth, hospital and attendant. Each role can reach only its own database. Set `POSTGRES_PASSWORD` and the five `DB_PASSWORD_*` values in `.env` first; each needs at least 16 characters, and Compose refuses to start without them.
-
-For the infra tests, values must be plain, unquoted or simply quoted, with no `$` interpolation, escape sequences or inline comments.
-
-```powershell
-docker compose -f infra/docker-compose.yml --env-file .env up -d --wait
-npm.cmd run test:infra
-docker compose -f infra/docker-compose.yml --env-file .env stop
-```
-
-`test:infra` needs Docker and a running stack, so it is not part of `check:full`. Set `SVAGRANT_ENV_FILE` to test against a different env file. The roles and databases are created only when the data volume is empty, so changing them later means removing the `svagrant_pgdata` volume. The port is published on `127.0.0.1` only. Passwords sit in the container environment, where `docker inspect` can read them; that is acceptable for local development only.
-
-## Repository layout
+The first runs types, lint, format and a secret scan. The second runs the tests with at least 80% line coverage, and the package audits. GitHub runs the same checks on every push.
 
 ```text
 apps/web/          web pages: landing, visits, wallet, hospital desk, developer view
@@ -252,8 +181,8 @@ infra/             local PostgreSQL
 assets/            screenshots
 ```
 
-Each Node workspace keeps `src/` and `test/` beside its manifest. Each Python project has its own manifest and lock.
+To suggest a change, open an issue first, then a pull request that closes it. Never put real personal details in an issue, a test or a picture.
 
----
+## License and credit
 
-Made by [@tropicalbee](https://github.com/tropicalbee).
+SvaGrant was created by [@tropicalbee](https://github.com/tropicalbee) and is licensed under the [Apache License 2.0](LICENSE). You may use, change and share it. If you share it or something built from it, keep the credit. [NOTICE](NOTICE) says how.
