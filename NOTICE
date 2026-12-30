@@ -32,13 +32,16 @@ the LICENSE file applies.
 
 THIRD-PARTY CODE
 
-This product includes code adapted from these projects, both under the MIT
-License below:
+SvaGrant itself is under the Apache License 2.0. Three of its files started as
+code from these projects, which use the MIT License:
 
 - shadcn/ui (https://github.com/shadcn-ui/ui), Copyright (c) 2023 shadcn:
   button and input in apps/web/src/components/ui
 - Magic UI (https://github.com/magicuidesign/magicui), Copyright (c) Magic UI:
   dot-pattern in apps/web/src/components/ui
+
+The MIT License asks that its text stays with that code. It applies to those
+files only:
 
 MIT License
 
