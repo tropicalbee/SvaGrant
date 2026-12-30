@@ -73,7 +73,7 @@ Sharing details never counts as permission to book.
 ### Architecture
 
 ```mermaid
-flowchart LR
+flowchart TD
     Agent[AI agent] --> Gateway
     Claude[Claude or another<br/>MCP client] --> MCP[MCP server<br/>14 tools] --> Gateway[SvaGrant gateway<br/>policy, permission,<br/>consent, audit]
     Gateway -->|asks| Wallet[Meera's wallet]
