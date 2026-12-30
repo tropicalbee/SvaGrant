@@ -4,6 +4,7 @@ export function createIssuerClient(config: IssuerConfig) {
   return {
     async offer(
       profileId: string,
+      expired = false,
     ): Promise<{ pre_authorized_code: string; expires_in: number }> {
       try {
         const response = await (config.fetch ?? fetch)(
@@ -15,7 +16,10 @@ export function createIssuerClient(config: IssuerConfig) {
               authorization: `Bearer ${config.offerSecret}`,
               "content-type": "application/json",
             },
-            body: JSON.stringify({ profile_id: profileId }),
+            body: JSON.stringify({
+              profile_id: profileId,
+              ...(expired ? { expired } : {}),
+            }),
             signal: AbortSignal.timeout(10000),
           },
         );

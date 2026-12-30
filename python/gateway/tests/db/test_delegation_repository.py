@@ -2,6 +2,7 @@
 
 import os
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Event
@@ -104,6 +105,35 @@ def test_AUTH_04_sql_repository_persists_locks_and_serialises_decisions() -> Non
                 item.id for item in tx.open_grants(workflow.id, "book_appointment")
             ] == [grant.id]
             assert tx.grant(uuid4()) is None
+
+        # A demonstration: the mark is stored and the visit list leaves it out.
+        guest = uuid4()
+        with Session(engine) as db, db.begin():
+            db.add(
+                User(
+                    id=guest,
+                    is_active=True,
+                    guest_expires_at=expires,
+                    calendar_ref=uuid4(),
+                )
+            )
+        shown = replace(workflow, id=uuid4(), owner_ref=guest, demonstration=True)
+        with repository.transaction() as tx:
+            assert tx.user_is_guest(guest) and not tx.user_is_guest(user_id)
+            tx.add_workflow(
+                shown,
+                replace(
+                    operation,
+                    id=uuid4(),
+                    workflow_id=shown.id,
+                    participant_id=uuid4(),
+                    subject_ref=guest,
+                ),
+            )
+        with repository.transaction() as tx:
+            assert tx.workflow(shown.id).demonstration is True
+            assert tx.workflow(workflow.id).demonstration is False
+            assert tx.citizen_workflows(guest, after=None, limit=10) == []
 
         holding, release, progress = Event(), Event(), Event()
         started = [Event() for _ in range(3)]

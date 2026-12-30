@@ -66,6 +66,8 @@ export async function mintCredential(
     residential_address: address,
     age_over_18: true,
   },
+  // Never selectively disclosable, unlike the claims.
+  times: { iat?: number; exp?: number } = {},
 ): Promise<Credential> {
   const signing = await ES256.generateKeyPair();
   const issuerKey: JWK = { ...signing.publicKey, kid: `dev-${randomUUID()}` };
@@ -92,6 +94,7 @@ export async function mintCredential(
           y: holder.publicKey.y,
         },
       },
+      ...times,
       ...claims,
     },
     { _sd: Object.keys(claims) } as never,

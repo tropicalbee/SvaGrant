@@ -196,6 +196,9 @@ class Workflow(Identified, Created, Base):
     agent_ref: Mapped[UUID] = mapped_column(ForeignKey("agents.id"))
     state: Mapped[str] = mapped_column(String(32), default="DRAFT")
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    demonstration: Mapped[bool] = mapped_column(
+        Boolean(), default=False, server_default="false"
+    )
 
 
 class Participant(Identified, Created, Base):

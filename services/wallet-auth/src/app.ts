@@ -430,12 +430,16 @@ export function buildWalletAuthApp(options: {
   const issuer = options.issuer
     ? createIssuerClient(options.issuer)
     : undefined;
-  app.post(
+  app.post<{ Body: { expired?: true } }>(
     "/v1/credential-offers",
     {
       schema: {
         querystring: emptyObject,
-        body: emptyObject,
+        body: {
+          type: "object",
+          additionalProperties: false,
+          properties: { expired: { const: true } },
+        },
         response: {
           ...errors,
           502: errorSchema,
@@ -456,6 +460,10 @@ export function buildWalletAuthApp(options: {
       if (context === "GUEST_ENDED") return ended(reply, context);
       if (!context) return ended(reply, "AUTHENTICATION_FAILED");
       const { account, session, now } = context;
+      // A credential that has run out is for a practice copy's demonstration.
+      const expired = request.body.expired === true;
+      if (expired && !account.expiresAt)
+        return reply.code(404).send({ error: "NOT_FOUND" });
       if (!freshReauth(session, now))
         return reply.code(403).send({ error: "REAUTH_REQUIRED" });
       const wait = offers.take(account.id, now);
@@ -465,7 +473,7 @@ export function buildWalletAuthApp(options: {
       }
       try {
         if (!issuer || !account.persona) throw new Error("Issuer unavailable");
-        const offer = await issuer.offer(account.persona);
+        const offer = await issuer.offer(account.persona, expired);
         return reply.code(201).send(offer);
       } catch {
         return reply.code(502).send({ error: "ISSUER_UNAVAILABLE" });

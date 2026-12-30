@@ -51,6 +51,10 @@ def newest_first(
 
 class Transaction(AuditTransaction, Protocol):
     def user_exists(self, ref: UUID) -> bool: ...
+    def user_is_guest(self, ref: UUID) -> bool:
+        """A practice copy, ended or not."""
+        ...
+
     def user_ended(self, ref: UUID, now: datetime) -> bool:
         """A practice copy whose day is over."""
         ...
@@ -260,6 +264,16 @@ class SqlTransaction:
             is not None
         )
 
+    def user_is_guest(self, ref: UUID) -> bool:
+        return (
+            self.db.scalar(
+                select(User.id).where(
+                    User.id == ref, User.guest_expires_at.is_not(None)
+                )
+            )
+            is not None
+        )
+
     def user_ended(self, ref: UUID, now: datetime) -> bool:
         return (
             self.db.scalar(
@@ -320,6 +334,7 @@ class SqlTransaction:
             row.state,
             row.created_at,
             row.expires_at,
+            row.demonstration,
         )
 
     def citizen_workflows(
@@ -329,7 +344,8 @@ class SqlTransaction:
             Participant.subject_ref == subject_ref
         )
         query = select(Workflow).where(
-            or_(Workflow.owner_ref == subject_ref, Workflow.id.in_(takes_part))
+            or_(Workflow.owner_ref == subject_ref, Workflow.id.in_(takes_part)),
+            Workflow.demonstration.is_(False),
         )
         page = newest_first(query, Workflow.created_at, Workflow.id, after, limit)
         return [self._workflow_record(row) for row in self.db.scalars(page)]
@@ -454,6 +470,7 @@ class SqlTransaction:
                 state=workflow.state,
                 created_at=workflow.created_at,
                 expires_at=workflow.expires_at,
+                demonstration=workflow.demonstration,
             )
         )
         self.db.flush()

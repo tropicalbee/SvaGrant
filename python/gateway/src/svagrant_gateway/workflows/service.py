@@ -1,7 +1,7 @@
 """Workflow creation and reads; the planned branch binds service and policy."""
 
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
 from svagrant_gateway.audit import EventType, References
@@ -37,6 +37,9 @@ from .schemas import (
     WorkflowResponse,
     workflow_response,
 )
+
+# A demonstration that is left alone ends with its workflow, so no timer has to.
+DEMONSTRATION_WAIT = timedelta(minutes=15)
 
 
 def cancel_workflow(
@@ -215,9 +218,15 @@ def create_workflow(ctx: Context, agent: AgentPrincipal, body: WorkflowCreate) -
     if body.operation not in service.operations:
         raise ApiError("NOT_FOUND")
     policy = ctx.policies[(body.service_id, body.operation, service.policy_version)]
-    expires_at = ctx.now + LONG_WAIT
+    expires_at = ctx.now + (DEMONSTRATION_WAIT if body.demonstration else LONG_WAIT)
     workflow = WorkflowRecord(
-        uuid4(), body.subject_ref, agent.ref, "DRAFT", ctx.now, expires_at
+        uuid4(),
+        body.subject_ref,
+        agent.ref,
+        "DRAFT",
+        ctx.now,
+        expires_at,
+        body.demonstration,
     )
     planned = planned_operation(
         workflow_id=workflow.id,
@@ -229,8 +238,10 @@ def create_workflow(ctx: Context, agent: AgentPrincipal, body: WorkflowCreate) -
         expires_at=expires_at,
     )
     with ctx.repository.transaction() as tx:
-        if not tx.user_exists(body.subject_ref) or tx.user_ended(
-            body.subject_ref, ctx.now
+        if (
+            not tx.user_exists(body.subject_ref)
+            or tx.user_ended(body.subject_ref, ctx.now)
+            or (body.demonstration and not tx.user_is_guest(body.subject_ref))
         ):
             raise ApiError("NOT_FOUND")
         tx.add_workflow(workflow, planned)
@@ -374,6 +385,8 @@ def citizen_view(
         shown.append(item)
     view = workflow_view(ctx, citizen, workflow, shown)
     if citizen.ref == workflow.owner_ref:
+        if workflow.demonstration:
+            extra["demonstration"] = True
         own = [item.id for item in operations if item.subject_ref == citizen.ref]
         ticket = next(filter(None, tx.desk_tickets(own).values()), None)
         if ticket:

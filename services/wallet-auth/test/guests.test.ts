@@ -45,6 +45,7 @@ function harness(
   const memory = memoryRepository();
   const calls: { url: string; init: RequestInit }[] = [];
   const offered: string[] = [];
+  const offerBodies: unknown[] = [];
   const logs: string[] = [];
   const app = buildWalletAuthApp({
     repository: memory.repository,
@@ -77,6 +78,7 @@ function harness(
       url: "https://issuer.synthetic.test",
       offerSecret: "x".repeat(32),
       fetch: ((_input: URL, init: RequestInit) => {
+        offerBodies.push(JSON.parse(init.body as string));
         offered.push(
           (JSON.parse(init.body as string) as { profile_id: string })
             .profile_id,
@@ -110,6 +112,7 @@ function harness(
     memory,
     calls,
     offered,
+    offerBodies,
     logs,
     post,
     guest,
@@ -288,6 +291,61 @@ test("H3-GUEST an offer names the persona, at most 5 an hour for one account", a
     "meera",
     "tara",
   ]);
+});
+
+async function reauthed(
+  h: ReturnType<typeof harness>,
+  profileId: string,
+  password: string,
+) {
+  const token = (await h.post("/v1/sessions", { profileId, password })).json<{
+    token: string;
+  }>().token;
+  expect(
+    (await h.post("/v1/sessions/reauth", { password }, token)).statusCode,
+  ).toBe(204);
+  return token;
+}
+
+test("H3-STOPPED a practice copy gets an offer for an expired credential, within the same limit", async () => {
+  const h = harness();
+  const [meera] = (await h.guest()).people;
+  const token = await reauthed(h, meera!.profile_id, meera!.password);
+  const offer = await h.post("/v1/credential-offers", { expired: true }, token);
+  expect(offer.statusCode).toBe(201);
+  expect(h.offerBodies).toEqual([{ profile_id: "meera", expired: true }]);
+  for (let i = 0; i < 4; i++)
+    expect((await h.post("/v1/credential-offers", {}, token)).statusCode).toBe(
+      201,
+    );
+  expect(h.offerBodies[1]).toEqual({ profile_id: "meera" });
+  expect(
+    (await h.post("/v1/credential-offers", { expired: true }, token))
+      .statusCode,
+  ).toBe(429);
+});
+
+test("H3-STOPPED a real account gets no expired offer and the field takes nothing else", async () => {
+  const h = harness();
+  await seedAccount(h.memory.repository, "meera", "seed-password");
+  const real = await reauthed(h, "meera", "seed-password");
+  const refused = await h.post(
+    "/v1/credential-offers",
+    { expired: true },
+    real,
+  );
+  expect(refused.statusCode).toBe(404);
+  const [guest] = (await h.guest()).people;
+  const token = await reauthed(h, guest!.profile_id, guest!.password);
+  for (const payload of [
+    { expired: false },
+    { expired: "true" },
+    { expired: true, persona: "tara" },
+  ])
+    expect(
+      (await h.post("/v1/credential-offers", payload, token)).statusCode,
+    ).toBe(400);
+  expect(h.offered).toEqual([]);
 });
 
 test("the seeded accounts keep their persona", async () => {

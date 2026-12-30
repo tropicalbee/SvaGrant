@@ -21,7 +21,7 @@ DESK_SERVICE = "demo-hospital"
 
 class RunTicketBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    purpose: Literal["book_appointment", "issue_attendant_pass"]
+    purpose: Literal["book_appointment", "issue_attendant_pass", "demonstration"]
     workflow_id: UUID | None = None
 
 
@@ -48,6 +48,8 @@ def can_run(
         if (
             workflow is None
             or workflow.state == "CANCELLED"
+            # A demonstration is driven by its own ticket, never by a run.
+            or workflow.demonstration
             or tx.visit_cancelled(workflow_id)
         ):
             return False
@@ -69,7 +71,18 @@ def install_run_routes(app: FastAPI) -> None:
     ) -> RunTicket:
         state = request.app.state
         now = state.auth_clock()
-        if body.workflow_id is None:
+        if body.purpose == "demonstration":
+            if body.workflow_id is not None:
+                raise ApiError("VALIDATION_ERROR")
+            user = state.auth_repository.user(citizen.ref)
+            # For a practice copy only; to a real account the purpose is unknown.
+            if (
+                user is None
+                or user.guest_expires_at is None
+                or user.guest_expires_at <= now
+            ):
+                raise ApiError("NOT_FOUND")
+        elif body.workflow_id is None:
             if body.purpose == "issue_attendant_pass":
                 raise ApiError("VALIDATION_ERROR")
         elif not can_run(request, citizen.ref, body.purpose, body.workflow_id, now):

@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, StrictBool
 
 from svagrant_gateway.delegation.records import OperationRecord, WorkflowRecord
 from svagrant_gateway.delegation.schemas import Name, ServiceId
@@ -14,6 +14,8 @@ class WorkflowCreate(BaseModel):
     subject_ref: UUID
     service_id: ServiceId
     operation: Name
+    # Only for a practice copy: a workflow to show a refusal in.
+    demonstration: StrictBool = False
 
 
 class CancelBody(BaseModel):
@@ -58,6 +60,8 @@ class CitizenWorkflowResponse(WorkflowResponse):
     """Set for the owner only, and left unset for anyone else (PRIV-08)."""
 
     desk_ticket: str | None = None
+    # Present, and true, for a demonstration only.
+    demonstration: bool | None = None
     # The caller's own branch: when an operation approval stops working.
     answer_by: datetime | None = None
     invitation: InvitationSummary | None = None

@@ -11,6 +11,7 @@ import {
   decodeJwt,
   decodeProtectedHeader,
   importJWK,
+  jwtVerify,
   type JWK,
 } from "jose";
 import { afterEach, beforeAll, expect, test } from "vitest";
@@ -540,4 +541,87 @@ test("PRIV-03 groundwork: issuer logs contain no marker, date of birth or gender
   await app.close();
   expect(logs.length).toBeGreaterThan(0);
   for (const value of privateValues) expect(logs.includes(value)).toBe(false);
+});
+
+const offer = (
+  app: Awaited<ReturnType<typeof buildIssuerApp>>,
+  payload: object,
+  authorization?: string,
+) =>
+  app.inject({
+    method: "POST",
+    url: "/offers",
+    headers: authorization ? { authorization } : {},
+    payload,
+  });
+
+test("H3-STOPPED an expired offer gives a normal signed credential whose time has run out", async () => {
+  const app = await appAt();
+  const offered = await offer(
+    app,
+    { profile_id: "meera", expired: true },
+    `Bearer ${offerSecret}`,
+  );
+  expect(offered.statusCode).toBe(201);
+  const holder = await ES256.generateKeyPair();
+  const token = await app.inject({
+    method: "POST",
+    url: "/token",
+    payload: {
+      grant_type: "urn:ietf:params:oauth:grant-type:pre-authorized_code",
+      "pre-authorized_code": offered.json<{ pre_authorized_code: string }>()
+        .pre_authorized_code,
+    },
+  });
+  const { access_token, c_nonce } = token.json<{
+    access_token: string;
+    c_nonce: string;
+  }>();
+  const response = await app.inject({
+    method: "POST",
+    url: "/credentials",
+    headers: { authorization: `Bearer ${access_token}` },
+    payload: await proofBody(c_nonce, holder.publicKey, holder.privateKey),
+  });
+  expect(response.statusCode).toBe(200);
+  const jwt = response.json<{ credential: string }>().credential.split("~")[0]!;
+  const payload = decodeJwt(jwt);
+  const seconds = now.getTime() / 1000;
+  expect(payload.exp).toBe(seconds - 24 * 60 * 60);
+  expect(payload.iat).toBe(payload.exp! - 30 * 24 * 60 * 60);
+  // Signed by the real issuer key: valid while it lasted, expired now.
+  const jwks = await app.inject({
+    method: "GET",
+    url: "/.well-known/jwks.json",
+  });
+  const key = await importJWK(jwks.json<{ keys: JWK[] }>().keys[0]!, "ES256");
+  await jwtVerify(jwt, key, { currentDate: new Date(payload.iat! * 1000) });
+  await expect(jwtVerify(jwt, key, { currentDate: now })).rejects.toThrow(
+    '"exp" claim timestamp check failed',
+  );
+});
+
+test("ISS-AUTH nobody without the offer secret gets an expired offer", async () => {
+  const app = await appAt();
+  for (const authorization of [undefined, "Bearer " + "y".repeat(52)]) {
+    const response = await offer(
+      app,
+      { profile_id: "meera", expired: true },
+      authorization,
+    );
+    expect(response.statusCode).toBe(401);
+    expect(response.json()).toEqual({ error: "unauthorized" });
+  }
+});
+
+test("H3-STOPPED an offer takes no other value and no other field", async () => {
+  const app = await appAt();
+  for (const payload of [
+    { profile_id: "meera", expired: false },
+    { profile_id: "meera", expired: "true" },
+    { profile_id: "meera", expired: true, exp: 1 },
+  ])
+    expect(
+      (await offer(app, payload, `Bearer ${offerSecret}`)).statusCode,
+    ).toBe(400);
 });

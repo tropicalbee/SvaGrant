@@ -73,6 +73,8 @@ def create_invitation(
             workflow_id=workflow.id,
             service_id=body.service_id,
         )
+        if workflow.demonstration:
+            raise ApiError("POLICY_DENIED")
         policy = ctx.policies.get(
             (body.service_id, body.operation, service.policy_version)
         )

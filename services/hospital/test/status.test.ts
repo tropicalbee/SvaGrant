@@ -1,3 +1,4 @@
+import { decodeJwt } from "jose";
 import { afterEach, expect, test } from "vitest";
 
 import {
@@ -131,6 +132,36 @@ test.each([
     expect(h.sent).toHaveLength(1);
   },
 );
+
+test("VC-05 (service side): a credential whose time has run out is REJECTED for that reason alone", async () => {
+  const day = 24 * 60 * 60;
+  // The issuer's times: a 30 day lifetime that ended a day ago.
+  const iat = nowSeconds - 31 * day;
+  async function submitted(exp: number) {
+    const credential = await mintCredential(undefined, { iat, exp });
+    const h = await makeHarness({ issuer: credential });
+    open.push(h);
+    const challenge = await h.challenge();
+    const response = await h.submit({
+      challenge_ref: challenge.challenge_ref,
+      presentation: await present(credential, { nonce: challenge.nonce }),
+    });
+    const { receipt } = JSON.parse(h.sent[0]!.init.body as string) as {
+      receipt: string;
+    };
+    return { h, challenge, response, result: decodeJwt(receipt).result };
+  }
+
+  const current = await submitted(nowSeconds + day);
+  expect(current.response.json()).toEqual({ result: "VERIFIED" });
+
+  const { h, challenge, response, result } = await submitted(nowSeconds - day);
+  expect(response.statusCode).toBe(200);
+  expect(response.json()).toEqual({ result: "REJECTED" });
+  expect(result).toBe("REJECTED");
+  expect(h.memory.patients.size).toBe(0);
+  expect(h.challenges.isConsumed(challenge.nonce)).toBe(true);
+});
 
 test("ISSUE-057 VC-08: the same presentation works once the status list is back, and only once", async () => {
   const credential = await mintCredential();

@@ -134,6 +134,7 @@ ALTERED = {
     "invitations": {"service_ref", "operation", "appointment_ref"},
     "verification_requests": {"verification_method"},
     "verification_receipts": {"assurance_level"},
+    "workflows": {"demonstration"},
 }
 NAMED_CHECKS = [
     (
@@ -283,6 +284,17 @@ def test_priv06_offline_migration_enforces_the_same_column_restrictions() -> Non
             )
             assert check is not None, name
             assert state_values(check[1]) == set(STATES[name]), name
+
+
+def test_priv06_demonstration_mark_is_a_boolean_that_defaults_to_false() -> None:
+    column = Base.metadata.tables["workflows"].c.demonstration
+    assert isinstance(column.type, Boolean)
+    assert not column.nullable
+    assert column.server_default.arg == "false"
+    assert (
+        "ALTER TABLE workflows ADD COLUMN demonstration BOOLEAN DEFAULT false NOT NULL;"
+        in offline_sql()
+    )
 
 
 def test_priv06_audit_chain_columns_are_integer_and_bounded_hex_only() -> None:

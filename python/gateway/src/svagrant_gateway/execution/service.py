@@ -313,6 +313,8 @@ def approve(ctx: ExecutionContext, subject_ref: UUID, operation_ref: UUID) -> di
         workflow = tx.workflow(branch.workflow_id, lock=True)
         if workflow is None:
             raise ApiError("NOT_FOUND")
+        if workflow.demonstration:
+            raise ApiError("POLICY_DENIED")
         branch = tx.operation(operation_ref)
         if branch is None:
             raise ApiError("NOT_FOUND")
@@ -395,6 +397,8 @@ def reserve(
             operation_ref=branch.id,
             service_id=branch.service_id,
         )
+        if workflow.demonstration:
+            raise ApiError("POLICY_DENIED")
         grants = tx.grants(branch.id)
         # Recover a reclaimed reservation without dispatching twice.
         existing = next(

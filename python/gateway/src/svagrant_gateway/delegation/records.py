@@ -16,6 +16,8 @@ class WorkflowRecord:
     state: str
     created_at: datetime
     expires_at: datetime
+    # Set when the workflow is made and never changed. Nothing can be booked in one.
+    demonstration: bool = False
 
 
 @dataclass(frozen=True)

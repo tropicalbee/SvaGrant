@@ -25,6 +25,7 @@ interface IssuanceRequest {
 interface AccessGrant {
   profileId: string;
   nonceSha256: string;
+  expired: boolean;
 }
 
 // Disclosure digests follow RFC 9901 rather than the formula at
@@ -107,9 +108,12 @@ export async function registerIssuance(
   )
     throw new Error("Invalid issuer configuration");
   const profiles = await loadProfiles(options.profilesFile);
-  const codes = new SingleUseStore<{ profileId: string }>();
+  const codes = new SingleUseStore<{ profileId: string; expired: boolean }>();
   const tokens = new SingleUseStore<AccessGrant>();
-  const requestCodes = new WeakMap<FastifyRequest, { profileId: string }>();
+  const requestCodes = new WeakMap<
+    FastifyRequest,
+    { profileId: string; expired: boolean }
+  >();
   const grants = new WeakMap<FastifyRequest, AccessGrant>();
   const expectedSecret =
     options.offerSecret === undefined
@@ -129,7 +133,7 @@ export async function registerIssuance(
     429: errorSchema,
     500: errorSchema,
   };
-  app.post<{ Body: { profile_id: string } }>(
+  app.post<{ Body: { profile_id: string; expired?: true } }>(
     "/offers",
     {
       config: { rateLimit: false },
@@ -155,7 +159,11 @@ export async function registerIssuance(
           type: "object",
           additionalProperties: false,
           required: ["profile_id"],
-          properties: { profile_id: { type: "string", minLength: 1 } },
+          properties: {
+            profile_id: { type: "string", minLength: 1 },
+            // For the demonstration of a credential whose time has run out.
+            expired: { const: true },
+          },
         },
         response: {
           ...errors,
@@ -175,7 +183,10 @@ export async function registerIssuance(
       const profileId = request.body.profile_id;
       if (!Object.hasOwn(profiles, profileId))
         return reply.code(404).send({ error: "Unknown profile" });
-      const code = codes.put({ profileId }, options.clock());
+      const code = codes.put(
+        { profileId, expired: request.body.expired === true },
+        options.clock(),
+      );
       if (!code) return reply.code(429).send({ error: "too_many_requests" });
       return reply
         .code(201)
@@ -243,7 +254,11 @@ export async function registerIssuance(
         return reply.code(400).send({ error: "invalid_grant" });
       const nonce = randomBytes(32).toString("base64url");
       const accessToken = tokens.put(
-        { profileId: code.profileId, nonceSha256: sha256(nonce) },
+        {
+          profileId: code.profileId,
+          expired: code.expired,
+          nonceSha256: sha256(nonce),
+        },
         options.clock(),
       );
       if (!accessToken)
@@ -324,7 +339,11 @@ export async function registerIssuance(
         return reply.code(400).send({ error: "invalid_proof" });
       }
       const profile = profiles[grant.profileId]!;
-      const iat = Math.floor(currentDate.getTime() / 1000);
+      // An expired one was issued as usual and ran out a day ago.
+      const age = grant.expired
+        ? options.credentialTtlSeconds + 24 * 60 * 60
+        : 0;
+      const iat = Math.floor(currentDate.getTime() / 1000) - age;
       const statusIndex = options.statusStore.allocate();
       const credential = await sdjwt.issue(
         {

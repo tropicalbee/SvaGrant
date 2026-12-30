@@ -246,3 +246,19 @@ def test_PRIV_09_sql_a_cancelled_visit_ends_every_booking_of_the_workflow(engine
         assert [item.id for item in tx.lock_invitations(workflow.id)] == [
             owned["invitations"]
         ]
+
+
+def test_sql_a_demonstration_is_stored_and_left_out_of_the_visit_list(engine):
+    with Session(engine) as db, db.begin():
+        tx = SqlExecutionTransaction(db, services())
+        normal = seed(tx, OWNER, NOW)["workflows"]
+        demonstration = WorkflowRecord(
+            uuid4(), OWNER, uuid4(), "ACTIVE", LATER, LATER, demonstration=True
+        )
+        tx.add_workflow(demonstration, branch(demonstration.id, OWNER_ROLE, OWNER))
+    with Session(engine) as db:
+        tx = SqlExecutionTransaction(db, services())
+        assert tx.workflow(demonstration.id).demonstration is True
+        assert tx.workflow(normal).demonstration is False
+        listed = tx.citizen_workflows(OWNER, after=None, limit=50)
+        assert [item.id for item in listed] == [normal]

@@ -101,6 +101,9 @@ class MemoryTransaction:
     def user_exists(self, ref: UUID) -> bool:
         return ref in self.store.users
 
+    def user_is_guest(self, ref: UUID) -> bool:
+        return ref in self.store.guest_ends
+
     def user_ended(self, ref: UUID, now: datetime) -> bool:
         end = self.store.guest_ends.get(ref)
         return end is not None and end <= now
@@ -168,7 +171,8 @@ class MemoryTransaction:
         own = [
             item
             for item in self.store.workflows.values()
-            if item.owner_ref == subject_ref or item.id in takes_part
+            if (item.owner_ref == subject_ref or item.id in takes_part)
+            and not item.demonstration
         ]
         return newest(own, lambda item: (item.created_at, item.id), after, limit)
 

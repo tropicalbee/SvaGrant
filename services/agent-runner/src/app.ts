@@ -7,6 +7,7 @@ import { importJWK, jwtVerify, type JWK } from "jose";
 
 import { tokenHash } from "../../../packages/service-kit/src/login.js";
 import { limitRequests } from "../../../packages/service-kit/src/rate-limit.js";
+import { registerDemonstrations } from "./demonstration.js";
 import { isUuid, startAgent, stopAgent, type AgentRun } from "./run.js";
 
 export interface RunnerOptions {
@@ -27,7 +28,9 @@ export interface RunnerOptions {
   trustedProxy?: string;
 }
 
-const purposes = ["book_appointment", "issue_attendant_pass"];
+const runPurposes = ["book_appointment", "issue_attendant_pass"];
+// Its ticket starts no agent run, and theirs start no demonstration.
+const demonstrationPurposes = ["demonstration"];
 const claimNames = new Set(
   "iss aud sub jti purpose workflow_id exp iat nbf".split(" "),
 );
@@ -121,7 +124,10 @@ export function buildRunnerApp(options: RunnerOptions) {
       request.headers.authorization ?? "",
     )?.[1] ?? "";
 
-  async function ticketOf(token: string): Promise<Ticket | undefined> {
+  async function ticketOf(
+    token: string,
+    purposes: string[],
+  ): Promise<Ticket | undefined> {
     try {
       const at = now();
       const { payload } = await jwtVerify(
@@ -149,7 +155,8 @@ export function buildRunnerApp(options: RunnerOptions) {
         typeof purpose !== "string" ||
         !purposes.includes(purpose) ||
         !(workflowId === undefined || isUuid(workflowId)) ||
-        (purpose === "issue_attendant_pass" && !workflowId)
+        (purpose === "issue_attendant_pass" && !workflowId) ||
+        (purpose === "demonstration" && workflowId !== undefined)
       )
         return undefined;
       return {
@@ -162,6 +169,30 @@ export function buildRunnerApp(options: RunnerOptions) {
     } catch {
       return undefined;
     }
+  }
+
+  // A ticket works once. No await after the check of `used`.
+  async function redeem(token: string, purposes: string[]): Promise<Ticket> {
+    const ticket = await ticketOf(token, purposes);
+    const at = now();
+    for (const [jti, expiresAt] of used)
+      if (expiresAt <= at.getTime() - 5000) used.delete(jti);
+    if (!ticket || used.has(ticket.jti))
+      throw new Refusal(401, "UNAUTHENTICATED");
+    used.set(ticket.jti, ticket.expiresAt);
+    return ticket;
+  }
+
+  // Agent runs and demonstrations share the cap of one day.
+  function countStart(atCapacity = false) {
+    const today = now().toISOString().slice(0, 10);
+    if (today !== day) {
+      day = today;
+      startedToday = 0;
+    }
+    if (closing || atCapacity || startedToday >= options.runsPerDay)
+      throw new Refusal(503, "DEMO_BUSY");
+    startedToday += 1;
   }
 
   const running = () =>
@@ -189,29 +220,12 @@ export function buildRunnerApp(options: RunnerOptions) {
     "/runs",
     { schema: { querystring: noQuery, body: emptyBody } },
     async (request, reply) => {
-      const ticket = await ticketOf(bearer(request));
+      const ticket = await redeem(bearer(request), runPurposes);
       // No await from here to the insert, so two starts cannot both pass.
-      const at = now();
-      for (const [jti, expiresAt] of used)
-        if (expiresAt <= at.getTime() - 5000) used.delete(jti);
-      if (!ticket || used.has(ticket.jti))
-        throw new Refusal(401, "UNAUTHENTICATED");
-      used.set(ticket.jti, ticket.expiresAt);
       const active = running();
       if (active.some((run) => run.subject === ticket.subject))
         throw new Refusal(409, "RUN_ACTIVE");
-      const today = at.toISOString().slice(0, 10);
-      if (today !== day) {
-        day = today;
-        startedToday = 0;
-      }
-      if (
-        closing ||
-        active.length >= options.runLimit ||
-        startedToday >= options.runsPerDay
-      )
-        throw new Refusal(503, "DEMO_BUSY");
-      startedToday += 1;
+      countStart(active.length >= options.runLimit);
       const agent = startAgent({
         spawnImpl: options.spawnImpl ?? spawn,
         python: options.python,
@@ -307,6 +321,18 @@ export function buildRunnerApp(options: RunnerOptions) {
       return { status: run.agent.status };
     },
   );
+
+  registerDemonstrations(app, {
+    gatewayUrl: options.gatewayUrl,
+    agentToken: options.agentToken,
+    fetchImpl,
+    now,
+    bearer,
+    redeem: async (token) =>
+      (await redeem(token, demonstrationPurposes)).subject,
+    countStart: () => countStart(),
+    refusal: (status, code) => new Refusal(status, code),
+  });
 
   app.addHook("onClose", async () => {
     closing = true;
