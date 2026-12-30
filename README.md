@@ -2,7 +2,7 @@
 
 An AI agent can book your hospital visit, but at some point the hospital asks who you are. SvaGrant is a gateway that lets the agent finish the job while your identity details go straight from your wallet to the hospital. The agent never receives them.
 
-![The SvaGrant home page: "Agents act. You keep your identity."](assets/screenshots/home.jpg)
+![The SvaGrant home page: "Agents act. You keep your identity."](assets/screenshots/home-page.jpg)
 
 SvaGrant is an independent research and engineering prototype. It is not affiliated with, endorsed by, or operated by UIDAI, NIC, any government hospital or the Government of India. Every identity, credential and hospital in it is made up.
 
@@ -22,19 +22,23 @@ Ask an ordinary assistant to book a heart check-up and your name, birth date, ID
 
 Sharing details never counts as permission to book, and the agent can't approve anything itself.
 
-![The booking demo: agent activity, who talks to whom, and Meera's approval](assets/screenshots/booking.jpg)
+![Demo Hospital asks for Meera's name and date of birth. Her ID number, address, gender and home state stay with her](assets/screenshots/sharing.jpg)
 
 ## The screens
 
 Meera's wallet shows where each of her details has been. She can lock sharing, take a permission back and read her history.
 
-![Meera's wallet](assets/screenshots/wallet.jpg)
+![The booked visit, with a made-up address and phone number](assets/screenshots/booked.jpg)
+
+A visitor can also watch four requests being refused, each one by the real services.
+
+![The AI agent asked for a home address and was stopped](assets/screenshots/stopped.jpg)
 
 The developer view shows every call as a sequence diagram. Refused calls stop at SvaGrant with their real error code.
 
-![The developer view with a refused request for the identity number](assets/screenshots/developer.jpg)
+![The developer view: a request for one detail too many is refused](assets/screenshots/developer-refused.jpg)
 
-These pictures were taken on or before 28 December 2026. The present screens look different and work with the local services: a visitor gets a practice copy with two made-up people, and every step is a real request.
+These screens were photographed on 30 December 2026 with the services running on one laptop. A visitor gets a practice copy with two made-up people, and every step is a real request. The comparison above and the two pictures of Claude below are from 28 December 2026 or earlier.
 
 ## Claude books a visit
 
@@ -200,7 +204,7 @@ npm.cmd test
 npm.cmd run format
 ```
 
-`check:fast` runs TypeScript checking, ESLint, Ruff, and format checks. `check:task` runs workspace tests with an 80% line-coverage floor, gateway tests with the same floor, npm audit at high severity, and pip-audit against the gateway lock export. `check:fast` also runs `secrets:scan`, which scans every commit with gitleaks. Run `git config core.hooksPath .githooks` once, and every `git commit` then scans the staged changes and stops on a secret. `npm.cmd run secrets:staged` runs the same scan by hand. Known false positives go in `.gitleaksignore` by fingerprint. A failing command stops the check. Coverage and audit artifacts go under `.scratch`.
+`check:fast` runs TypeScript checking, ESLint, Ruff, and format checks. It also lints and format-checks `apps/web`, which needs `npm ci` in that folder first. `check:task` runs workspace tests with an 80% line-coverage floor, gateway tests with the same floor, npm audit at high severity, and pip-audit against the gateway lock export. `check:fast` also runs `secrets:scan`, which scans every commit with gitleaks. Run `git config core.hooksPath .githooks` once, and every `git commit` then scans the staged changes and stops on a secret. `npm.cmd run secrets:staged` runs the same scan by hand. Known false positives go in `.gitleaksignore` by fingerprint. A failing command stops the check. Coverage and audit artifacts go under `.scratch`.
 
 To check the Python project directly:
 
