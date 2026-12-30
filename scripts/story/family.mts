@@ -14,6 +14,7 @@ import {
 import { readEnv } from "../dev/setup.mts";
 import { scanRows } from "./leak.mts";
 import {
+  DEPARTMENT_ID,
   DEPARTMENT_MARKER,
   REASON_MARKER,
   Run,
@@ -266,7 +267,7 @@ export async function meeraBooking(
   if (!slot) throw new Error();
   await run.capture({ markers: [DEPARTMENT_MARKER, REASON_MARKER, slot] });
   await call(run, "private intent", hospitalUrl, "/intents", 200, {
-    body: { department: DEPARTMENT_MARKER, slot, reason: REASON_MARKER },
+    body: { department: DEPARTMENT_ID, slot, reason: REASON_MARKER },
     headers: bearer,
   });
   run.say("private intent saved");

@@ -2,9 +2,11 @@ import { randomUUID } from "node:crypto";
 
 import type { Pool, QueryResultRow } from "pg";
 
+import { ACCOUNT_FAILURE_LIMIT } from "../../../packages/service-kit/src/login.js";
+import type { Persona } from "./guests.js";
 import { approvalError, type ApprovalResult } from "./policy.js";
 
-export const ACCOUNT_FAILURE_LIMIT = 20;
+export { ACCOUNT_FAILURE_LIMIT };
 
 export interface Account {
   id: string;
@@ -12,6 +14,15 @@ export interface Account {
   passwordHash: string;
   failedAttempts: number;
   lockedUntil: Date | null;
+  // The made-up identity a credential offer is for.
+  persona: string | null;
+  // Set for a practice account only.
+  expiresAt: Date | null;
+}
+export interface GuestAccount {
+  profileId: string;
+  passwordHash: string;
+  persona: Persona;
 }
 export interface Session {
   tokenHash: string;
@@ -41,6 +52,14 @@ export interface Repository {
   ): Promise<Account | undefined>;
   findAccount(profileId: string): Promise<Account | undefined>;
   findAccountById(id: string): Promise<Account | undefined>;
+  // All or nothing; undefined when `limit` copies are already live.
+  createGuests(
+    guests: GuestAccount[],
+    expiresAt: Date,
+    now: Date,
+    limit: number,
+  ): Promise<Account[] | undefined>;
+  expireAccounts(ids: string[], now: Date): Promise<void>;
   sourceAllowed(
     accountId: string,
     sourceHash: string,
@@ -77,7 +96,7 @@ export interface Repository {
   ): Promise<ApprovalResult>;
 }
 
-const accountColumns = `id, profile_id AS "profileId", password_hash AS "passwordHash", failed_attempts AS "failedAttempts", locked_until AS "lockedUntil"`;
+const accountColumns = `id, profile_id AS "profileId", password_hash AS "passwordHash", failed_attempts AS "failedAttempts", locked_until AS "lockedUntil", persona, expires_at AS "expiresAt"`;
 const sessionColumns = `token_hash AS "tokenHash", account_id AS "accountId", expires_at AS "expiresAt", reauthenticated_at AS "reauthenticatedAt", revoked_at AS "revokedAt"`;
 const requestColumns = `id, subject_account_id AS "subjectAccountId", request_ref AS "requestRef", expires_at AS "expiresAt", decided_at AS "decidedAt"`;
 const sourceFailureUpsert = `INSERT INTO wallet_login_failures
@@ -124,15 +143,67 @@ export function createPgRepository(pool: Pool): Repository {
       CREATE TABLE IF NOT EXISTS wallet_approval_events (
         id uuid PRIMARY KEY, request_id uuid UNIQUE NOT NULL REFERENCES wallet_approval_requests(id),
         account_id uuid NOT NULL REFERENCES wallet_accounts(id), approved_at timestamptz NOT NULL
-      )`);
+      );
+      ALTER TABLE wallet_accounts ADD COLUMN IF NOT EXISTS persona text;
+      ALTER TABLE wallet_accounts ADD COLUMN IF NOT EXISTS expires_at timestamptz;
+      UPDATE wallet_accounts SET persona = profile_id
+        WHERE persona IS NULL AND profile_id IN ('meera', 'tara')`);
     },
     async createAccount(profileId, passwordHash) {
       return (
         await query<Account>(
-          `INSERT INTO wallet_accounts (id, profile_id, password_hash) VALUES ($1, $2, $3) ON CONFLICT (profile_id) DO NOTHING RETURNING ${accountColumns}`,
+          `INSERT INTO wallet_accounts (id, profile_id, password_hash, persona) VALUES ($1, $2, $3, CASE WHEN $2::text IN ('meera', 'tara') THEN $2::text END) ON CONFLICT (profile_id) DO NOTHING RETURNING ${accountColumns}`,
           [randomUUID(), profileId, passwordHash],
         )
       ).rows[0];
+    },
+    async createGuests(guests, expiresAt, now, limit) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query(
+          "SELECT pg_advisory_xact_lock(hashtext('wallet_guests'))",
+        );
+        const live = (
+          await client.query<{ count: string }>(
+            "SELECT count(*) AS count FROM wallet_accounts WHERE expires_at > $1",
+            [now],
+          )
+        ).rows[0]!.count;
+        if (Number(live) >= limit * guests.length) {
+          await client.query("ROLLBACK");
+          return undefined;
+        }
+        const accounts: Account[] = [];
+        for (const guest of guests)
+          accounts.push(
+            (
+              await client.query<Account>(
+                `INSERT INTO wallet_accounts (id, profile_id, password_hash, persona, expires_at) VALUES ($1, $2, $3, $4, $5) RETURNING ${accountColumns}`,
+                [
+                  randomUUID(),
+                  guest.profileId,
+                  guest.passwordHash,
+                  guest.persona,
+                  expiresAt,
+                ],
+              )
+            ).rows[0]!,
+          );
+        await client.query("COMMIT");
+        return accounts;
+      } catch {
+        await client.query("ROLLBACK").catch(() => undefined);
+        throw new Error("Wallet storage operation failed");
+      } finally {
+        client.release();
+      }
+    },
+    async expireAccounts(ids, now) {
+      await query(
+        "UPDATE wallet_accounts SET expires_at = $2 WHERE id = ANY($1) AND expires_at IS NOT NULL",
+        [ids, now],
+      );
     },
     async findAccount(profileId) {
       return (

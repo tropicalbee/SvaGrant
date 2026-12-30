@@ -14,10 +14,45 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .config import ConfigurationError
 
-PURPOSE = "patient_registration"
-SERVICE = "demo-hospital"
+
+@dataclass(frozen=True)
+class Job:
+    """What one operation's policy says; a test holds this equal to the files."""
+
+    service_id: str
+    purpose: str
+    claims: tuple[str, ...]
+
+
+JOBS = {
+    "book_appointment": Job(
+        "demo-hospital", "patient_registration", ("full_name", "date_of_birth")
+    ),
+    "issue_attendant_pass": Job(
+        "demo-attendant", "attendant_registration", ("full_name", "age_over_18")
+    ),
+}
 OPERATION = "book_appointment"
-CLAIMS = frozenset({"full_name", "date_of_birth"})
+SERVICE = JOBS[OPERATION].service_id
+PURPOSE = JOBS[OPERATION].purpose
+JobName = Literal["book_appointment", "issue_attendant_pass"]
+# Tools that act on the branch of the operation they name.
+BRANCH_TOOLS = frozenset(
+    {
+        "request_delegation",
+        "request_consent",
+        "execute_operation",
+        "request_operation_approval",
+        "get_private_input_link",
+    }
+)
+
+
+def state_key(workflow: str, operation: str) -> str:
+    """Where the last seen state of one operation of a workflow is kept."""
+    return workflow if operation == OPERATION else f"{workflow}/{operation}"
+
+
 STATES = frozenset(
     "DRAFT AWAITING_DELEGATION ACTIVE AWAITING_PRIVATE_INPUT AWAITING_CONSENT "
     "AWAITING_VERIFICATION AWAITING_OPERATION_APPROVAL READY_FOR_EXECUTION "
@@ -74,7 +109,7 @@ class Workflow(Arguments):
 
 
 class Operation(Workflow):
-    operation: Literal["book_appointment"]
+    operation: JobName
 
 
 class Invite(Workflow):
@@ -154,6 +189,8 @@ class BranchView(View):
     service_id: str
     operation: str
     state: str
+    pending_grant_id: UUID | None = None
+    pending_execution_id: UUID | None = None
 
 
 class WorkflowView(View):
@@ -195,14 +232,14 @@ def validate_input_url(value: str) -> str:
 
 class InputLinkView(View):
     workflow_id: UUID
-    operation: Literal["book_appointment"]
+    operation: JobName
     input_url: str
 
 
 class ApprovalRequestView(View):
     workflow_id: UUID
     operation_ref: UUID
-    operation: Literal["book_appointment"]
+    operation: JobName
     state: Literal["AWAITING_OPERATION_APPROVAL"]
 
 
@@ -298,11 +335,13 @@ VIEWS: dict[str, type[View]] = {
 }
 
 
-def project(value: dict[str, Any], *, public: bool = False) -> dict[str, Any]:
+def project(
+    value: dict[str, Any], *, public: bool = False, jobs: tuple[str, ...] = (OPERATION,)
+) -> dict[str, Any]:
     if public:
         # Reviewed public metadata is data, never tool definitions.
         return {
-            key: [project(entry, public=True) for entry in item]
+            key: [project(entry, public=True, jobs=jobs) for entry in item]
             if key == "items"
             else item
             for key, item in value.items()
@@ -310,6 +349,9 @@ def project(value: dict[str, Any], *, public: bool = False) -> dict[str, Any]:
         }
     result = {}
     for key, item in value.items():
+        # Only the branch this caller may act on names the booking it must settle.
+        if key == "pending_execution_id" and value.get("operation") not in jobs:
+            continue
         if key in {
             "workflow_id",
             "grant_id",
@@ -317,6 +359,8 @@ def project(value: dict[str, Any], *, public: bool = False) -> dict[str, Any]:
             "execution_id",
             "operation_ref",
             "invitation_id",
+            "pending_grant_id",
+            "pending_execution_id",
         }:
             try:
                 result[key] = str(UUID(item))
@@ -325,18 +369,35 @@ def project(value: dict[str, Any], *, public: bool = False) -> dict[str, Any]:
         elif key in {"state", "status"}:
             result[key] = item if item in STATES else "[redacted]"
         elif key == "service_id":
-            result[key] = item if item == SERVICE else "[redacted]"
+            known = {JOBS[job].service_id for job in jobs}
+            result[key] = item if item in known else "[redacted]"
         elif key == "operation":
-            result[key] = item if item == OPERATION else "[redacted]"
+            result[key] = item if item in jobs else "[redacted]"
         elif key == "requested_claims":
-            result[key] = [claim if claim in CLAIMS else "[redacted]" for claim in item]
+            known = {claim for job in jobs for claim in JOBS[job].claims}
+            result[key] = [claim if claim in known else "[redacted]" for claim in item]
         elif key == "operations":
-            result[key] = [project(branch) for branch in item]
+            result[key] = [project(branch, jobs=jobs) for branch in item]
         elif key in {"updated_at", "expires_at"}:
             result[key] = item
         elif key == "input_url":
             result[key] = validate_input_url(item)
     return result
+
+
+def branch_state(data: dict, operation: str, service_id: str) -> str | None:
+    """The state of the one live branch for this operation, if there is just one."""
+    branches = [
+        branch
+        for branch in data.get("operations", [])
+        if branch.get("service_id") == service_id
+        and branch.get("operation") == operation
+    ]
+    # A declined branch may have been replaced by a new one.
+    branches = [b for b in branches if b.get("state") != "CANCELLED"] or branches
+    if len(branches) != 1 or branches[0].get("state") not in STATES:
+        return None
+    return branches[0]["state"]
 
 
 @dataclass(frozen=True)
@@ -360,6 +421,7 @@ class Gateway:
         subject_ref: UUID,
         *,
         transport: httpx.BaseTransport | None = None,
+        jobs: tuple[str, ...] = (OPERATION,),
     ) -> None:
         try:
             url = urlsplit(base_url)
@@ -381,6 +443,8 @@ class Gateway:
         except ValueError:
             raise ConfigurationError() from None
         self.subject_ref = subject_ref
+        # What this caller may act on and see; a run of the agent has one.
+        self.jobs = jobs
         self.lock = RLock()
         self.workflow_states: dict[str, str] = {}
         self.unreconciled: set[str] = set()
@@ -405,23 +469,25 @@ class Gateway:
         workflow = data.get("workflow_id")
         if not isinstance(workflow, str):
             return
+        seen = []
         if name in {"create_workflow", "get_workflow", "cancel_workflow"}:
-            branches = [
-                branch
-                for branch in data.get("operations", [])
-                if branch.get("service_id") == SERVICE
-                and branch.get("operation") == OPERATION
-            ]
-            if len(branches) != 1 or branches[0].get("state") not in STATES:
-                self.workflow_states.pop(workflow, None)
-                return
-            self.workflow_states[workflow] = branches[0]["state"]
+            for operation, job in JOBS.items():
+                key = state_key(workflow, operation)
+                state = branch_state(data, operation, job.service_id)
+                if state is None:
+                    self.workflow_states.pop(key, None)
+                else:
+                    self.workflow_states[key] = state
+                    seen.append(state)
         elif (
             name in {"execute_operation", "reconcile_operation"}
             and data.get("state") in STATES
         ):
-            self.workflow_states[workflow] = data["state"]
-        if self.workflow_states.get(workflow) in {"UNKNOWN", "EXECUTING"}:
+            operation = data.get("operation")
+            if operation in JOBS:
+                self.workflow_states[state_key(workflow, operation)] = data["state"]
+                seen.append(data["state"])
+        if any(state in {"UNKNOWN", "EXECUTING"} for state in seen):
             self.unreconciled.add(workflow)
         elif name == "reconcile_operation" and data.get("state") in {
             "SUCCEEDED",
@@ -429,8 +495,72 @@ class Gateway:
         }:
             self.unreconciled.discard(workflow)
 
-    def _unknown(self, workflow: str, status: int = 0) -> ToolResult:
-        self.workflow_states[workflow] = "UNKNOWN"
+    def grant_status(self, grant_id: str) -> str | None:
+        """The agent's own delegation request; None when it cannot be read."""
+        with self.lock:
+            try:
+                response = self.client.get(f"/api/v1/delegations/{UUID(grant_id)}")
+                if response.status_code != 200:
+                    return None
+                status = GrantView.model_validate_json(response.content).status
+            except (httpx.RequestError, ValueError, ValidationError):
+                return None
+        return status if status in STATES else None
+
+    def settled(self, execution_id: str) -> ToolResult | None:
+        """The agent's own execution, once it has succeeded or failed; else None."""
+        with self.lock:
+            try:
+                response = self.client.get(f"/api/v1/operations/{UUID(execution_id)}")
+                if response.status_code != 200:
+                    return None
+                view = ExecutionView.model_validate_json(response.content)
+            except (httpx.RequestError, ValueError, ValidationError):
+                return None
+            data = project(view.model_dump(mode="json"), jobs=self.jobs)
+            if data["execution_id"] != execution_id or data["state"] not in {
+                "SUCCEEDED",
+                "FAILED",
+            }:
+                return None
+            self._remember("reconcile_operation", data)
+            return ToolResult(response.status_code, data)
+
+    def reconcile_pending(self, arguments: Any) -> ToolResult:
+        """Settle the open booking of one branch, for a caller that lost its id."""
+        try:
+            args = Operation.model_validate_json(json.dumps(arguments)).model_dump(
+                mode="json"
+            )
+        except (TypeError, ValueError):
+            return error_result("VALIDATION_ERROR")
+        if args["operation"] not in self.jobs:
+            return error_result("VALIDATION_ERROR")
+        with self.lock:
+            view = self._call("get_workflow", {"workflow_id": args["workflow_id"]})
+            if "error" in view.data:
+                return view
+            pending = next(
+                (
+                    branch["pending_execution_id"]
+                    for branch in view.data.get("operations", [])
+                    if branch.get("operation") == args["operation"]
+                    and "pending_execution_id" in branch
+                ),
+                None,
+            )
+            if pending is None:
+                return error_result("CONFLICT")
+            return self._call("reconcile_operation", {"execution_id": pending})
+
+    def _forget(self, workflow: str) -> None:
+        for operation in JOBS:
+            self.workflow_states.pop(state_key(workflow, operation), None)
+
+    def _unknown(
+        self, workflow: str, status: int = 0, operation: str = OPERATION
+    ) -> ToolResult:
+        self.workflow_states[state_key(workflow, operation)] = "UNKNOWN"
         self.unreconciled.add(workflow)
         return error_result("EXECUTION_UNKNOWN", status)
 
@@ -448,9 +578,13 @@ class Gateway:
             response_refs = {}
         if name == "wait_for_human":
             return error_result("VALIDATION_ERROR")
+        operation = args.get("operation", OPERATION)
+        if name in BRANCH_TOOLS and operation not in self.jobs:
+            return error_result("VALIDATION_ERROR")
         if name == "execute_operation" and (
             args["workflow_id"] in self.unreconciled
-            or self.workflow_states.get(args["workflow_id"]) != "READY_FOR_EXECUTION"
+            or self.workflow_states.get(state_key(args["workflow_id"], operation))
+            != "READY_FOR_EXECUTION"
         ):
             return error_result("VALIDATION_ERROR")
         if name == "get_pending_actions":
@@ -480,7 +614,7 @@ class Gateway:
             args["subject_ref"] = str(self.subject_ref)
         elif name == "request_delegation":
             path = "/api/v1/delegations/request"
-            args["purpose"] = PURPOSE
+            args["purpose"] = JOBS[operation].purpose
         elif name == "request_consent":
             path = "/api/v1/consents/request"
         elif name == "execute_operation":
@@ -514,12 +648,12 @@ class Gateway:
             )
         except httpx.RequestError:
             if name == "execute_operation":
-                return self._unknown(args["workflow_id"])
+                return self._unknown(args["workflow_id"], operation=operation)
             if name == "get_workflow":
-                self.workflow_states.pop(args["workflow_id"], None)
+                self._forget(args["workflow_id"])
             return error_result("GATEWAY_UNAVAILABLE")
         if name == "execute_operation" and response.status_code >= 500:
-            return self._unknown(args["workflow_id"], response.status_code)
+            return self._unknown(args["workflow_id"], response.status_code, operation)
         if response.status_code >= 400:
             try:
                 code = response.json()["error"]["code"]
@@ -528,17 +662,25 @@ class Gateway:
             except (ValueError, KeyError, TypeError):
                 code = "INTERNAL_ERROR"
             if "workflow_id" in args and code == "EXECUTION_UNKNOWN":
-                return self._unknown(args["workflow_id"], response.status_code)
+                return self._unknown(
+                    args["workflow_id"], response.status_code, operation
+                )
             if name == "get_workflow":
-                self.workflow_states.pop(args["workflow_id"], None)
+                self._forget(args["workflow_id"])
             return error_result(code, response.status_code)
         if response.status_code not in {200, 201}:
             if name == "execute_operation":
-                return self._unknown(args["workflow_id"], response.status_code)
+                return self._unknown(
+                    args["workflow_id"], response.status_code, operation
+                )
             return error_result("INVALID_RESPONSE", response.status_code)
         try:
             parsed = VIEWS[name].model_validate_json(response.content)
-            data = project(parsed.model_dump(mode="json"), public=name in PUBLIC_READS)
+            data = project(
+                parsed.model_dump(mode="json", exclude_unset=True),
+                public=name in PUBLIC_READS,
+                jobs=self.jobs,
+            )
             if any(
                 data.get(key) != expected for key, expected in response_refs.items()
             ):
@@ -549,7 +691,9 @@ class Gateway:
             return ToolResult(response.status_code, data)
         except (ValueError, ValidationError):
             if name == "execute_operation":
-                return self._unknown(args["workflow_id"], response.status_code)
+                return self._unknown(
+                    args["workflow_id"], response.status_code, operation
+                )
             if name == "get_workflow":
-                self.workflow_states.pop(args["workflow_id"], None)
+                self._forget(args["workflow_id"])
             return error_result("INVALID_RESPONSE", response.status_code)

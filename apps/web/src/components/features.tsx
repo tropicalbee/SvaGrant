@@ -17,7 +17,7 @@ function Piece({
     <div
       role="img"
       aria-label={label}
-      className={cn("select-none text-sm", className)}
+      className={cn("select-none text-frame", className)}
     >
       {children}
     </div>
@@ -52,9 +52,6 @@ const history = [
 const profiles = [
   { name: "Meera", open: true },
   { name: "Tara", open: false },
-  { name: "", open: false },
-  { name: "", open: false },
-  { name: "", open: false },
 ];
 
 function Cell({
@@ -77,8 +74,8 @@ function Cell({
     >
       {children}
       <div>
-        <h3 className="text-base font-medium">{title}</h3>
-        <p className="mt-1 text-sm text-muted-foreground">{text}</p>
+        <h3 className="text-body font-medium">{title}</h3>
+        <p className="mt-1 text-body text-muted-foreground">{text}</p>
       </div>
     </div>
   );
@@ -91,62 +88,59 @@ export function Features() {
         <h2 className="section-title">You stay in charge</h2>
         <a
           href="#/wallet"
-          className="mt-2 inline-flex min-h-11 items-center text-base underline hover:text-muted-foreground"
+          className="mt-2 inline-flex min-h-11 items-center text-body underline hover:text-muted-foreground"
         >
-          Open Meera's wallet
+          Open Meera's ID wallet
         </a>
 
         {/* The 1px gap over bg-border draws the lines between cells. */}
         <div className="mt-6 grid gap-px overflow-hidden rounded-xl border bg-border md:grid-cols-2 lg:mt-8 lg:grid-cols-3">
           <Cell
             title="Take permission back"
-            text="Withdraw it any time before the booking starts."
+            text="Take it back any time before the booking starts."
             className="md:order-1 md:col-span-2 lg:col-start-1 lg:row-start-1"
           >
             <Piece
-              label="Permission book_appointment, 0 of 1 used, withdrawn: GRANT_REVOKED."
+              label="Permission to book one hospital visit, not used, taken back. The AI agent can’t book."
               className={box}
             >
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <div className="font-mono text-[13px]">book_appointment</div>
+                  <div className="font-medium">Book one hospital visit</div>
                   <div className="text-muted-foreground">0 of 1 used</div>
                 </div>
-                <span className="translate-y-px rounded-md border border-foreground/40 bg-muted px-3 py-1.5 font-medium">
-                  Withdraw
+                <span className="translate-y-px rounded-md border border-input bg-muted px-3 py-1.5 font-medium">
+                  Take it back
                 </span>
               </div>
               <div className="mt-3 flex flex-wrap justify-between gap-2 border-t pt-3">
-                <span className="font-medium">Withdrawn</span>
-                <span className="font-mono text-[13px] text-muted-foreground">
-                  GRANT_REVOKED
+                <span className="font-medium">Taken back</span>
+                <span className="text-muted-foreground">
+                  The AI agent can’t book
                 </span>
               </div>
             </Piece>
           </Cell>
 
           <Cell
-            title="Lock sharing"
-            text="Lock your wallet and every request for your details is refused until you unlock it."
+            title="Stop all sharing"
+            text="Every request for your details is refused until you turn sharing on again."
             className="md:order-2 lg:col-start-1 lg:row-start-2"
           >
             <Piece
-              label="Meera's wallet with sharing lock switched on. Requests are refused."
+              label="Meera's ID wallet with all sharing stopped. Requests are refused."
               className={box}
             >
-              <div className="flex items-center justify-between gap-3">
-                <span className="font-medium">Meera's wallet</span>
-                <span className="flex h-6 w-10 shrink-0 justify-end rounded-full bg-foreground p-0.5">
-                  <span className="size-5 rounded-full bg-background" />
-                </span>
-              </div>
+              <span className="inline-block rounded-md border border-input bg-muted px-3 py-1.5 font-medium">
+                Stop all sharing
+              </span>
               <p className="mt-2 text-muted-foreground">Requests are refused</p>
             </Piece>
           </Cell>
 
           <Cell
             title="Bring family along"
-            text="Meera can invite Tara as her attendant. Tara approves her own details herself."
+            text="Meera can ask Tara to come with her. Tara approves her own details herself."
             className="md:order-4 md:col-span-2 lg:col-start-1 lg:row-start-3"
           >
             <Piece
@@ -167,13 +161,13 @@ export function Features() {
           </Cell>
 
           <Cell
-            title="Share one wallet at home"
-            text="Up to five people, each with their own password. Switching person locks the last one."
+            title="Share one ID wallet at home"
+            text="Each person has their own password. Switching person locks the last one."
             className="md:order-3 lg:col-start-3 lg:row-start-3"
           >
             <Piece
-              label="Five profiles in one wallet. Meera is unlocked. Tara and three empty places are locked."
-              className="grid grid-cols-5 gap-1 text-center text-[13px]"
+              label="Two people in one ID wallet. Meera is unlocked. Tara is locked."
+              className="grid grid-cols-2 gap-1 text-center text-frame"
             >
               {profiles.map((p, i) => {
                 const Icon = p.open ? LockOpen : Lock;
@@ -186,7 +180,6 @@ export function Features() {
                       className={cn(
                         circle,
                         p.open && "border-2 border-foreground",
-                        !p.name && "border-dashed bg-transparent",
                       )}
                     >
                       {p.name === "Meera" ? <Meera /> : p.name.charAt(0)}
@@ -221,12 +214,12 @@ export function Features() {
             className="md:order-6 lg:col-start-2 lg:row-start-2"
           >
             <Piece
-              label="Receipt: checked by hospital staff, assisted_unverified."
+              label="Receipt: checked by hospital staff, not with a digital ID."
               className="border-y border-dashed py-4 text-center"
             >
               <p className="font-medium">Checked by hospital staff</p>
-              <p className="mt-1 font-mono text-[13px] text-muted-foreground">
-                assisted_unverified
+              <p className="mt-1 text-muted-foreground">
+                Not with a digital ID
               </p>
             </Piece>
           </Cell>

@@ -7,8 +7,9 @@ const origin = "http://page.test";
 function answering(agent: () => Response, gateway: () => Response) {
   const asked: string[] = [];
   const fetchImpl: typeof fetch = async (target) => {
-    asked.push(String(target));
-    return String(target).includes("/svc/agent/") ? agent() : gateway();
+    const url = String(target instanceof Request ? target.url : target);
+    asked.push(url);
+    return url.includes("/svc/agent/") ? agent() : gateway();
   };
   return { fetchImpl, asked };
 }

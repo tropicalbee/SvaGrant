@@ -6,11 +6,11 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID, uuid4
 
-from sqlalchemy import Engine, and_, or_, select, update
+from sqlalchemy import Engine, Select, and_, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import InstrumentedAttribute, Session
 
-from svagrant_gateway.audit import EventType, References, record
+from svagrant_gateway.audit import EventType, References, chain, record
 from svagrant_gateway.audit.activity import CATEGORY_EVENTS, Activity, utc
 from svagrant_gateway.audit.transactions import AuditTransaction
 from svagrant_gateway.db.models import (
@@ -23,6 +23,8 @@ from svagrant_gateway.db.models import (
     Participant,
     Service,
     User,
+    VerificationReceipt,
+    VerificationRequest,
     Workflow,
     WorkflowOperation,
 )
@@ -33,13 +35,69 @@ from .records import GrantRecord, InvitationRecord, OperationRecord, WorkflowRec
 OPEN_GRANT_STATES = ("PROPOSED", "ACTIVE", "RESERVED")
 
 
+def newest_first(
+    query: Select,
+    when: InstrumentedAttribute[datetime],
+    row_id: InstrumentedAttribute[UUID],
+    after: tuple[datetime, UUID] | None,
+    limit: int,
+) -> Select:
+    """Keyset page by time then id, both descending; one extra row marks more."""
+    if after is not None:
+        moment = utc(after[0])
+        query = query.where(or_(when < moment, and_(when == moment, row_id < after[1])))
+    return query.order_by(when.desc(), row_id.desc()).limit(limit + 1)
+
+
 class Transaction(AuditTransaction, Protocol):
     def user_exists(self, ref: UUID) -> bool: ...
+    def user_is_guest(self, ref: UUID) -> bool:
+        """A practice copy, ended or not."""
+        ...
+
+    def user_ended(self, ref: UUID, now: datetime) -> bool:
+        """A practice copy whose day is over."""
+        ...
+
+    def verified_end(self, operation_ref: UUID) -> datetime | None:
+        """Until when the newest good receipt of a branch, and its consent, last."""
+        ...
+
+    def approved_check(
+        self, operation_ref: UUID
+    ) -> tuple[datetime, str, datetime, str] | None:
+        """The approved consent's end, then its verification's state, end and method."""
+        ...
+
     def workflow(
         self, workflow_id: UUID, *, lock: bool = False
     ) -> WorkflowRecord | None: ...
     def operations(self, workflow_id: UUID) -> list[OperationRecord]: ...
+    def operations_for(self, workflow_ids: list[UUID]) -> list[OperationRecord]: ...
+    def citizen_workflows(
+        self, subject_ref: UUID, *, after: tuple[datetime, UUID] | None, limit: int
+    ) -> list[WorkflowRecord]:
+        """Owned or taken part in; newest first, up to limit + 1 rows."""
+        ...
+
+    def citizen_grants(
+        self, subject_ref: UUID, *, after: tuple[datetime, UUID] | None, limit: int
+    ) -> list[GrantRecord]:
+        """Grants this person is the subject of; up to limit + 1 rows."""
+        ...
+
+    def citizen_invitations(
+        self, subject_ref: UUID, *, after: tuple[datetime, UUID] | None, limit: int
+    ) -> list[InvitationRecord]:
+        """Created or accepted by this person; up to limit + 1 rows."""
+        ...
+
     def participant_refs(self, workflow_id: UUID) -> frozenset[UUID]: ...
+    def audit_rows(self, workflow_id: UUID) -> list[dict]: ...
+    def desk_tickets(self, operation_refs: list[UUID]) -> dict[UUID, str | None]:
+        """The ticket of each branch's newest consent."""
+        ...
+
     def grant(self, grant_id: UUID, *, lock: bool = False) -> GrantRecord | None: ...
     def open_grants(self, workflow_id: UUID, operation: str) -> list[GrantRecord]: ...
     def add_workflow(
@@ -47,7 +105,15 @@ class Transaction(AuditTransaction, Protocol):
     ) -> None: ...
     def add_grant(self, grant: GrantRecord) -> None: ...
     def add_branch(self, operation: OperationRecord) -> None: ...
-    def has_succeeded_execution(self, operation_ref: UUID) -> bool: ...
+    def has_succeeded_execution(self, operation_ref: UUID) -> bool:
+        """A booking that still stands: succeeded and not cancelled."""
+        ...
+
+    def visit_cancelled(self, workflow_id: UUID) -> bool: ...
+    def lock_invitations(self, workflow_id: UUID) -> list[InvitationRecord]:
+        """Every invitation of the workflow, locked. Call before the workflow lock."""
+        ...
+
     def invitation(
         self, invitation_id: UUID, *, lock: bool = False
     ) -> InvitationRecord | None: ...
@@ -83,6 +149,14 @@ class SqlTransaction:
         service_ref = self._service_ref(refs.service_id) if refs.service_id else None
         record(self.db, event_type, **refs.database_refs(service_ref))
 
+    def audit_rows(self, workflow_id: UUID) -> list[dict]:
+        rows = self.db.scalars(
+            select(AuditEvent)
+            .where(AuditEvent.workflow_id == workflow_id)
+            .order_by(AuditEvent.chain_seq)
+        )
+        return [chain.public_row(row) for row in rows]
+
     def activity(
         self,
         subject_ref: UUID,
@@ -92,8 +166,16 @@ class SqlTransaction:
         limit: int,
     ) -> list[Activity]:
         query = (
-            select(AuditEvent, Service.service_id)
+            select(AuditEvent, Service.service_id, Workflow.demonstration)
             .outerjoin(Service, AuditEvent.service_ref == Service.id)
+            # Joined for the reader's own workflows only, so nobody else sees the mark.
+            .outerjoin(
+                Workflow,
+                and_(
+                    Workflow.id == AuditEvent.workflow_id,
+                    Workflow.owner_ref == subject_ref,
+                ),
+            )
             .where(
                 AuditEvent.subject_ref == subject_ref,
                 AuditEvent.occurred_at >= utc(since),
@@ -115,7 +197,7 @@ class SqlTransaction:
         # One query for the rows of this page only; the extra row is never returned.
         consent_ids = {
             row.consent_request_id
-            for row, _ in rows[:limit]
+            for row, _, _ in rows[:limit]
             if EventType(row.event_type) in CATEGORY_EVENTS
             and row.consent_request_id is not None
         }
@@ -146,8 +228,9 @@ class SqlTransaction:
                 tuple(sorted(names.get(row.consent_request_id, ())))
                 if EventType(row.event_type) in CATEGORY_EVENTS
                 else (),
+                bool(demonstration),
             )
-            for row, service_id in rows
+            for row, service_id, demonstration in rows
         ]
 
     def _service_ref(self, service_id: str) -> UUID:
@@ -190,13 +273,69 @@ class SqlTransaction:
             is not None
         )
 
+    def user_is_guest(self, ref: UUID) -> bool:
+        return (
+            self.db.scalar(
+                select(User.id).where(
+                    User.id == ref, User.guest_expires_at.is_not(None)
+                )
+            )
+            is not None
+        )
+
+    def user_ended(self, ref: UUID, now: datetime) -> bool:
+        return (
+            self.db.scalar(
+                select(User.id).where(User.id == ref, User.guest_expires_at <= now)
+            )
+            is not None
+        )
+
+    def verified_end(self, operation_ref: UUID) -> datetime | None:
+        rows = self.db.execute(
+            select(VerificationReceipt.expires_at, ConsentRequest.expires_at)
+            .join(
+                ConsentRequest,
+                VerificationReceipt.consent_request_id == ConsentRequest.id,
+            )
+            .where(
+                ConsentRequest.operation_ref == operation_ref,
+                VerificationReceipt.result == "VERIFIED",
+            )
+        )
+        return max((min(receipt, consent) for receipt, consent in rows), default=None)
+
+    def approved_check(
+        self, operation_ref: UUID
+    ) -> tuple[datetime, str, datetime, str] | None:
+        row = self.db.execute(
+            select(
+                ConsentRequest.expires_at,
+                VerificationRequest.state,
+                VerificationRequest.expires_at,
+                VerificationRequest.verification_method,
+            )
+            .join(
+                VerificationRequest,
+                VerificationRequest.consent_request_id == ConsentRequest.id,
+            )
+            .where(
+                ConsentRequest.operation_ref == operation_ref,
+                ConsentRequest.state == "APPROVED",
+            )
+            .order_by(ConsentRequest.issued_at.desc())
+            .limit(1)
+        ).first()
+        return tuple(row) if row else None
+
     def workflow(
         self, workflow_id: UUID, *, lock: bool = False
     ) -> WorkflowRecord | None:
         query = select(Workflow).where(Workflow.id == workflow_id)
         row = self.db.scalar(query.with_for_update() if lock else query)
-        if row is None:
-            return None
+        return self._workflow_record(row) if row else None
+
+    def _workflow_record(self, row: Workflow) -> WorkflowRecord:
         return WorkflowRecord(
             row.id,
             row.owner_ref,
@@ -204,14 +343,36 @@ class SqlTransaction:
             row.state,
             row.created_at,
             row.expires_at,
+            row.demonstration,
         )
 
+    def citizen_workflows(
+        self, subject_ref: UUID, *, after: tuple[datetime, UUID] | None, limit: int
+    ) -> list[WorkflowRecord]:
+        takes_part = select(Participant.workflow_id).where(
+            Participant.subject_ref == subject_ref
+        )
+        query = select(Workflow).where(
+            or_(Workflow.owner_ref == subject_ref, Workflow.id.in_(takes_part)),
+            Workflow.demonstration.is_(False),
+        )
+        page = newest_first(query, Workflow.created_at, Workflow.id, after, limit)
+        return [self._workflow_record(row) for row in self.db.scalars(page)]
+
     def operations(self, workflow_id: UUID) -> list[OperationRecord]:
+        return self.operations_for([workflow_id])
+
+    def operations_for(self, workflow_ids: list[UUID]) -> list[OperationRecord]:
         rows = self.db.execute(
             select(WorkflowOperation, Participant.participant_role)
             .join(Participant, WorkflowOperation.participant_id == Participant.id)
-            .where(WorkflowOperation.workflow_id == workflow_id)
-            .order_by(WorkflowOperation.created_at, WorkflowOperation.id)
+            .where(WorkflowOperation.workflow_id.in_(workflow_ids))
+            # Live branches first, so a lookup by operation name picks the live one.
+            .order_by(
+                WorkflowOperation.state == "CANCELLED",
+                WorkflowOperation.created_at,
+                WorkflowOperation.id,
+            )
         ).all()
         return [
             OperationRecord(
@@ -228,6 +389,14 @@ class SqlTransaction:
             )
             for row, role in rows
         ]
+
+    def desk_tickets(self, operation_refs: list[UUID]) -> dict[UUID, str | None]:
+        rows = self.db.execute(
+            select(ConsentRequest.operation_ref, ConsentRequest.desk_ticket)
+            .where(ConsentRequest.operation_ref.in_(operation_refs))
+            .order_by(ConsentRequest.issued_at, ConsentRequest.id)
+        )
+        return {operation_ref: ticket for operation_ref, ticket in rows}
 
     def participant_refs(self, workflow_id: UUID) -> frozenset[UUID]:
         return frozenset(
@@ -265,6 +434,29 @@ class SqlTransaction:
         row = self.db.scalar(query.with_for_update() if lock else query)
         return self._grant_record(row) if row else None
 
+    def citizen_grants(
+        self, subject_ref: UUID, *, after: tuple[datetime, UUID] | None, limit: int
+    ) -> list[GrantRecord]:
+        query = select(DelegationGrant).where(
+            DelegationGrant.subject_ref == subject_ref
+        )
+        page = newest_first(
+            query, DelegationGrant.issued_at, DelegationGrant.id, after, limit
+        )
+        return [self._grant_record(row) for row in self.db.scalars(page)]
+
+    def citizen_invitations(
+        self, subject_ref: UUID, *, after: tuple[datetime, UUID] | None, limit: int
+    ) -> list[InvitationRecord]:
+        query = select(Invitation).where(
+            or_(
+                Invitation.inviter_ref == subject_ref,
+                Invitation.subject_ref == subject_ref,
+            )
+        )
+        page = newest_first(query, Invitation.issued_at, Invitation.id, after, limit)
+        return [self._invitation_record(row) for row in self.db.scalars(page)]
+
     def open_grants(self, workflow_id: UUID, operation: str) -> list[GrantRecord]:
         rows = self.db.scalars(
             select(DelegationGrant).where(
@@ -287,6 +479,7 @@ class SqlTransaction:
                 state=workflow.state,
                 created_at=workflow.created_at,
                 expires_at=workflow.expires_at,
+                demonstration=workflow.demonstration,
             )
         )
         self.db.flush()
@@ -316,18 +509,19 @@ class SqlTransaction:
         self.db.flush()
 
     def add_branch(self, operation: OperationRecord) -> None:
-        """A participant and its planned branch in an existing workflow."""
+        """A planned branch in an existing workflow, with its participant if new."""
         service_ref = self._service_ref(operation.service_id)
-        self.db.add(
-            Participant(
-                id=operation.participant_id,
-                workflow_id=operation.workflow_id,
-                subject_ref=operation.subject_ref,
-                participant_role=operation.participant_role,
-                state="ACTIVE",
+        if self.db.get(Participant, operation.participant_id) is None:
+            self.db.add(
+                Participant(
+                    id=operation.participant_id,
+                    workflow_id=operation.workflow_id,
+                    subject_ref=operation.subject_ref,
+                    participant_role=operation.participant_role,
+                    state="ACTIVE",
+                )
             )
-        )
-        self.db.flush()
+            self.db.flush()
         self.db.add(
             WorkflowOperation(
                 id=operation.id,
@@ -350,10 +544,37 @@ class SqlTransaction:
                     OperationExecution.operation_ref == operation_ref,
                     OperationExecution.state == "SUCCEEDED",
                     OperationExecution.service_result_ref.is_not(None),
+                    OperationExecution.cancelled_at.is_(None),
                 )
             )
             is not None
         )
+
+    def visit_cancelled(self, workflow_id: UUID) -> bool:
+        return (
+            self.db.scalar(
+                select(OperationExecution.id)
+                .join(
+                    WorkflowOperation,
+                    OperationExecution.operation_ref == WorkflowOperation.id,
+                )
+                .where(
+                    WorkflowOperation.workflow_id == workflow_id,
+                    OperationExecution.cancelled_at.is_not(None),
+                )
+                .limit(1)
+            )
+            is not None
+        )
+
+    def lock_invitations(self, workflow_id: UUID) -> list[InvitationRecord]:
+        rows = self.db.scalars(
+            select(Invitation)
+            .where(Invitation.workflow_id == workflow_id)
+            .order_by(Invitation.id)
+            .with_for_update()
+        )
+        return [self._invitation_record(row) for row in rows]
 
     def _invitation_record(self, row: Invitation) -> InvitationRecord:
         return InvitationRecord(

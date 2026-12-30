@@ -158,7 +158,7 @@ def test_AUTH_01_full_lifecycle_states_and_backend_set_limits(env: Flow) -> None
 
 def test_AUTH_01_grant_expiry_never_exceeds_workflow_expiry(env: Flow) -> None:
     workflow = env.create_workflow()
-    env.data.advance(timedelta(seconds=600))
+    env.data.advance(timedelta(hours=24, seconds=-300))
     grant = env.request(workflow["workflow_id"]).json()
     assert grant["expires_at"] == workflow["expires_at"]
 
@@ -552,8 +552,9 @@ def test_active_workflow_accepts_no_further_requests(env: Flow) -> None:
 
 def test_request_after_workflow_expiry_is_409(env: Flow) -> None:
     workflow = env.create_workflow()
-    env.data.advance(timedelta(seconds=901))
+    env.data.advance(timedelta(hours=24, seconds=1))
     assert env.request(workflow["workflow_id"]).status_code == 409
+    env.data.login(env.client, env.data.owner)
     view = env.client.get(f"/api/v1/citizen/workflows/{workflow['workflow_id']}")
     assert view.json()["state"] == "EXPIRED"
     assert len(env.data.repository.grants) == 0

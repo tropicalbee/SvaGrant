@@ -1,74 +1,136 @@
 import { lazy, Suspense, type ComponentType } from "react";
 import { MotionConfig } from "motion/react";
 
+import { Frame, type Screen } from "@/components/app/frame";
+import meera from "@/assets/meera-face.webp";
+import { usePerson, useStaff } from "@/api/person";
+import { column } from "@/components/app/page";
 import { Footer, Header } from "@/components/chrome";
 import { Faq } from "@/components/faq";
 import { Features } from "@/components/features";
 import { Hero } from "@/components/hero";
-import { ProductPanel } from "@/components/product-panel";
+import { How } from "@/components/how";
 import { Developers, Limits } from "@/components/sections";
 import { Why } from "@/components/why";
-import { useRoute } from "@/route";
+import { useRoute, type Route } from "@/route";
 
 function NotLoaded() {
   return (
-    <div className="wrap min-h-dvh py-8">
-      <h1 tabIndex={-1} className="text-2xl font-medium outline-none">
+    <div className={column}>
+      <h1 tabIndex={-1} className="text-title font-medium">
         This screen did not load
       </h1>
-      <p className="mt-2">Check your connection, then reload the page.</p>
+      <p className="mt-2">
+        Check your internet connection, then reload the page.
+      </p>
     </div>
   );
 }
 
-const screen = (load: () => Promise<ComponentType>) =>
+const screen = <P extends object>(load: () => Promise<ComponentType<P>>) =>
   lazy(() =>
-    load().then<{ default: ComponentType }, { default: ComponentType }>(
+    load().then<{ default: ComponentType<P> }, { default: ComponentType<P> }>(
       (view) => ({ default: view }),
       () => ({ default: NotLoaded }),
     ),
   );
 
-const WalletView = screen(() =>
-  import("@/components/wallet/wallet-view").then((m) => m.WalletView),
+const Start = screen(() => import("@/screens/start").then((m) => m.default));
+const Visits = screen(() => import("@/screens/visits").then((m) => m.default));
+const Join = screen(() => import("@/screens/join").then((m) => m.default));
+const Desk = screen(() => import("@/screens/desk").then((m) => m.default));
+const Stopped = screen(() =>
+  import("@/screens/stopped").then((m) => m.default),
 );
-const DeveloperView = screen(() =>
-  import("@/components/developer/developer-view").then((m) => m.DeveloperView),
+const Missing = screen(() =>
+  import("@/screens/missing").then((m) => m.default),
 );
+const Wallet = screen(() => import("@/screens/wallet").then((m) => m.default));
+const Developer = screen(() =>
+  import("@/developer/page").then((m) => m.DeveloperPage),
+);
+
+// Which link of the frame is the current one.
+const current: Partial<Record<Route["page"], Screen>> = {
+  visits: "visits",
+  stopped: "visits",
+  wallet: "wallet",
+  desk: "desk",
+  developer: "developer",
+};
+
+function Landing() {
+  return (
+    <div id="top" className="min-h-dvh bg-page">
+      <Header />
+      <main>
+        <Hero />
+        <Why />
+        <How />
+        <Limits />
+        <Features />
+        <Developers />
+        <Faq />
+      </main>
+      <Footer />
+    </div>
+  );
+}
 
 export function App() {
   const route = useRoute();
+  const person = usePerson();
+  const staff = useStaff();
   return (
     <MotionConfig reducedMotion="user">
-      <div id="top" className="min-h-dvh bg-page">
-        <Header route={route} />
-        <main>
+      {route.page === "home" ? (
+        <Landing />
+      ) : (
+        <Frame
+          current={current[route.page]}
+          person={
+            route.page === "desk"
+              ? staff?.name
+                ? { name: staff.name }
+                : undefined
+              : person
+                ? {
+                    name: person.name,
+                    face: person.name === "Meera" ? meera : undefined,
+                  }
+                : undefined
+          }
+          onSignOut={route.page === "desk" ? staff?.signOut : person?.signOut}
+          signOutLabel={route.page === "desk" ? staff?.label : undefined}
+        >
           {/* Keyed: no screen waits behind the one before it. */}
           <Suspense
-            key={route}
+            // Another person gets a new screen: nothing of the last one stays.
+            // Not on the invitation, where the invited person signs in halfway.
+            key={
+              // The desk has its own sign-in: a practice copy made on the way
+              // must not restart it.
+              ["join", "desk", "developer"].includes(route.page)
+                ? route.page
+                : `${route.page}-${person?.name ?? ""}`
+            }
             fallback={
-              <p className="wrap min-h-dvh py-8 text-muted-foreground">
+              <p role="status" className={column}>
                 Loading
               </p>
             }
           >
-            {route === "wallet" && <WalletView />}
-            {route === "developer" && <DeveloperView />}
+            {route.page === "start" && <Start />}
+            {route.page === "visits" && <Visits route={route} />}
+            {route.page === "join" && <Join />}
+            {route.page === "stopped" && <Stopped kind={route.id} />}
+            {route.page === "wallet" && <Wallet route={route} />}
+            {route.page === "desk" && <Desk route={route} />}
+            {route.page === "developer" && <Developer id={route.id} />}
+            {route.page === "missing" && <Missing />}
           </Suspense>
-          {route === "home" && (
-            <>
-              <Hero />
-              <Why />
-              <ProductPanel />
-              <Limits />
-              <Features />
-              <Developers />
-              <Faq />
-            </>
-          )}
-        </main>
-        <Footer />
-      </div>
+        </Frame>
+      )}
     </MotionConfig>
   );
 }

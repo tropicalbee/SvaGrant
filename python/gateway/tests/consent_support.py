@@ -68,7 +68,7 @@ class MemoryConsentTransaction(MemoryTransaction):
             item
             for item in self.store.consents.values()
             if item.subject_ref == subject_ref
-            and item.state == "PENDING"
+            and item.state in {"PENDING", "APPROVED"}
             and item.expires_at > now
         ]
 
@@ -86,6 +86,25 @@ class MemoryConsentTransaction(MemoryTransaction):
             return False
         self.store.consents[consent_id] = replace(current, state=state)
         return True
+
+    def set_ends(
+        self,
+        consent_id: UUID,
+        consent_end: datetime,
+        grant_id: UUID,
+        grant_end: datetime,
+    ) -> None:
+        self.store.consents[consent_id] = replace(
+            self.store.consents[consent_id], expires_at=consent_end
+        )
+        self.store.grants[grant_id] = replace(
+            self.store.grants[grant_id], expires_at=grant_end
+        )
+
+    def set_desk_ticket(self, consent_id: UUID, ticket: str) -> None:
+        self.store.consents[consent_id] = replace(
+            self.store.consents[consent_id], desk_ticket=ticket
+        )
 
     def verification_for(self, consent_id: UUID) -> VerificationRecord | None:
         return next(
@@ -165,6 +184,7 @@ class FakeVerifier:
         self.nonce = "TEST_NONCE_" + "n" * 32
         # Runs once inside the next call, as another request would.
         self.during: Callable[[], None] | None = None
+        self.ticket = "7Q2F"
 
     def create_challenge(
         self, service: ServiceRecord, request: ChallengeRequest
@@ -181,6 +201,9 @@ class FakeVerifier:
             nonce=self.nonce,
             audience=self.audience or service.service_id,
             expires_at=self.expires_at or expires_at,
+            ticket=self.ticket
+            if request.verification_method == "assisted_manual"
+            else None,
         )
 
 

@@ -16,11 +16,13 @@ from svagrant_gateway.auth.authorization import (
     can_view_consent_history,
     require_visible,
 )
+from svagrant_gateway.auth.repository import Identity
 from svagrant_gateway.delegation.context import workflow_access
 from svagrant_gateway.delegation.records import WORKFLOW_DELEGATION, GrantRecord
 from svagrant_gateway.delegation.rules import effective_grant_state, move
 from svagrant_gateway.policy import ConsentView as PolicyConsentView
 from svagrant_gateway.policy import GrantView
+from svagrant_gateway.policy.models import LONG_WAIT
 from svagrant_gateway.receipts import ALTERNATIVE_METHODS
 from svagrant_gateway.registry.errors import ApiError
 
@@ -29,8 +31,8 @@ from .records import ConsentEventRecord, ConsentRecord, VerificationRecord
 from .repository import ConsentTransaction
 from .schemas import (
     AgentConsentView,
+    CitizenConsentView,
     ConsentRequestBody,
-    ConsentView,
     DecisionBody,
     DecisionResult,
     MethodBody,
@@ -83,9 +85,17 @@ def _one_verifier_call(
             _in_flight.discard(request_id)
 
 
-def _wallet_subject(ctx: ConsentContext, account_ref: UUID) -> UUID | None:
+def _wallet_identity(ctx: ConsentContext, account_ref: UUID) -> Identity | None:
+    """The account's user, unless switched off or a practice copy that has ended."""
     identity = ctx.auth.user_by_wallet(account_ref)
-    return identity.ref if identity and identity.is_active else None
+    if identity is None or not identity.is_active or identity.ended(ctx.now):
+        return None
+    return identity
+
+
+def _wallet_subject(ctx: ConsentContext, account_ref: UUID) -> UUID | None:
+    identity = _wallet_identity(ctx, account_ref)
+    return identity.ref if identity else None
 
 
 def method_of(verification: VerificationRecord | None) -> str:
@@ -167,6 +177,8 @@ def request_consent(
             service_id=planned.service_id,
         )
         denial.references = refs
+        if tx.user_ended(planned.subject_ref, ctx.now):
+            raise ApiError("GRANT_REQUIRED")
         try:
             service = ctx.registry.public(planned.service_id)
             policy = ctx.policies[
@@ -281,7 +293,7 @@ def read_agent_consent(
 
 def read_citizen_consent(
     ctx: ConsentContext, citizen: CitizenPrincipal, request_id: UUID
-) -> ConsentView:
+) -> CitizenConsentView:
     with ctx.repository.transaction() as tx:
         consent = tx.consent(request_id)
         method = method_of(tx.verification_for(consent.id)) if consent else ""
@@ -290,8 +302,9 @@ def read_citizen_consent(
     require_visible(
         can_view_consent_history(citizen, ConsentAccess(consent.subject_ref))
     )
-    return ConsentView(
-        **consent_fields(consent, effective_consent_state(consent, ctx.now), method)
+    return CitizenConsentView(
+        **consent_fields(consent, effective_consent_state(consent, ctx.now), method),
+        desk_ticket=consent.desk_ticket,
     )
 
 
@@ -430,14 +443,19 @@ def _choose(
             or branch.state != "AWAITING_CONSENT"
         ):
             raise ApiError("CONFLICT")
-        if (
-            active_grant(tx, consent.workflow_id, consent.operation, ctx.now, lock=True)
-            is None
-        ):
+        grant = active_grant(
+            tx, consent.workflow_id, consent.operation, ctx.now, lock=True
+        )
+        if grant is None:
             raise ApiError("GRANT_REQUIRED")
+        # A person at the desk takes longer than a phone: the choice moves the ends.
+        end = consent.expires_at
+        if method == "assisted_manual" and workflow is not None:
+            end = max(end, min(ctx.now + LONG_WAIT, workflow.expires_at))
         if challenge is None:
-            return consent, _challenge_request(
-                consent, verification, verification_method=method
+            waiting = replace(consent, expires_at=end)
+            return waiting, _challenge_request(
+                waiting, verification, verification_method=method
             )
         # The citizen's own choice authorizes this one request; no claim is
         # disclosed by SvaGrant, so no wallet event exists.
@@ -446,6 +464,8 @@ def _choose(
         ):
             raise ApiError("CONFLICT")
         tx.set_verification_method(verification.id, method)
+        if challenge.ticket:
+            tx.set_desk_ticket(consent.id, challenge.ticket)
         tx.set_verification_state(
             verification.id,
             move("verification", verification.state, "AWAITING_PRESENTATION"),
@@ -461,19 +481,61 @@ def _choose(
             EventType.VERIFICATION_METHOD_CHOSEN,
             replace(refs, verification_request_id=verification.id),
         )
+        if end > consent.expires_at:
+            ends = max(end, grant.expires_at)
+            tx.set_ends(consent.id, ends, grant.id, ends)
+            tx.audit(
+                EventType.DESK_WAIT_EXTENDED,
+                replace(
+                    refs, verification_request_id=verification.id, grant_id=grant.id
+                ),
+            )
     return None
+
+
+def _awaits_presentation(
+    tx: ConsentTransaction,
+    consent: ConsentRecord,
+    verification: VerificationRecord | None,
+) -> bool:
+    """An approval whose details the wallet may still have to send."""
+    return (
+        verification is not None
+        and verification.state == "AWAITING_PRESENTATION"
+        and verification.verification_method == "sd_jwt_demo"
+        and any(
+            item.id == consent.operation_ref and item.state == "AWAITING_VERIFICATION"
+            for item in tx.operations(consent.workflow_id)
+        )
+    )
+
+
+def _listed(ctx: ConsentContext, tx: ConsentTransaction, item: ConsentRecord) -> bool:
+    """Waiting for an answer, or approved and still open to `_reissue`."""
+    if item.state == "PENDING":
+        return True
+    try:
+        current = ctx.registry.public(item.service_id).policy_version
+    except KeyError:
+        return False
+    return (
+        current == item.policy_version
+        and _awaits_presentation(tx, item, tx.verification_for(item.id))
+        and active_grant(tx, item.workflow_id, item.operation, ctx.now) is not None
+    )
 
 
 def pending_for_wallet(
     ctx: ConsentContext, account_ref: UUID
 ) -> list[WalletConsentView]:
-    identity = ctx.auth.user_by_wallet(account_ref)
-    if identity is None or not identity.is_active:
+    identity = _wallet_identity(ctx, account_ref)
+    if identity is None:
         raise ApiError("NOT_FOUND")
     with ctx.repository.transaction() as tx:
         consents = [
             (item, method_of(tx.verification_for(item.id)))
             for item in tx.pending_for_subject(identity.ref, ctx.now)
+            if _listed(ctx, tx, item)
         ]
     return [
         WalletConsentView(
@@ -532,12 +594,8 @@ def _decide(
                 )
             late = ApiError("CONSENT_EXPIRED")
         else:
-            identity = ctx.auth.user_by_wallet(body.wallet_account_ref)
-            if (
-                identity is None
-                or not identity.is_active
-                or identity.ref != consent.subject_ref
-            ):
+            identity = _wallet_identity(ctx, body.wallet_account_ref)
+            if identity is None or identity.ref != consent.subject_ref:
                 raise ApiError("SUBJECT_MISMATCH")
             workflow = tx.workflow(consent.workflow_id)
             denial.references = References(
@@ -678,12 +736,8 @@ def _reissue(
         consent = locked_consent(tx, request_id, ctx.now)
         if consent is None:
             raise ApiError("NOT_FOUND")
-        identity = ctx.auth.user_by_wallet(body.wallet_account_ref)
-        if (
-            identity is None
-            or not identity.is_active
-            or identity.ref != consent.subject_ref
-        ):
+        identity = _wallet_identity(ctx, body.wallet_account_ref)
+        if identity is None or identity.ref != consent.subject_ref:
             raise ApiError("SUBJECT_MISMATCH")
         workflow = tx.workflow(consent.workflow_id)
         refs = References(
@@ -707,22 +761,9 @@ def _reissue(
         if current != consent.policy_version:
             raise ApiError("POLICY_CHANGED")
         verification = tx.verification_for(consent.id)
-        branch = next(
-            (
-                item
-                for item in tx.operations(consent.workflow_id)
-                if item.id == consent.operation_ref
-            ),
-            None,
-        )
-        if (
-            verification is None
-            or verification.state != "AWAITING_PRESENTATION"
-            or verification.verification_method != "sd_jwt_demo"
-            or branch is None
-            or branch.state != "AWAITING_VERIFICATION"
-        ):
+        if not _awaits_presentation(tx, consent, verification):
             raise ApiError("CONFLICT")
+        assert verification is not None
         if (
             active_grant(tx, consent.workflow_id, consent.operation, ctx.now, lock=True)
             is None

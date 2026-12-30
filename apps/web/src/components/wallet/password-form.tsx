@@ -39,7 +39,7 @@ export function PasswordForm({
         autoFocus
         autoComplete="off"
         aria-describedby={hint}
-        className="mt-1 h-11 md:text-base"
+        className="mt-1"
       />
       <p id={hint} className="mt-1 text-muted-foreground">
         This is a sample, so any word works.

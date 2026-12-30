@@ -130,7 +130,7 @@ export async function issuedFixture(clock = now): Promise<CredentialFixture> {
     method: "POST",
     url: "/offers",
     headers: { authorization: `Bearer ${offerSecret}` },
-    payload: { profile_id: "meera" },
+    payload: { profile_id: "meera", holder_ref: "a".repeat(64) },
   });
   if (offer.statusCode !== 201)
     throw new Error("Synthetic issuance fixture failed");

@@ -1,6 +1,6 @@
 # Synthetic demo configuration; reviewed like code.
 service_id: demo-attendant
-display_name: Demo Attendant
+display_name: Demo Pass Desk
 organisation_name: Demo Attendant Service (synthetic)
 domain: svagrant.localhost
 # OVSE-style pin: SHA-256 of the DER-encoded SubjectPublicKeyInfo of receipt_public_jwk

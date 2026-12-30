@@ -242,3 +242,22 @@ def test_PRIV_04_input_client_bounds_and_sanitizes_service_response(
     assert calls[0].full_url == service.trusted_origin + "/intents/inputs"
     assert calls[0].get_header("Authorization") == "Bearer " + credential
     assert set(json.loads(calls[0].data)) == {"workflow_id", "operation"}
+
+
+def test_AUTH_13_missing_private_form_fails_releases_and_can_be_retried(env):
+    flow = env
+    workflow, consent, _ = flow.prepared()
+    flow.data.service.result = Failure(
+        status="FAILED", code="PRIVATE_REFERENCE_INVALID"
+    )
+    assert flow.execute(workflow).json()["state"] == "FAILED"
+    assert flow.branch_state(workflow["workflow_id"]) == "READY_FOR_EXECUTION"
+    assert sync(flow, workflow, uuid4(), 1).status_code == 200
+    assert flow.branch_state(workflow["workflow_id"]) == "AWAITING_OPERATION_APPROVAL"
+    assert flow.approve(consent.operation_ref).status_code == 200
+    flow.data.service.result = Success(status="SUCCEEDED", service_result_ref=uuid4())
+    assert flow.execute(workflow).json()["state"] == "SUCCEEDED"
+    assert flow.execute(workflow).json()["error"]["code"] == "GRANT_CONSUMED"
+    assert len(flow.data.service.calls) == 2
+    states = [e.state for e in flow.data.repository.execution_rows.values()]
+    assert states.count("SUCCEEDED") == 1

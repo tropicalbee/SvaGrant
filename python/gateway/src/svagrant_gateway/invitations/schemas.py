@@ -24,6 +24,20 @@ class InvitationResponse(BaseModel):
     expires_at: datetime
 
 
+class CitizenInvitation(BaseModel):
+    """One row of the citizen's list: no token, hash, appointment reference or any
+    reference to the other person."""
+
+    invitation_id: UUID
+    workflow_id: UUID
+    service_id: str
+    operation: str
+    status: str
+    role: Literal["INVITER", "INVITEE"]
+    issued_at: datetime
+    expires_at: datetime
+
+
 class DecisionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     decision: Literal["APPROVED", "REJECTED"]

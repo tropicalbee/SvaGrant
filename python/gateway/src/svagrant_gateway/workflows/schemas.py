@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, StrictBool
 
 from svagrant_gateway.delegation.records import OperationRecord, WorkflowRecord
 from svagrant_gateway.delegation.schemas import Name, ServiceId
@@ -14,6 +14,8 @@ class WorkflowCreate(BaseModel):
     subject_ref: UUID
     service_id: ServiceId
     operation: Name
+    # Only for a practice copy: a workflow to show a refusal in.
+    demonstration: StrictBool = False
 
 
 class CancelBody(BaseModel):
@@ -32,6 +34,10 @@ class OperationResponse(BaseModel):
     operation: str
     policy_version: str
     state: str
+    # For the agent only: its own request for this branch that waits for an answer.
+    pending_grant_id: UUID | None = None
+    # For the agent only: the booking of this branch that is not settled yet.
+    pending_execution_id: UUID | None = None
 
 
 class WorkflowResponse(BaseModel):
@@ -45,6 +51,22 @@ class WorkflowResponse(BaseModel):
     operations: list[OperationResponse]
 
 
+class InvitationSummary(BaseModel):
+    status: str
+    expires_at: datetime
+
+
+class CitizenWorkflowResponse(WorkflowResponse):
+    """Set for the owner only, and left unset for anyone else (PRIV-08)."""
+
+    desk_ticket: str | None = None
+    # Present, and true, for a demonstration only.
+    demonstration: bool | None = None
+    # The caller's own branch: when an operation approval stops working.
+    answer_by: datetime | None = None
+    invitation: InvitationSummary | None = None
+
+
 def workflow_response(
     workflow: WorkflowRecord,
     operations: list[OperationRecord],
@@ -54,10 +76,16 @@ def workflow_response(
 ) -> WorkflowResponse:
     """The owner and the agent see the whole workflow; any other participant sees only
     their own branches, and neither the owner's nor the agent's reference."""
+    # Left unset, not set to None, so the list route can drop them and keep its own
+    # null next_cursor.
+    refs = (
+        {"subject_ref": workflow.owner_ref, "agent_ref": workflow.agent_ref}
+        if owner_view
+        else {}
+    )
     return WorkflowResponse(
         workflow_id=workflow.id,
-        subject_ref=workflow.owner_ref if owner_view else None,
-        agent_ref=workflow.agent_ref if owner_view else None,
+        **refs,
         state=state,
         created_at=workflow.created_at,
         expires_at=workflow.expires_at,

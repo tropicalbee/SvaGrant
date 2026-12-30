@@ -8,7 +8,7 @@ import type { Demo } from "@/live/use-demo";
 
 const departments = ["Cardiology", "General medicine", "Orthopaedics"];
 const field =
-  "mt-2 h-11 w-full rounded-md border border-input bg-card px-2.5 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 md:text-sm";
+  "mt-2 h-11 w-full rounded-md border border-input bg-card px-2.5 text-body outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring disabled:text-muted-foreground";
 
 export const timeOf = (slot: string) => slot.slice(11, 16);
 
@@ -17,10 +17,10 @@ export function PermissionCard({ demo }: { demo: Demo }) {
   const grant = demo.permission;
   return (
     <>
-      <p className="mt-3 text-base font-medium">
+      <p className="mt-3 text-body font-medium">
         The agent asks to book one visit
       </p>
-      <dl className="mt-4 divide-y border-y text-sm">
+      <dl className="mt-4 divide-y border-y text-body">
         <div className="flex justify-between gap-2 py-3">
           <dt className="text-muted-foreground">Hospital</dt>
           <dd className="font-medium">Demo Hospital</dd>
@@ -45,7 +45,7 @@ export function PermissionCard({ demo }: { demo: Demo }) {
         </div>
       </dl>
       {demo.phase === "unpermitted" ? (
-        <p className="mt-auto pt-6 text-sm">
+        <p className="mt-auto pt-6 text-body">
           You said not now. Nothing was booked.
         </p>
       ) : (
@@ -72,7 +72,7 @@ export function PermissionCard({ demo }: { demo: Demo }) {
 }
 
 export function VisitForm({ demo }: { demo: Demo }) {
-  const [department, setDepartment] = useState(departments[0]!);
+  const [department, setDepartment] = useState(departments[0]);
   const [chosen, setChosen] = useState("");
   const [reason, setReason] = useState("");
   // A time that was taken leaves the list: fall back to the first free one.
@@ -87,12 +87,12 @@ export function VisitForm({ demo }: { demo: Demo }) {
         if (open && slot) demo.sendForm({ department, slot, reason });
       }}
     >
-      <p className="text-base font-medium">What is the visit for?</p>
-      <p className="mt-1 flex items-center gap-2 text-sm text-muted-foreground">
+      <p className="text-body font-medium">What is the visit for?</p>
+      <p className="mt-1 flex items-center gap-2 text-body text-muted-foreground">
         <EyeOff className="size-4" aria-hidden="true" />
         The agent never sees this.
       </p>
-      <label htmlFor="department" className="mt-4 text-sm font-medium">
+      <label htmlFor="department" className="mt-4 text-body font-medium">
         Department
       </label>
       <select
@@ -106,7 +106,7 @@ export function VisitForm({ demo }: { demo: Demo }) {
           <option key={name}>{name}</option>
         ))}
       </select>
-      <label htmlFor="slot" className="mt-3 text-sm font-medium">
+      <label htmlFor="slot" className="mt-3 text-body font-medium">
         Time
       </label>
       <select
@@ -122,7 +122,7 @@ export function VisitForm({ demo }: { demo: Demo }) {
           </option>
         ))}
       </select>
-      <label htmlFor="reason" className="mt-3 text-sm font-medium">
+      <label htmlFor="reason" className="mt-3 text-body font-medium">
         Reason (optional)
       </label>
       <Input

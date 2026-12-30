@@ -32,7 +32,7 @@ const places: { place: string; without: Text; withIt: Text }[] = [
     withIt: ["Book a hospital visit for me"],
   },
   {
-    place: "The agent's memory",
+    place: "The AI agent's memory",
     without: [
       ["heart check-up"],
       " ",
@@ -55,10 +55,18 @@ const places: { place: string; without: Text; withIt: Text }[] = [
       " ",
       ["0125"],
     ],
-    withIt: [["Cardiology"], " ", ["Meera Raman"], " ", ["12 May 1964"]],
+    withIt: [
+      ["Cardiology"],
+      " ",
+      ["heart check-up"],
+      " ",
+      ["Meera Raman"],
+      " ",
+      ["12 May 1964"],
+    ],
   },
   {
-    place: "What the agent may do",
+    place: "What the AI agent may do",
     without: ["Anything her login can do"],
     withIt: ["Book once, within 15 minutes"],
   },
@@ -66,8 +74,8 @@ const places: { place: string; without: Text; withIt: Text }[] = [
 
 function Entry({ side, text }: { side: string; text: Text }) {
   return (
-    <p className="text-[15px] leading-8">
-      <span className="block text-[13px] leading-6 text-muted-foreground md:sr-only">
+    <p className="text-body leading-8">
+      <span className="block text-frame leading-6 text-muted-foreground md:sr-only">
         {side}
       </span>
       {text.map((part, i) =>
@@ -76,7 +84,7 @@ function Entry({ side, text }: { side: string; text: Text }) {
         ) : (
           <mark
             key={i}
-            className="rounded-sm bg-foreground box-decoration-clone px-1.5 py-1 text-background"
+            className="rounded-sm bg-tag box-decoration-clone px-1.5 py-1 text-tag-foreground"
           >
             {part[0]}
           </mark>
@@ -97,7 +105,7 @@ export function Why() {
         <h2 className="section-title max-w-[22ch]">
           Ask once, and your details end up everywhere
         </h2>
-        <p className="mt-4 max-w-[60ch] text-base text-muted-foreground">
+        <p className="mt-4 max-w-[60ch] text-body text-muted-foreground">
           Meera asks an AI agent to book a heart check-up. This is what each
           place can end up holding. The solid marks are her private details.
         </p>
@@ -105,7 +113,7 @@ export function Why() {
         <div className="mt-8 border-y md:overflow-hidden md:rounded-xl md:border">
           <div
             aria-hidden="true"
-            className={cn(row, "hidden border-b text-base font-medium")}
+            className={cn(row, "hidden border-b text-body font-medium")}
           >
             <span />
             <span className="py-3 pr-6">Without SvaGrant</span>
@@ -114,7 +122,7 @@ export function Why() {
           <div className="divide-y">
             {places.map(({ place, without, withIt }) => (
               <div key={place} className={cn(row, "py-4 md:py-0")}>
-                <h3 className="text-[15px] font-medium md:py-4 md:pr-4 md:pl-5">
+                <h3 className="text-body font-medium md:py-4 md:pr-4 md:pl-5">
                   {place}
                 </h3>
                 <div className="mt-1 md:mt-0 md:py-3 md:pr-6">

@@ -43,9 +43,16 @@ export function scanTranscript(
   responses: AgentResponse[],
   forbiddenValues: string[],
 ): void {
-  const needles = ["service_subject_ref", ...forbiddenValues.filter(Boolean)];
+  // Case is ignored: "Cardiology" gives away as much as "cardiology".
+  const needles = [
+    "service_subject_ref",
+    ...forbiddenValues.filter(Boolean),
+  ].map((needle) => needle.toLowerCase());
   for (const response of responses) {
-    const values = [...expanded(response.body), ...expanded(response.headers)];
+    const values = [
+      ...expanded(response.body),
+      ...expanded(response.headers),
+    ].map((value) => value.toLowerCase());
     if (
       values.some((value) =>
         needles.some((needle) =>

@@ -51,6 +51,8 @@ jobs:
       - run: npm test
       - run: npm ci --ignore-scripts
         working-directory: apps/web
+      - run: npm run web:lint
+      - run: npm run web:format:check
       - run: npm run web:typecheck
       - run: npm run web:test
       - run: npm run check:task

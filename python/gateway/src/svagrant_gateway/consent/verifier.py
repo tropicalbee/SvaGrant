@@ -18,6 +18,8 @@ from svagrant_gateway.registry.models import ServiceRecord
 MAX_RESPONSE_BYTES = 16384
 CREDENTIAL = re.compile(r"^sgg_[A-Za-z0-9_-]{43}$")
 STATE = re.compile(r"[A-Za-z0-9_-]{32,128}")
+# A desk ticket or a pass code: four characters a person can read aloud.
+SHORT_CODE = r"^[23456789ABCDEFGHJKMNPQRSTVWXYZ]{4}$"
 LOCAL_SUFFIXES = (".localhost", ".test")
 
 
@@ -52,6 +54,8 @@ class Challenge:
     request_uri: str | None = None
     openid4vp_uri: str | None = None
     state: str | None = None
+    # Set only for a desk registration; for the citizen, never the agent.
+    ticket: str | None = None
 
 
 class VerifierClient(Protocol):
@@ -68,6 +72,7 @@ class ChallengeResponse(BaseModel):
     request_uri: str | None = Field(default=None, min_length=1, max_length=512)
     openid4vp_uri: str | None = Field(default=None, min_length=1, max_length=2048)
     state: str | None = Field(default=None, min_length=1, max_length=128)
+    ticket: str | None = Field(default=None, pattern=SHORT_CODE)
 
 
 def check_cross_device(
@@ -181,6 +186,9 @@ class HttpVerifierClient:
             parsed.request_uri,
             parsed.openid4vp_uri,
             parsed.state,
+            parsed.ticket,
         )
         check_cross_device(service, request, challenge)
+        if parsed.ticket and request.verification_method != "assisted_manual":
+            raise VerifierError
         return challenge

@@ -37,6 +37,8 @@ def inspect(
         )
         if branch is None:
             raise ApiError("NOT_FOUND")
+        if tx.user_ended(branch.subject_ref, state.auth_clock()):
+            raise ApiError("GRANT_REQUIRED")
         if (
             branch.policy_version
             != state.registry.public(branch.service_id).policy_version

@@ -4,12 +4,17 @@ export function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
-export class SingleUseStore<T> {
+export class SingleUseStore<T extends { holderRef: string }> {
   private readonly rows = new Map<string, { value: T; expiresAt: number }>();
 
   put(value: T, now: Date): string | undefined {
+    // One live entry per holder, so one person cannot fill the shared cap; practice copies share profiles.
     for (const [key, row] of this.rows)
-      if (row.expiresAt <= now.getTime()) this.rows.delete(key);
+      if (
+        row.expiresAt <= now.getTime() ||
+        row.value.holderRef === value.holderRef
+      )
+        this.rows.delete(key);
     if (this.rows.size >= 1024) return undefined;
     let token = randomBytes(32).toString("base64url");
     while (this.rows.has(sha256(token)))

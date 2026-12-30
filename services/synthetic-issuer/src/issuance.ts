@@ -22,8 +22,14 @@ interface IssuanceRequest {
   proof: { proof_type: "jwt"; jwt: string };
 }
 
-interface AccessGrant {
+interface Offered {
   profileId: string;
+  // Opaque per account; only replaces that account's earlier code or token.
+  holderRef: string;
+  expired: boolean;
+}
+
+interface AccessGrant extends Offered {
   nonceSha256: string;
 }
 
@@ -107,9 +113,9 @@ export async function registerIssuance(
   )
     throw new Error("Invalid issuer configuration");
   const profiles = await loadProfiles(options.profilesFile);
-  const codes = new SingleUseStore<{ profileId: string }>();
+  const codes = new SingleUseStore<Offered>();
   const tokens = new SingleUseStore<AccessGrant>();
-  const requestCodes = new WeakMap<FastifyRequest, { profileId: string }>();
+  const requestCodes = new WeakMap<FastifyRequest, Offered>();
   const grants = new WeakMap<FastifyRequest, AccessGrant>();
   const expectedSecret =
     options.offerSecret === undefined
@@ -129,9 +135,12 @@ export async function registerIssuance(
     429: errorSchema,
     500: errorSchema,
   };
-  app.post<{ Body: { profile_id: string } }>(
+  app.post<{
+    Body: { profile_id: string; holder_ref: string; expired?: true };
+  }>(
     "/offers",
     {
+      config: { rateLimit: false },
       bodyLimit: 256,
       onRequest: (request, reply, done) => {
         const header = request.headers.authorization ?? "";
@@ -153,8 +162,13 @@ export async function registerIssuance(
         body: {
           type: "object",
           additionalProperties: false,
-          required: ["profile_id"],
-          properties: { profile_id: { type: "string", minLength: 1 } },
+          required: ["profile_id", "holder_ref"],
+          properties: {
+            profile_id: { type: "string", minLength: 1 },
+            holder_ref: { type: "string", pattern: "^[0-9a-f]{64}$" },
+            // For the demonstration of a credential whose time has run out.
+            expired: { const: true },
+          },
         },
         response: {
           ...errors,
@@ -174,7 +188,14 @@ export async function registerIssuance(
       const profileId = request.body.profile_id;
       if (!Object.hasOwn(profiles, profileId))
         return reply.code(404).send({ error: "Unknown profile" });
-      const code = codes.put({ profileId }, options.clock());
+      const code = codes.put(
+        {
+          profileId,
+          holderRef: request.body.holder_ref,
+          expired: request.body.expired === true,
+        },
+        options.clock(),
+      );
       if (!code) return reply.code(429).send({ error: "too_many_requests" });
       return reply
         .code(201)
@@ -242,7 +263,10 @@ export async function registerIssuance(
         return reply.code(400).send({ error: "invalid_grant" });
       const nonce = randomBytes(32).toString("base64url");
       const accessToken = tokens.put(
-        { profileId: code.profileId, nonceSha256: sha256(nonce) },
+        {
+          ...code,
+          nonceSha256: sha256(nonce),
+        },
         options.clock(),
       );
       if (!accessToken)
@@ -323,7 +347,11 @@ export async function registerIssuance(
         return reply.code(400).send({ error: "invalid_proof" });
       }
       const profile = profiles[grant.profileId]!;
-      const iat = Math.floor(currentDate.getTime() / 1000);
+      // An expired one was issued as usual and ran out a day ago.
+      const age = grant.expired
+        ? options.credentialTtlSeconds + 24 * 60 * 60
+        : 0;
+      const iat = Math.floor(currentDate.getTime() / 1000) - age;
       const statusIndex = options.statusStore.allocate();
       const credential = await sdjwt.issue(
         {

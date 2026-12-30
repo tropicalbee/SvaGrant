@@ -4,26 +4,26 @@ import { Button } from "@/components/ui/button";
 import { timeOf } from "@/components/visit-cards";
 import type { Demo } from "@/live/use-demo";
 
-export const chip = "h-6 text-[13px]";
+export const chip = "h-6 text-frame";
 
 export function ReceiptCard({ demo }: { demo: Demo }) {
   return (
     <>
       {demo.mode === "live" ? (
         // The page receives no receipt, so it claims no signature of its own.
-        <p className="mt-4 text-base font-medium">
+        <p className="mt-4 text-body font-medium">
           The hospital checked the two details. SvaGrant accepted its signed
           receipt.
         </p>
       ) : (
         <>
-          <p className="mt-4 text-base font-medium">Signature verified</p>
-          <p className="text-sm text-muted-foreground">
+          <p className="mt-4 text-body font-medium">Signature verified</p>
+          <p className="text-body text-muted-foreground">
             Signed by Demo Hospital, ES256
           </p>
         </>
       )}
-      <dl className="mt-5 divide-y border-y text-sm">
+      <dl className="mt-5 divide-y border-y text-body">
         <div className="flex flex-wrap items-center justify-between gap-2 py-3">
           <dt className="text-muted-foreground">Checked</dt>
           <dd className="flex flex-wrap gap-1.5">
@@ -57,8 +57,8 @@ export function ConfirmCard({ demo }: { demo: Demo }) {
   const asking = demo.phase === "confirm" && !demo.busy;
   return (
     <>
-      <p className="mt-3 text-base font-medium">The agent is ready to book</p>
-      <dl className="mt-4 divide-y border-y text-sm">
+      <p className="mt-3 text-body font-medium">The agent is ready to book</p>
+      <dl className="mt-4 divide-y border-y text-body">
         <div className="flex justify-between gap-2 py-3">
           <dt className="text-muted-foreground">Hospital</dt>
           <dd className="font-medium">Demo Hospital</dd>
@@ -80,12 +80,12 @@ export function ConfirmCard({ demo }: { demo: Demo }) {
         </div>
       </dl>
       {demo.phase === "unconfirmed" ? (
-        <p className="mt-auto pt-6 text-sm">
+        <p className="mt-auto pt-6 text-body">
           Your two details were shared for the check. Nothing was booked.
         </p>
       ) : (
         <div className="mt-auto pt-5">
-          <p className="text-sm">
+          <p className="text-body">
             Sharing your details did not book anything. This does.
           </p>
           <div className="mt-3 grid grid-cols-2 gap-2">

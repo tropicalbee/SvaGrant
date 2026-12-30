@@ -131,7 +131,7 @@ async function credentialCode() {
     method: "POST",
     url: "/offers",
     headers: { authorization: `Bearer ${offerSecret}` },
-    payload: { profile_id: "meera" },
+    payload: { profile_id: "meera", holder_ref: "a".repeat(64) },
   });
   expect(response.statusCode).toBe(201);
   return response.json<{ pre_authorized_code: string }>().pre_authorized_code;

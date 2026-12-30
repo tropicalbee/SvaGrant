@@ -14,7 +14,6 @@ from sqlalchemy import (
     DateTime,
     Integer,
     String,
-    UniqueConstraint,
     Uuid,
 )
 
@@ -23,15 +22,12 @@ from svagrant_gateway.db.models import Base
 
 def test_AUTH_07_FIX_MINOR_operation_unique_in_model_and_migration():
     table = Base.metadata.tables["workflow_operations"]
-    constraints = [
-        tuple(c.columns.keys())
-        for c in table.constraints
-        if isinstance(c, UniqueConstraint)
-    ]
-    assert ("workflow_id", "operation") in constraints
+    (index,) = [i for i in table.indexes if i.unique]
+    assert tuple(index.columns.keys()) == ("workflow_id", "operation")
+    assert str(index.dialect_options["postgresql"]["where"]) == "state <> 'CANCELLED'"
     assert (
-        "ADD CONSTRAINT uq_workflow_operations_workflow_operation "
-        "UNIQUE (workflow_id, operation)"
+        "CREATE UNIQUE INDEX uq_workflow_operations_workflow_operation "
+        "ON workflow_operations (workflow_id, operation) WHERE state <> 'CANCELLED'"
     ) in offline_sql()
 
 
@@ -55,6 +51,8 @@ TABLES = {
     "operation_executions",
     "invitations",
     "audit_events",
+    "call_records",
+    "call_record_fields",
 }
 WORKFLOW = (
     "DRAFT",
@@ -128,11 +126,15 @@ FORBIDDEN = re.compile(
 ALLOWED_NAMES = {"token_sha256", "idempotency_key"}
 # Columns added to an existing table by a later migration (ADR-030).
 ALTERED = {
+    "users": {"guest_expires_at", "calendar_ref"},
+    "consent_requests": {"desk_ticket"},
+    "operation_executions": {"pass_code", "cancelled_at"},
     "citizen_sessions": {"reauthenticated_at"},
     "audit_events": {"chain_seq", "prev_sha256", "row_sha256"},
     "invitations": {"service_ref", "operation", "appointment_ref"},
     "verification_requests": {"verification_method"},
     "verification_receipts": {"assurance_level"},
+    "workflows": {"demonstration"},
 }
 NAMED_CHECKS = [
     (
@@ -284,6 +286,17 @@ def test_priv06_offline_migration_enforces_the_same_column_restrictions() -> Non
             assert state_values(check[1]) == set(STATES[name]), name
 
 
+def test_priv06_demonstration_mark_is_a_boolean_that_defaults_to_false() -> None:
+    column = Base.metadata.tables["workflows"].c.demonstration
+    assert isinstance(column.type, Boolean)
+    assert not column.nullable
+    assert column.server_default.arg == "false"
+    assert (
+        "ALTER TABLE workflows ADD COLUMN demonstration BOOLEAN DEFAULT false NOT NULL;"
+        in offline_sql()
+    )
+
+
 def test_priv06_audit_chain_columns_are_integer_and_bounded_hex_only() -> None:
     audit = Base.metadata.tables["audit_events"]
     assert isinstance(audit.c.chain_seq.type, Integer)
@@ -374,3 +387,17 @@ def test_priv06_offline_named_checks_enforce_reviewed_values(
 ) -> None:
     tables = dict(re.findall(r"CREATE TABLE (\w+) \((.*?)\n\);", offline_sql(), re.S))
     assert f"CONSTRAINT {name} CHECK ({expression})" in tables[table], name
+
+
+def test_priv06_offline_indexes_are_all_named_in_the_models() -> None:
+    modelled = {
+        index.name: (table.name, ", ".join(index.columns.keys()))
+        for table in Base.metadata.tables.values()
+        for index in table.indexes
+    }
+    created = re.findall(
+        r"CREATE (?:UNIQUE )?INDEX (\w+) ON (\w+) \(([^)]*)\)", offline_sql()
+    )
+    assert created
+    for name, table, columns in created:
+        assert modelled.get(name) == (table, columns), name

@@ -84,7 +84,8 @@ test("loadConfig builds a complete configuration from files", async () => {
   expect(config.receiptJwk.d).toBeTypeOf("string");
   expect(config.gatewayPublicJwk.d).toBeUndefined();
   expect(config.subjectKey.length).toBeGreaterThanOrEqual(32);
-  expect(config.slots.length).toBeGreaterThan(0);
+  // Unset: the app makes the slots when they are asked for.
+  expect(config.slots).toEqual([]);
 });
 
 test("loadConfig fails closed for every missing or invalid setting", async () => {
@@ -134,6 +135,58 @@ test("loadConfig refuses a gateway key file that holds a private key and a short
   await expect(
     loadConfig({ ...env, SVAGRANT_HOSPITAL_RECEIPT_JWK_FILE: publicOnly }),
   ).rejects.toThrow();
+});
+
+test("H2-START loadConfig refuses a key without a kid and an empty or malformed issuer file", async () => {
+  const { priv } = await exportedKeyPair("receipt-no-kid");
+  const withoutKid = Object.fromEntries(
+    Object.entries(priv).filter(([field]) => field !== "kid"),
+  );
+  const cases: [string, string, string][] = [
+    [
+      "SVAGRANT_HOSPITAL_RECEIPT_JWK_FILE",
+      JSON.stringify(withoutKid),
+      "Invalid hospital key",
+    ],
+    ["SVAGRANT_HOSPITAL_ISSUER_JWKS_FILE", "{}", "Invalid trusted issuer file"],
+    [
+      "SVAGRANT_HOSPITAL_ISSUER_JWKS_FILE",
+      '{"issuer":{}}',
+      "Invalid trusted issuer file",
+    ],
+    [
+      "SVAGRANT_HOSPITAL_ISSUER_JWKS_FILE",
+      "",
+      "Hospital key or issuer file is unreadable",
+    ],
+  ];
+  for (const [index, [name, content, message]] of cases.entries()) {
+    const path = join(directory, `h2-bad-${index}`);
+    await writeFile(path, content);
+    await expect(
+      loadConfig({ ...env, [name]: path }),
+      `${name} ${index}`,
+    ).rejects.toThrow(message);
+  }
+});
+
+test("H2-START loadConfig errors repeat neither a token nor a path", async () => {
+  const token = "sgg_" + "A".repeat(43);
+  await expect(
+    loadConfig({ ...env, SVAGRANT_HOSPITAL_SERVICE_TOKEN: token }),
+  ).rejects.toThrow(/^Invalid hospital service token$/);
+  await expect(
+    loadConfig({
+      ...env,
+      SVAGRANT_HOSPITAL_SUBJECT_KEY_FILE: join(directory, "absent.key"),
+    }),
+  ).rejects.toThrow(/^Hospital subject key is unreadable$/);
+  await expect(
+    loadConfig({
+      ...env,
+      SVAGRANT_HOSPITAL_GATEWAY_RECEIPT_URL: "not a url TEST_PRIVATE",
+    }),
+  ).rejects.toThrow(/^Invalid gateway receipt URL$/);
 });
 
 test("deriveSubjectRef is stable per holder key and differs under another service key", async () => {
@@ -189,4 +242,60 @@ test("P3-ALT loadConfig keeps only the SHA-256 of a valid officer token", async 
     await expect(
       loadConfig({ ...env, SVAGRANT_HOSPITAL_OFFICER_TOKEN: bad }),
     ).rejects.toThrow();
+});
+
+test("H4-PASS the pass check is off without a token, and keeps the token to a private address", async () => {
+  expect(await loadConfig(env)).not.toHaveProperty("passCheck");
+  const token = "sgc_" + "A".repeat(43);
+  const set = {
+    ...env,
+    SVAGRANT_ATTENDANT_CHECK_TOKEN: token,
+    SVAGRANT_ATTENDANT_URL: "http://attendant.svagrant.localhost:3004",
+  };
+  expect((await loadConfig(set)).passCheck).toEqual({
+    url: set.SVAGRANT_ATTENDANT_URL,
+    token,
+  });
+  for (const change of [
+    { SVAGRANT_ATTENDANT_CHECK_TOKEN: "sgs_" + "A".repeat(43) },
+    { SVAGRANT_ATTENDANT_URL: "" },
+    { SVAGRANT_ATTENDANT_URL: "http://attendant.example" },
+  ])
+    await expect(loadConfig({ ...set, ...change })).rejects.toThrow(
+      "Invalid attendant",
+    );
+});
+
+test("ISSUE-059 the page address is an https or local origin, else the start stops", async () => {
+  expect((await loadConfig(env)).pageUrl).toBe("http://localhost:5173");
+  for (const [value, origin] of [
+    ["https://app.synthetic.test/", "https://app.synthetic.test"],
+    ["http://localhost:4000", "http://localhost:4000"],
+    ["http://app.localhost:4000", "http://app.localhost:4000"],
+  ])
+    expect(
+      (await loadConfig({ ...env, SVAGRANT_PAGE_URL: value! })).pageUrl,
+    ).toBe(origin);
+  for (const value of [
+    "http://app.example.com",
+    "http://localhost.example.com",
+    "javascript:alert(1)",
+    "https://user:password@app.synthetic.test",
+    "https://app.synthetic.test/path",
+    "https://app.synthetic.test/?a=1",
+    "https://app.synthetic.test/#x",
+    "not a url",
+  ])
+    await expect(
+      loadConfig({ ...env, SVAGRANT_PAGE_URL: value }),
+    ).rejects.toThrow("Invalid page URL");
+});
+
+test("ISSUE-059 plain localhost is allowed for the page only", async () => {
+  await expect(
+    loadConfig({
+      ...env,
+      SVAGRANT_HOSPITAL_PUBLIC_BASE_URL: "http://localhost:3003",
+    }),
+  ).rejects.toThrow("Invalid hospital public base URL");
 });

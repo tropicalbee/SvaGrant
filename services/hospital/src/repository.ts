@@ -2,6 +2,14 @@ import { randomUUID } from "node:crypto";
 
 import type { Pool, QueryResultRow } from "pg";
 
+import {
+  createPgDeskRepository,
+  deskSchema,
+  type DeskRepository,
+  type VisitFacts,
+} from "./desk-repository.js";
+import { sharedCalendar } from "./visits.js";
+
 export interface ChallengeBinding {
   challengeRef: string;
   nonceSha256: string;
@@ -14,6 +22,14 @@ export interface ChallengeBinding {
   // Absent means the credential method.
   verificationMethod?: "sd_jwt_demo" | "assisted_manual";
   stateSha256?: string;
+  // Assisted requests only: the code the person reads out at the desk.
+  ticket?: string;
+  ticketExpiresAt?: Date;
+}
+export class TicketTakenError extends Error {
+  constructor() {
+    super("Hospital ticket is in use");
+  }
 }
 export interface IssuedReceipt {
   receiptRef: string;
@@ -21,6 +37,8 @@ export interface IssuedReceipt {
   workflowId: string;
   operation: string;
   result: "VERIFIED" | "REJECTED";
+  // Absent means the credential method.
+  verificationMethod?: "assisted_manual";
 }
 export interface PatientRecord {
   serviceSubjectRef: string;
@@ -36,6 +54,7 @@ export interface BookingRecord extends OperationRecord {
   receiptRef: string;
   serviceSubjectRef: string;
 }
+export type CancelOutcome = "CANCELLED" | "PASSED" | "NOT_FOUND";
 export class ReplayConflictError extends Error {
   constructor() {
     super("Hospital replay conflicts with stored booking");
@@ -49,6 +68,14 @@ export interface BookingInput {
   slot: string;
   intentRef: string;
   intentVersion: number;
+  // The authorization's expiry and the service clock, read inside the booking lock.
+  expiresAt: Date;
+  now: () => Date;
+}
+export class ExpiredAuthorizationError extends Error {
+  constructor() {
+    super("Hospital authorization expired before storage");
+  }
 }
 export class InvalidIntentError extends Error {
   constructor() {
@@ -60,6 +87,9 @@ export interface InputBinding {
   workflowId: string;
   operation: string;
   expiresAt: Date;
+  // Absent means the shared calendar and a token that may write.
+  calendarRef?: string;
+  mode?: "write" | "read";
 }
 export interface IntentFields {
   department: string;
@@ -78,33 +108,68 @@ export type IntentWrite =
   | { status: "PENDING"; intent: PrivateIntent }
   | { status: "CONFLICT" }
   | { status: "SLOT_UNAVAILABLE" };
-export interface Repository {
+export interface Repository extends DeskRepository {
   migrate(): Promise<void>;
+  findByTicket(
+    ticket: string,
+  ): Promise<(ChallengeBinding & { consumed: boolean })[]>;
+  calendarOf(workflowId: string): Promise<string>;
+  // One row for each workflow with a synced private form.
+  visitFacts(filter: {
+    calendarRef?: string;
+    workflowId?: string;
+  }): Promise<VisitFacts[]>;
   // Stores the binding, replacing an unconsumed one for the same ref. Returns false when the ref was already consumed.
+  // Throws TicketTakenError when another open request holds the ticket.
   saveBinding(binding: ChallengeBinding): Promise<boolean>;
   markBindingConsumed(challengeRef: string): Promise<void>;
   findBinding(challengeRef: string): Promise<ChallengeBinding | undefined>;
   recordReceipt(receipt: IssuedReceipt, patient?: PatientRecord): Promise<void>;
   findReceipt(receiptRef: string): Promise<IssuedReceipt | undefined>;
   book(input: BookingInput): Promise<OperationRecord>;
+  // Frees the time of the workflow's booking. Repeating it changes nothing.
+  cancelVisit(workflowId: string, now: () => Date): Promise<CancelOutcome>;
   findOperation(
     idempotencyKey: string,
     workflowId?: string,
   ): Promise<BookingRecord | undefined>;
   saveInput(binding: InputBinding): Promise<void>;
   findInput(hash: string): Promise<InputBinding | undefined>;
-  availableSlots(slots: string[]): Promise<string[]>;
+  availableSlots(slots: string[], calendarRef?: string): Promise<string[]>;
   latestIntent(
     workflowId: string,
     syncedOnly?: boolean,
   ): Promise<PrivateIntent | undefined>;
   findIntent(ref: string, version: number): Promise<PrivateIntent | undefined>;
-  saveIntent(workflowId: string, fields: IntentFields): Promise<IntentWrite>;
+  saveIntent(
+    workflowId: string,
+    fields: IntentFields,
+    calendarRef?: string,
+  ): Promise<IntentWrite>;
   markIntentSynced(ref: string, version: number, now: Date): Promise<void>;
 }
 
-const bindingColumns = `challenge_ref AS "challengeRef", nonce_sha256 AS "nonceSha256", consent_request_id AS "consentRequestId", verification_request_id AS "verificationRequestId", workflow_id AS "workflowId", operation, policy_version AS "policyVersion", required_claims AS "requiredClaims", verification_method AS "verificationMethod", state_sha256 AS "stateSha256"`;
+const bindingColumns = `challenge_ref AS "challengeRef", nonce_sha256 AS "nonceSha256", consent_request_id AS "consentRequestId", verification_request_id AS "verificationRequestId", workflow_id AS "workflowId", operation, policy_version AS "policyVersion", required_claims AS "requiredClaims", verification_method AS "verificationMethod", state_sha256 AS "stateSha256", ticket, ticket_expires_at AS "ticketExpiresAt"`;
 const receiptColumns = `receipt_ref AS "receiptRef", service_subject_ref AS "serviceSubjectRef", workflow_id AS "workflowId", operation, result`;
+
+type BindingRow = Omit<
+  ChallengeBinding,
+  "stateSha256" | "ticket" | "ticketExpiresAt"
+> & {
+  stateSha256: string | null;
+  ticket: string | null;
+  ticketExpiresAt: Date | null;
+};
+// Database nulls become absent fields.
+function bindingFrom(row: BindingRow): ChallengeBinding {
+  const { stateSha256, ticket, ticketExpiresAt, ...binding } = row;
+  return {
+    ...binding,
+    ...(stateSha256 === null ? {} : { stateSha256 }),
+    ...(ticket === null ? {} : { ticket }),
+    ...(ticketExpiresAt === null ? {} : { ticketExpiresAt }),
+  };
+}
 const operationColumns = `idempotency_key AS "idempotencyKey", status, code, service_result_ref AS "serviceResultRef"`;
 const bookingColumns = `${operationColumns}, receipt_ref AS "receiptRef", service_subject_ref AS "serviceSubjectRef"`;
 const intentColumns = `intent_ref AS "intentRef", version, workflow_id AS "workflowId", department, slot, reason, synced_at AS "syncedAt", locked_at AS "lockedAt"`;
@@ -121,6 +186,66 @@ export function createPgRepository(pool: Pool): Repository {
     }
   }
   return {
+    ...createPgDeskRepository(pool),
+    async findByTicket(ticket) {
+      return (
+        await query<BindingRow & { consumed: boolean }>(
+          `SELECT ${bindingColumns}, consumed_at IS NOT NULL AS consumed FROM hospital_challenge_bindings WHERE ticket = $1 ORDER BY created_at DESC`,
+          [ticket],
+        )
+      ).rows.map(({ consumed, ...row }) => ({ ...bindingFrom(row), consumed }));
+    },
+    async calendarOf(workflowId) {
+      return (
+        (
+          await query<{ calendarRef: string }>(
+            `SELECT calendar_ref AS "calendarRef" FROM (
+               SELECT calendar_ref, 0 AS rank, version AS age FROM hospital_intents WHERE workflow_id = $1
+               UNION ALL
+               SELECT calendar_ref, 1, 0 FROM hospital_intent_inputs WHERE workflow_id = $1
+             ) found ORDER BY rank, age DESC LIMIT 1`,
+            [workflowId],
+          )
+        ).rows[0]?.calendarRef ?? sharedCalendar
+      );
+    },
+    async visitFacts({ calendarRef, workflowId }) {
+      return (
+        await query<VisitFacts>(
+          `SELECT DISTINCT ON (i.workflow_id) i.intent_ref AS "visitId", i.department, i.slot, i.reason,
+             b.ticket, b.ticket_expires_at AS "ticketExpiresAt", b.consumed_at IS NOT NULL AS decided,
+             o.booked, o.cancelled, (NOT o.booked AND NOT o.cancelled AND (o.failed OR (coalesce(r.result = 'REJECTED', false)
+               AND NOT (b.ticket IS NOT NULL AND b.consumed_at IS NULL)))) AS refused,
+             CASE WHEN r.result IS NULL THEN NULL
+               WHEN r.verification_method = 'assisted_manual' THEN 'STAFF'
+               WHEN r.result = 'VERIFIED' THEN 'DIGITAL_ID' END AS "checkedWith",
+             p.claims->>'full_name' AS name, p.claims->>'date_of_birth' AS "dateOfBirth"
+           FROM hospital_intents i
+           CROSS JOIN LATERAL (
+             -- A failure counts only while no newer form has replaced it.
+             SELECT coalesce(bool_or(status = 'SUCCEEDED' AND cancelled_at IS NULL), false) AS booked,
+               coalesce(bool_or(cancelled_at IS NOT NULL), false) AS cancelled,
+               coalesce((array_agg(status = 'FAILED' AND created_at >= i.synced_at
+                 ORDER BY created_at DESC))[1], false) AS failed
+             FROM hospital_bookings WHERE workflow_id = i.workflow_id
+           ) o
+           LEFT JOIN LATERAL (
+             SELECT ticket, ticket_expires_at, consumed_at FROM hospital_challenge_bindings
+             WHERE workflow_id = i.workflow_id AND ticket IS NOT NULL
+             ORDER BY (consumed_at IS NULL) DESC, ticket_expires_at DESC LIMIT 1
+           ) b ON true
+           LEFT JOIN LATERAL (
+             SELECT result, verification_method, service_subject_ref FROM hospital_receipts
+             WHERE workflow_id = i.workflow_id ORDER BY (result = 'VERIFIED') DESC, issued_at DESC LIMIT 1
+           ) r ON true
+           LEFT JOIN hospital_patients p ON p.service_subject_ref = r.service_subject_ref
+           WHERE i.synced_at IS NOT NULL AND ($1::uuid IS NULL OR i.calendar_ref = $1)
+             AND ($2::uuid IS NULL OR i.workflow_id = $2)
+           ORDER BY i.workflow_id, i.version DESC`,
+          [calendarRef ?? null, workflowId ?? null],
+        )
+      ).rows;
+    },
     async migrate() {
       await query(`CREATE TABLE IF NOT EXISTS hospital_challenge_bindings (
         challenge_ref uuid PRIMARY KEY,
@@ -149,7 +274,7 @@ export function createPgRepository(pool: Pool): Repository {
         idempotency_key uuid PRIMARY KEY,
         receipt_ref uuid NOT NULL REFERENCES hospital_receipts(receipt_ref),
         service_subject_ref uuid NOT NULL, workflow_id uuid NOT NULL,
-        slot text UNIQUE,
+        slot text,
         status text NOT NULL CHECK (status IN ('SUCCEEDED', 'FAILED')),
         code text, service_result_ref uuid UNIQUE,
         created_at timestamptz NOT NULL DEFAULT now()
@@ -164,33 +289,60 @@ export function createPgRepository(pool: Pool): Repository {
         workflow_id uuid NOT NULL, department text NOT NULL,
         slot text NOT NULL, reason text, synced_at timestamptz, locked_at timestamptz,
         PRIMARY KEY (intent_ref, version), UNIQUE(workflow_id, version)
-      )`);
+      );
+      ALTER TABLE hospital_challenge_bindings ADD COLUMN IF NOT EXISTS ticket text;
+      ALTER TABLE hospital_challenge_bindings ADD COLUMN IF NOT EXISTS ticket_expires_at timestamptz;
+      CREATE UNIQUE INDEX IF NOT EXISTS hospital_open_ticket ON hospital_challenge_bindings (ticket)
+        WHERE consumed_at IS NULL;
+      ALTER TABLE hospital_receipts ADD COLUMN IF NOT EXISTS verification_method text;
+      -- Older receipts: the method of the request answered last before them.
+      UPDATE hospital_receipts r SET verification_method = (
+        SELECT b.verification_method FROM hospital_challenge_bindings b
+        WHERE b.workflow_id = r.workflow_id AND b.operation = r.operation
+          AND b.consumed_at <= r.issued_at
+        ORDER BY b.consumed_at DESC LIMIT 1
+      ) WHERE r.verification_method IS NULL;
+      ALTER TABLE hospital_bookings ADD COLUMN IF NOT EXISTS calendar_ref uuid
+        NOT NULL DEFAULT '${sharedCalendar}';
+      ALTER TABLE hospital_bookings ADD COLUMN IF NOT EXISTS cancelled_at timestamptz;
+      CREATE UNIQUE INDEX IF NOT EXISTS hospital_bookings_calendar_slot
+        ON hospital_bookings (calendar_ref, slot);
+      ALTER TABLE hospital_bookings DROP CONSTRAINT IF EXISTS hospital_bookings_slot_key;
+      ALTER TABLE hospital_intents ADD COLUMN IF NOT EXISTS calendar_ref uuid
+        NOT NULL DEFAULT '${sharedCalendar}';
+      ALTER TABLE hospital_intent_inputs ADD COLUMN IF NOT EXISTS calendar_ref uuid
+        NOT NULL DEFAULT '${sharedCalendar}';
+      ALTER TABLE hospital_intent_inputs ADD COLUMN IF NOT EXISTS mode text
+        NOT NULL DEFAULT 'write' CHECK (mode IN ('write', 'read'));
+      ${deskSchema}`);
     },
     async saveInput(binding) {
       await query(
-        `INSERT INTO hospital_intent_inputs (input_hash, workflow_id, operation, expires_at) VALUES ($1, $2, $3, $4)`,
+        `INSERT INTO hospital_intent_inputs (input_hash, workflow_id, operation, expires_at, calendar_ref, mode) VALUES ($1, $2, $3, $4, $5, $6)`,
         [
           binding.inputHash,
           binding.workflowId,
           binding.operation,
           binding.expiresAt,
+          binding.calendarRef ?? sharedCalendar,
+          binding.mode ?? "write",
         ],
       );
     },
     async findInput(hash) {
       return (
         await query<InputBinding>(
-          `SELECT input_hash AS "inputHash", workflow_id AS "workflowId", operation, expires_at AS "expiresAt" FROM hospital_intent_inputs WHERE input_hash = $1`,
+          `SELECT input_hash AS "inputHash", workflow_id AS "workflowId", operation, expires_at AS "expiresAt", calendar_ref AS "calendarRef", mode FROM hospital_intent_inputs WHERE input_hash = $1`,
           [hash],
         )
       ).rows[0];
     },
-    async availableSlots(slots) {
+    async availableSlots(slots, calendarRef = sharedCalendar) {
       const taken = new Set(
         (
           await query<{ slot: string }>(
-            `SELECT slot FROM hospital_bookings WHERE slot = ANY($1)`,
-            [slots],
+            `SELECT slot FROM hospital_bookings WHERE slot = ANY($1) AND calendar_ref = $2`,
+            [slots, calendarRef],
           )
         ).rows.map((row) => row.slot),
       );
@@ -212,7 +364,7 @@ export function createPgRepository(pool: Pool): Repository {
         )
       ).rows[0];
     },
-    async saveIntent(workflowId, fields) {
+    async saveIntent(workflowId, fields, calendarRef = sharedCalendar) {
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
@@ -248,8 +400,8 @@ export function createPgRepository(pool: Pool): Repository {
         } else if (
           (
             await client.query(
-              "SELECT 1 FROM hospital_bookings WHERE slot = $1",
-              [fields.slot],
+              "SELECT 1 FROM hospital_bookings WHERE slot = $1 AND calendar_ref = $2",
+              [fields.slot, calendarRef],
             )
           ).rowCount
         ) {
@@ -257,7 +409,7 @@ export function createPgRepository(pool: Pool): Repository {
         } else {
           const intent = (
             await client.query<PrivateIntent>(
-              `INSERT INTO hospital_intents (intent_ref, version, workflow_id, department, slot, reason) VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${intentColumns}`,
+              `INSERT INTO hospital_intents (intent_ref, version, workflow_id, department, slot, reason, calendar_ref) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING ${intentColumns}`,
               [
                 current?.intentRef ?? randomUUID(),
                 (current?.version ?? 0) + 1,
@@ -265,6 +417,7 @@ export function createPgRepository(pool: Pool): Repository {
                 fields.department,
                 fields.slot,
                 fields.reason,
+                calendarRef,
               ],
             )
           ).rows[0]!;
@@ -308,31 +461,40 @@ export function createPgRepository(pool: Pool): Repository {
       }
     },
     async saveBinding(binding) {
-      const result = await query(
-        `INSERT INTO hospital_challenge_bindings (challenge_ref, nonce_sha256, consent_request_id,
-          verification_request_id, workflow_id, operation, policy_version, required_claims, verification_method, state_sha256)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+      const sql = `INSERT INTO hospital_challenge_bindings (challenge_ref, nonce_sha256, consent_request_id,
+          verification_request_id, workflow_id, operation, policy_version, required_claims, verification_method, state_sha256, ticket, ticket_expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
          ON CONFLICT (challenge_ref) DO UPDATE SET nonce_sha256 = EXCLUDED.nonce_sha256,
           consent_request_id = EXCLUDED.consent_request_id,
           verification_request_id = EXCLUDED.verification_request_id,
           workflow_id = EXCLUDED.workflow_id, operation = EXCLUDED.operation,
           policy_version = EXCLUDED.policy_version, required_claims = EXCLUDED.required_claims,
-          verification_method = EXCLUDED.verification_method, state_sha256 = EXCLUDED.state_sha256
+          verification_method = EXCLUDED.verification_method, state_sha256 = EXCLUDED.state_sha256,
+          ticket = EXCLUDED.ticket, ticket_expires_at = EXCLUDED.ticket_expires_at
          WHERE hospital_challenge_bindings.consumed_at IS NULL
-         RETURNING challenge_ref`,
-        [
-          binding.challengeRef,
-          binding.nonceSha256,
-          binding.consentRequestId,
-          binding.verificationRequestId,
-          binding.workflowId,
-          binding.operation,
-          binding.policyVersion,
-          binding.requiredClaims,
-          binding.verificationMethod ?? "sd_jwt_demo",
-          binding.stateSha256 ?? null,
-        ],
-      );
+         RETURNING challenge_ref`;
+      const values = [
+        binding.challengeRef,
+        binding.nonceSha256,
+        binding.consentRequestId,
+        binding.verificationRequestId,
+        binding.workflowId,
+        binding.operation,
+        binding.policyVersion,
+        binding.requiredClaims,
+        binding.verificationMethod ?? "sd_jwt_demo",
+        binding.stateSha256 ?? null,
+        binding.ticket ?? null,
+        binding.ticketExpiresAt ?? null,
+      ];
+      const result = await pool
+        .query(sql, values)
+        .catch((error: { constraint?: unknown }) => {
+          // The driver's own text is never passed on.
+          if (error.constraint === "hospital_open_ticket")
+            throw new TicketTakenError();
+          throw new Error("Hospital storage operation failed");
+        });
       return result.rowCount === 1;
     },
     async markBindingConsumed(challengeRef) {
@@ -343,30 +505,27 @@ export function createPgRepository(pool: Pool): Repository {
     },
     async findBinding(challengeRef) {
       const row = (
-        await query<
-          Omit<ChallengeBinding, "stateSha256"> & { stateSha256: string | null }
-        >(
+        await query<BindingRow>(
           `SELECT ${bindingColumns} FROM hospital_challenge_bindings WHERE challenge_ref = $1`,
           [challengeRef],
         )
       ).rows[0];
-      if (!row) return undefined;
-      const { stateSha256, ...binding } = row;
-      return stateSha256 === null ? binding : { ...binding, stateSha256 };
+      return row ? bindingFrom(row) : undefined;
     },
     async recordReceipt(receipt, patient) {
       const client = await pool.connect();
       try {
         await client.query("BEGIN");
         await client.query(
-          `INSERT INTO hospital_receipts (receipt_ref, service_subject_ref, workflow_id, operation, result)
-           VALUES ($1, $2, $3, $4, $5)`,
+          `INSERT INTO hospital_receipts (receipt_ref, service_subject_ref, workflow_id, operation, result, verification_method)
+           VALUES ($1, $2, $3, $4, $5, $6)`,
           [
             receipt.receiptRef,
             receipt.serviceSubjectRef,
             receipt.workflowId,
             receipt.operation,
             receipt.result,
+            receipt.verificationMethod ?? null,
           ],
         );
         if (patient)
@@ -395,6 +554,7 @@ export function createPgRepository(pool: Pool): Repository {
       const client = await pool.connect();
       let invalidIntent = false;
       let replayConflict = false;
+      let expired = false;
       try {
         await client.query("BEGIN");
         await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
@@ -426,6 +586,11 @@ export function createPgRepository(pool: Pool): Repository {
             serviceResultRef: existing.serviceResultRef,
           };
         }
+        // ADR-047: after NOT_RECORDED may have been acted on, nothing commits.
+        if (input.now() >= input.expiresAt) {
+          expired = true;
+          throw new ExpiredAuthorizationError();
+        }
         const intent = (
           await client.query<PrivateIntent>(
             `SELECT ${intentColumns} FROM hospital_intents WHERE workflow_id = $1 AND synced_at IS NOT NULL ORDER BY version DESC LIMIT 1`,
@@ -441,15 +606,32 @@ export function createPgRepository(pool: Pool): Repository {
           invalidIntent = true;
           throw new InvalidIntentError();
         }
+        const calendarRef = (
+          await client.query<{ calendarRef: string }>(
+            `SELECT calendar_ref AS "calendarRef" FROM hospital_intents WHERE intent_ref = $1 AND version = $2`,
+            [input.intentRef, input.intentVersion],
+          )
+        ).rows[0]!.calendarRef;
         const taken = new Set(
           (
             await client.query<{ slot: string }>(
-              "SELECT slot FROM hospital_bookings WHERE slot = $1",
-              [input.slot],
+              "SELECT slot FROM hospital_bookings WHERE slot = $1 AND calendar_ref = $2",
+              [input.slot, calendarRef],
             )
           ).rows.map((row) => row.slot),
         );
-        const slot = taken.has(input.slot) ? undefined : input.slot;
+        // A cancelled visit is over: its freed time is not for this workflow again.
+        const ended = await client.query(
+          "SELECT 1 FROM hospital_bookings WHERE workflow_id = $1 AND cancelled_at IS NOT NULL",
+          [input.workflowId],
+        );
+        // A time that has passed since it was chosen is gone too.
+        const slot =
+          ended.rowCount ||
+          taken.has(input.slot) ||
+          Date.parse(input.slot) <= input.now().getTime()
+            ? undefined
+            : input.slot;
         const record: OperationRecord = slot
           ? {
               idempotencyKey: input.idempotencyKey,
@@ -465,8 +647,8 @@ export function createPgRepository(pool: Pool): Repository {
             };
         await client.query(
           `INSERT INTO hospital_bookings (idempotency_key, receipt_ref, service_subject_ref,
-            workflow_id, slot, status, code, service_result_ref)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+            workflow_id, slot, status, code, service_result_ref, calendar_ref, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
           [
             input.idempotencyKey,
             input.receiptRef,
@@ -476,6 +658,9 @@ export function createPgRepository(pool: Pool): Repository {
             record.status,
             record.code,
             record.serviceResultRef,
+            calendarRef,
+            // The clock that stamps synced_at: visitFacts compares the two.
+            input.now(),
           ],
         );
         if (record.status === "SUCCEEDED")
@@ -489,18 +674,70 @@ export function createPgRepository(pool: Pool): Repository {
         await client.query("ROLLBACK").catch(() => undefined);
         if (replayConflict) throw new ReplayConflictError();
         if (invalidIntent) throw new InvalidIntentError();
+        if (expired) throw new ExpiredAuthorizationError();
+        throw new Error("Hospital storage operation failed");
+      } finally {
+        client.release();
+      }
+    },
+    async cancelVisit(workflowId, now) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        // The locks of a booking, in its order.
+        await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [
+          "hospital-intents:" + workflowId,
+        ]);
+        await client.query(
+          "SELECT pg_advisory_xact_lock(hashtext('hospital_bookings'))",
+        );
+        const found = (
+          await client.query<{ slot: string | null; cancelled: boolean }>(
+            "SELECT slot, cancelled_at IS NOT NULL AS cancelled FROM hospital_bookings WHERE workflow_id = $1 AND status = 'SUCCEEDED'",
+            [workflowId],
+          )
+        ).rows;
+        let outcome: CancelOutcome = "CANCELLED";
+        if (!found.length) outcome = "NOT_FOUND";
+        else if (!found.some((row) => row.cancelled)) {
+          if (found.some((row) => Date.parse(row.slot!) <= now().getTime()))
+            outcome = "PASSED";
+          else
+            // No slot, so the time is free for every other check as well.
+            await client.query(
+              "UPDATE hospital_bookings SET cancelled_at = $2, slot = NULL WHERE workflow_id = $1 AND status = 'SUCCEEDED'",
+              [workflowId, now()],
+            );
+        }
+        await client.query("COMMIT");
+        return outcome;
+      } catch {
+        await client.query("ROLLBACK").catch(() => undefined);
         throw new Error("Hospital storage operation failed");
       } finally {
         client.release();
       }
     },
     async findOperation(idempotencyKey, workflowId) {
-      return (
-        await query<BookingRecord>(
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        // The booking lock: "no record" waits for a booking in progress.
+        await client.query(
+          "SELECT pg_advisory_xact_lock(hashtext('hospital_bookings'))",
+        );
+        const found = await client.query<BookingRecord>(
           `SELECT ${bookingColumns} FROM hospital_bookings WHERE idempotency_key = $1 AND ($2::uuid IS NULL OR workflow_id = $2)`,
           [idempotencyKey, workflowId ?? null],
-        )
-      ).rows[0];
+        );
+        await client.query("COMMIT");
+        return found.rows[0];
+      } catch {
+        await client.query("ROLLBACK").catch(() => undefined);
+        throw new Error("Hospital storage operation failed");
+      } finally {
+        client.release();
+      }
     },
   };
 }

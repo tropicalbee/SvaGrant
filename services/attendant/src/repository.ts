@@ -32,6 +32,8 @@ export interface OperationRecord {
   status: "SUCCEEDED" | "FAILED";
   code: string | null;
   serviceResultRef: string | null;
+  // Made with a pass and replayed with it; absent for a failure.
+  passCode?: string | null;
 }
 export interface PassInput {
   idempotencyKey: string;
@@ -40,6 +42,14 @@ export interface PassInput {
   serviceSubjectRef: string;
   // Undefined when the workflow has no linked appointment: the failure is recorded, no pass is made.
   appointmentRef: string | undefined;
+  // The authorization's expiry and the service clock, read inside the pass lock.
+  expiresAt: Date;
+  now: () => Date;
+}
+export class ExpiredAuthorizationError extends Error {
+  constructor() {
+    super("Attendant authorization expired before storage");
+  }
 }
 export interface Repository {
   migrate(): Promise<void>;
@@ -56,7 +66,12 @@ export interface Repository {
     appointmentRef: string,
   ): Promise<"LINKED" | "CONFLICT">;
   findAppointmentLink(workflowId: string): Promise<string | undefined>;
+  // For good: no pass of the workflow is live, and none is issued on it again,
+  // also when nothing is linked yet. Repeating it changes nothing.
+  revoke(workflowId: string): Promise<void>;
   // Atomic per idempotency key: a repeat returns the outcome already recorded, pass or failure.
   issuePass(input: PassInput): Promise<OperationRecord>;
+  // True only for a pass issued with this code after the given time, not revoked.
+  passIsLive(passCode: string, issuedAfter: Date): Promise<boolean>;
   findOperation(idempotencyKey: string): Promise<OperationRecord | undefined>;
 }

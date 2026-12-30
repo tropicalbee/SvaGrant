@@ -29,6 +29,7 @@ CATEGORY_EVENTS = frozenset(
 RESULTS = {
     EventType.WORKFLOW_CREATED: "CREATED",
     EventType.WORKFLOW_CANCELLED: "CANCELLED",
+    EventType.VISIT_CANCELLED: "CANCELLED",
     EventType.DELEGATION_REQUESTED: "REQUESTED",
     EventType.DELEGATION_APPROVED: "APPROVED",
     EventType.DELEGATION_REJECTED: "REJECTED",
@@ -50,6 +51,8 @@ RESULTS = {
     EventType.INVITATION_REJECTED: "REJECTED",
     EventType.VERIFICATION_METHOD_CHOSEN: "CHOSEN",
     EventType.VERIFICATION_CHALLENGE_REISSUED: "REISSUED",
+    EventType.DESK_WAIT_EXTENDED: "EXTENDED",
+    EventType.DESK_WAIT_ENDED: "ENDED",
     # Never "SUCCEEDED": an assisted result is a different assurance level.
     EventType.ASSISTED_VERIFICATION_COMPLETED: "ASSISTED_UNVERIFIED",
 }
@@ -62,6 +65,11 @@ def utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
+def cursor_payload(when: datetime, row_id: UUID) -> bytes:
+    """The position of a page's last item; parse_cursor reads it back."""
+    return f"{utc(when).strftime(_STAMP)}|{row_id}".encode()
+
+
 class ActivityItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
     event_type: EventType
@@ -70,6 +78,8 @@ class ActivityItem(BaseModel):
     service_id: str | None
     claim_categories: list[str]
     result: str
+    # True only for the owner of a demonstration workflow.
+    demonstration: bool = False
 
 
 @dataclass(frozen=True)
@@ -80,6 +90,7 @@ class Activity:
     workflow_id: UUID | None
     service_id: str | None
     claim_categories: tuple[str, ...]
+    demonstration: bool = False
 
     def key(self) -> str:
         timestamp = (
@@ -91,7 +102,7 @@ class Activity:
 
     def cursor_payload(self) -> bytes:
         """The last item's time and id; no event type, workflow or claim name."""
-        return f"{utc(self.occurred_at).strftime(_STAMP)}|{self.id}".encode()
+        return cursor_payload(self.occurred_at, self.id)
 
     def public(self) -> ActivityItem:
         return ActivityItem(
@@ -101,6 +112,7 @@ class Activity:
             service_id=self.service_id,
             claim_categories=list(self.claim_categories),
             result=RESULTS[self.event_type],
+            demonstration=self.demonstration,
         )
 
 

@@ -2,7 +2,7 @@
 
 An AI agent can book your hospital visit, but at some point the hospital asks who you are. SvaGrant is a gateway that lets the agent finish the job while your identity details go straight from your wallet to the hospital. The agent never receives them.
 
-![The SvaGrant home page: "Agents act. You keep your identity."](assets/screenshots/home.jpg)
+![The SvaGrant home page: "Agents act. You keep your identity."](assets/screenshots/home-page.jpg)
 
 SvaGrant is an independent research and engineering prototype. It is not affiliated with, endorsed by, or operated by UIDAI, NIC, any government hospital or the Government of India. Every identity, credential and hospital in it is made up.
 
@@ -22,23 +22,27 @@ Ask an ordinary assistant to book a heart check-up and your name, birth date, ID
 
 Sharing details never counts as permission to book, and the agent can't approve anything itself.
 
-![The booking demo: agent activity, who talks to whom, and Meera's approval](assets/screenshots/booking.jpg)
+![Demo Hospital asks for Meera's name and date of birth. Her ID number, address, gender and home state stay with her](assets/screenshots/sharing.jpg)
 
 ## The screens
 
 Meera's wallet shows where each of her details has been. She can lock sharing, take a permission back and read her history.
 
-![Meera's wallet](assets/screenshots/wallet.jpg)
+![The booked visit, with a made-up address and phone number](assets/screenshots/booked.jpg)
+
+A visitor can also watch four requests being refused, each one by the real services.
+
+![The AI agent asked for a home address and was stopped](assets/screenshots/stopped.jpg)
 
 The developer view shows every call as a sequence diagram. Refused calls stop at SvaGrant with their real error code.
 
-![The developer view with a refused request for the identity number](assets/screenshots/developer.jpg)
+![The developer view: a request for one detail too many is refused](assets/screenshots/developer-refused.jpg)
 
-The wallet and developer screens use sample data. The booking demo runs against the local backend when it is up, and plays a scripted example when it is not. A badge on the panel says which.
+These screens were photographed on 30 December 2026 with the services running on one laptop. A visitor gets a practice copy with two made-up people, and every step is a real request. The comparison above and the two pictures of Claude below are from 28 December 2026 or earlier.
 
 ## Claude books a visit
 
-Claude connects through the MCP server, which gives it 13 tools. On 28 December 2026, Claude Sonnet 5.5 booked Meera's visit against the live local services in 51 seconds, while a script played Meera in her wallet. The first attempt went ahead without her permission and was refused. Claude then waited for her approval and booked the visit.
+Claude connects through the MCP server, which gives it 14 tools (13 on the day of the run described here). On 28 December 2026, Claude Sonnet 5.5 booked Meera's visit against the live local services in 51 seconds, while a script played Meera in her wallet. The first attempt went ahead without her permission and was refused. Claude then waited for her approval and booked the visit.
 
 Afterwards Claude was asked what it knew about her. It said it did not know her full name, date of birth, ID number or the reason for the visit.
 
@@ -69,7 +73,7 @@ flowchart LR
 | Gateway: policies, permissions, consent, receipts, audit chain | Python, FastAPI, SQLAlchemy, PostgreSQL |
 | Issuer, wallet sign-in, hospital and attendant services        | TypeScript, Fastify, PostgreSQL         |
 | Wallet                                                         | TypeScript, IndexedDB, Web Crypto       |
-| Agent and MCP server (13 tools)                                | Python                                  |
+| Agent and MCP server (14 tools)                                | Python                                  |
 | Web page                                                       | React, Vite, Tailwind CSS               |
 
 Credentials are SD-JWT VCs signed with ES256 and bound to a key in the wallet. Each check uses a one-time challenge. Permissions are limited to one service, one operation and one use, and they expire.
@@ -105,7 +109,7 @@ The tag was made on 28 December 2026 and holds this test and its results. The ex
 
 - The gateway, services, wallet logic, agent and MCP server are built and covered by automated tests, including the security rules.
 - On 28 December 2026 the current version ran end to end on one laptop: Meera's booking, Tara's attendant pass, Tara declining, the booking through the web page, one run with a language model and one with Claude over MCP. A search of the language model's transcript found none of Meera's private details. The same search has not been run on the Claude session. Those runs found six bugs, all fixed since. These are single runs on one laptop, not a reliability measurement.
-- Tara's attendant pass and registration by hospital staff work in the backend and have no full screens yet.
+- Since that run, new screens for the visit, the wallet, Tara's pass, the hospital desk and the developer page have been built, with a private practice copy for each visitor. They are covered by automated tests, and on 30 December 2026 they ran against the real services and PostgreSQL on one laptop, clicked through by a script: a booking with a change of day, Tara's pass, a registration at the hospital desk without a digital ID, a cancelled visit and four requests that get refused. The agent was the scripted one, with no language model. These too are single runs.
 - This is a prototype. It has had no outside security review and must not hold real identities.
 
 ## See the page
@@ -116,7 +120,7 @@ npm.cmd ci --ignore-scripts
 npm.cmd run dev
 ```
 
-Open the address it prints. This needs only Node, and plays the scripted example.
+Open the address it prints. The landing page needs only Node. The app behind it needs the local services, started as described in the next section.
 
 ## Use it with Claude
 
@@ -150,7 +154,7 @@ claude --restricted --strict-mcp-config --mcp-config mcp.json --tools '""' --all
 
 `--tools '""'` removes Claude's file and command tools, so it can only use SvaGrant. The file holds a token, so never commit it. `/mcp` shows whether the server is connected.
 
-Someone still has to approve as Meera, and the wallet screen uses sample data, so for now the approvals come from a script.
+Someone still has to approve as Meera. In the run described above, a script did that.
 
 ## Prerequisites
 
@@ -200,7 +204,7 @@ npm.cmd test
 npm.cmd run format
 ```
 
-`check:fast` runs TypeScript checking, ESLint, Ruff, and format checks. `check:task` runs workspace tests with an 80% line-coverage floor, gateway tests with the same floor, npm audit at high severity, and pip-audit against the gateway lock export. `check:fast` also runs `secrets:scan`, which scans every commit with gitleaks. Run `git config core.hooksPath .githooks` once, and every `git commit` then scans the staged changes and stops on a secret. `npm.cmd run secrets:staged` runs the same scan by hand. Known false positives go in `.gitleaksignore` by fingerprint. A failing command stops the check. Coverage and audit artifacts go under `.scratch`.
+`check:fast` runs TypeScript checking, ESLint, Ruff, and format checks. It also lints and format-checks `apps/web`, which needs `npm ci` in that folder first. `check:task` runs workspace tests with an 80% line-coverage floor, gateway tests with the same floor, npm audit at high severity, and pip-audit against the gateway lock export. `check:fast` also runs `secrets:scan`, which scans every commit with gitleaks. Run `git config core.hooksPath .githooks` once, and every `git commit` then scans the staged changes and stops on a secret. `npm.cmd run secrets:staged` runs the same scan by hand. Known false positives go in `.gitleaksignore` by fingerprint. A failing command stops the check. Coverage and audit artifacts go under `.scratch`.
 
 To check the Python project directly:
 
@@ -232,8 +236,8 @@ docker compose -f infra/docker-compose.yml --env-file .env stop
 ## Repository layout
 
 ```text
-apps/web/          web page: demo, wallet and developer screens
-services/          synthetic-issuer, wallet-auth, hospital, attendant
+apps/web/          web pages: landing, visits, wallet, hospital desk, developer view
+services/          synthetic-issuer, wallet-auth, hospital, attendant, agent-runner
 packages/          shared TypeScript: wallet, verifier, challenges, service kit
 python/gateway/    the gateway
 python/agent/      the agent and its tools

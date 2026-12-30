@@ -27,7 +27,7 @@ export function History({
       <p className="text-muted-foreground">The last six months</p>
       {byDay(shown).map(([key, entries]) => (
         <div key={key} className="mt-4">
-          <h3 className="text-sm font-medium text-muted-foreground">
+          <h3 className="text-body font-medium text-muted-foreground">
             {dayTitle(key)}
           </h3>
           <ol className="divide-y">

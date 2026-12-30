@@ -10,10 +10,14 @@ from uuid import UUID
 from .provider import Decision, Provider, ProviderError
 from .tools import (
     ARGUMENTS,
+    BRANCH_TOOLS,
     CODES,
+    JOBS,
+    OPERATION,
     STATES,
     Gateway,
     ToolResult,
+    branch_state,
     error_result,
     parse_arguments,
     tool_schemas,
@@ -27,6 +31,13 @@ SYSTEM = (
     "Use only references and states."
 )
 TASK = "Book a hospital appointment at demo-hospital for the signed-in citizen."
+TASKS = {
+    OPERATION: TASK,
+    "issue_attendant_pass": (
+        "Get the attendant pass at demo-attendant for the signed-in citizen, "
+        "in the existing workflow."
+    ),
+}
 WAITING = frozenset(
     {
         "AWAITING_DELEGATION",
@@ -40,6 +51,7 @@ TERMINAL = frozenset(
     {"SUCCEEDED", "COMPLETED", "PARTIALLY_COMPLETED", "CANCELLED", "FAILED", "EXPIRED"}
 )
 UNRESOLVED = frozenset({"UNKNOWN", "EXECUTING"})
+OPEN_EXECUTIONS = frozenset({"AUTHORIZED", "IN_PROGRESS", "UNKNOWN"})
 REFERENCES = ("workflow_id", "grant_id", "request_id", "execution_id")
 
 
@@ -63,6 +75,15 @@ def step_event(tool: str, result: ToolResult, state: str) -> dict[str, Any] | No
     if isinstance(code, str) and code in CODES:
         event["error"] = code
     return event
+
+
+def unsettled(result: ToolResult) -> bool:
+    """A reconcile worth trying again: no answer yet, too early, or unreachable."""
+    error = result.data.get("error", {})
+    return result.data.get("state") in OPEN_EXECUTIONS or error.get("code") in {
+        "CONFLICT",
+        "GATEWAY_UNAVAILABLE",
+    }
 
 
 class Transcript:
@@ -91,11 +112,16 @@ class Agent:
         sleep: Callable[[float], None] = time.sleep,
         output: Callable[[str], None] = print,
         events: Callable[[dict[str, Any]], None] | None = None,
+        job: str = OPERATION,
     ) -> None:
         self.provider, self.gateway, self.transcript = provider, gateway, transcript
         self.human_timeout, self.clock, self.sleep = human_timeout, clock, sleep
         self.output, self.events = output, events
-        self.messages: list[dict[str, Any]] = [{"role": "user", "content": TASK}]
+        self.job = job
+        self.messages: list[dict[str, Any]] = [{"role": "user", "content": TASKS[job]}]
+        self.pending_grant: str | None = None
+        # Set while a released operation waits for the citizen's private form.
+        self.awaiting_form = False
         self.workflow_id: str | None = None
         self.request_ids: set[str] = set()
         self.execution_ids: set[str] = set()
@@ -121,10 +147,45 @@ class Agent:
             self.execution_ids.add(str(result.data["execution_id"]))
         if "state" in result.data:
             self.state = result.data["state"]
+            # A pass shares the visit with the booking, so its run follows its own
+            # branch. A booking is finished before anyone else joins.
+            if self.job != OPERATION:
+                own = branch_state(result.data, self.job, JOBS[self.job].service_id)
+                self.state = own or self.state
+                waiting = next(
+                    (
+                        branch["pending_grant_id"]
+                        for branch in result.data.get("operations", [])
+                        if branch.get("operation") == self.job
+                        and "pending_grant_id" in branch
+                    ),
+                    None,
+                )
+                if waiting:
+                    # Asked by an earlier run; the answer is still outstanding.
+                    self.pending_grant = waiting
+                    self.state = "AWAITING_DELEGATION"
+            open_execution = next(
+                (
+                    branch["pending_execution_id"]
+                    for branch in result.data.get("operations", [])
+                    if branch.get("operation") == self.job
+                    and "pending_execution_id" in branch
+                ),
+                None,
+            )
+            if open_execution:
+                # Left by an earlier run, which alone was given its execution_id.
+                self.execution_ids.add(open_execution)
+                self.state = "UNKNOWN"
         elif result.data.get("error", {}).get("code") == "EXECUTION_UNKNOWN":
             self.state = "UNKNOWN"
         elif name == "request_delegation" and result.data.get("status") == "PROPOSED":
             self.state = "AWAITING_DELEGATION"
+            if self.job != OPERATION:
+                # The visit is already active, so only the request itself shows
+                # whether the citizen has decided.
+                self.pending_grant = result.data.get("grant_id")
         elif name == "request_consent" and result.data.get("status") == "PENDING":
             self.state = "AWAITING_CONSENT"
         if self.state in UNRESOLVED:
@@ -142,15 +203,58 @@ class Agent:
             return error_result("VALIDATION_ERROR")
         deadline = self.clock() + self.human_timeout
         while self.clock() < deadline:
+            if self.pending_grant:
+                status = self.gateway.grant_status(self.pending_grant)
+                if status in {"PROPOSED", None}:
+                    self.sleep(min(2, max(0, deadline - self.clock())))
+                    continue
+                self.pending_grant = None
+                if status != "ACTIVE":
+                    self.state = "CANCELLED" if status == "CANCELLED" else "EXPIRED"
+                    return ToolResult(0, {"state": self.state})
             result = self.gateway.call(
                 "get_workflow", {"workflow_id": self.workflow_id}
             )
             self._observe("wait_for_human", result, emit=False)
-            if result.status == 200 and self.state not in WAITING:
-                return result
+            if self.awaiting_form and self.state == "READY_FOR_EXECUTION":
+                # Nothing has changed yet: the form is still missing.
+                # shortcut: a form saved and approved within one poll is missed and
+                # the run times out; a new run then books it.
+                self.state = "AWAITING_PRIVATE_INPUT"
+            elif result.status == 200:
+                # The form has arrived once the branch moves at all.
+                self.awaiting_form = False
+                if self.state not in WAITING:
+                    return result
             self.sleep(min(2, max(0, deadline - self.clock())))
         self.state = "WAITING_FOR_HUMAN"
         return ToolResult(0, {"state": self.state})
+
+    def _reconcile(self, arguments: dict[str, Any]) -> ToolResult:
+        """One turn of the model: ask until it is settled or the time is up."""
+        deadline = self.clock() + self.human_timeout
+        while True:
+            result = self.gateway.call("reconcile_operation", arguments)
+            if result.data.get("error", {}).get("code") == "CONFLICT":
+                # Too early, or already settled: then no reconcile will ever pass.
+                result = self.gateway.settled(arguments["execution_id"]) or result
+            if not unsettled(result) or self.clock() >= deadline:
+                return result
+            self.sleep(min(2, max(0, deadline - self.clock())))
+
+    def _released(self, name: str, result: ToolResult) -> None:
+        """A failed booking that the gateway opened again waits for a new form."""
+        if (
+            name not in {"execute_operation", "reconcile_operation"}
+            or result.data.get("state") != "FAILED"
+            or not self.workflow_id
+        ):
+            return
+        view = self.gateway.call("get_workflow", {"workflow_id": self.workflow_id})
+        own = branch_state(view.data, self.job, JOBS[self.job].service_id)
+        if own == "READY_FOR_EXECUTION":
+            self.awaiting_form = True
+            self.state = "AWAITING_PRIVATE_INPUT"
 
     def _history(
         self, turn: int, name: str, arguments: dict[str, Any], result: ToolResult
@@ -248,6 +352,8 @@ class Agent:
                     and arguments["execution_id"] not in self.execution_ids
                 ):
                     raise ValueError
+                if decision.name in BRANCH_TOOLS and arguments["operation"] != self.job:
+                    raise ValueError
                 if self.workflow_id and (
                     decision.name == "create_workflow"
                     or (
@@ -263,11 +369,12 @@ class Agent:
             self.transcript.write(
                 {"output": {"name": decision.name, "arguments": arguments}}
             )
-            result = (
-                self._human()
-                if decision.name == "wait_for_human"
-                else self.gateway.call(decision.name, arguments)
-            )
+            if decision.name == "wait_for_human":
+                result = self._human()
+            elif decision.name == "reconcile_operation":
+                result = self._reconcile(arguments)
+            else:
+                result = self.gateway.call(decision.name, arguments)
             if (
                 self.workflow_id
                 and result.data.get("workflow_id", self.workflow_id) != self.workflow_id
@@ -275,6 +382,9 @@ class Agent:
                 result = error_result("INVALID_RESPONSE", result.status)
             self._observe(decision.name, result)
             self._history(turn, decision.name, arguments, result)
+            self._released(decision.name, result)
+            if decision.name == "reconcile_operation" and unsettled(result):
+                return "EXECUTION_UNKNOWN"
             if self.state in TERMINAL and not self.unreconciled:
                 return "SUCCEEDED" if self.state == "COMPLETED" else self.state
         return self._bounded_result()

@@ -8,6 +8,7 @@ export interface OperationAuthorization {
   serviceSubjectRef: string;
   intentRef: string | null;
   intentVersion: number | null;
+  expiresAt: Date;
 }
 
 // The exact ADR-021 claim set. A missing or extra claim refuses the token.
@@ -29,6 +30,8 @@ const uuidPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const isUuid = (value: unknown): value is string =>
   typeof value === "string" && uuidPattern.test(value);
+// The gateway's clock may run slightly ahead. Expiry gets no such allowance.
+const iatLeewaySeconds = 5;
 
 export async function verifyAuthorization(
   token: unknown,
@@ -59,7 +62,7 @@ export async function verifyAuthorization(
     if (
       expiresAt <= issuedAt ||
       expiresAt - issuedAt > 60 ||
-      issuedAt > Math.floor(now.getTime() / 1000)
+      issuedAt > Math.floor(now.getTime() / 1000) + iatLeewaySeconds
     )
       return undefined;
     if (
@@ -85,6 +88,7 @@ export async function verifyAuthorization(
       serviceSubjectRef: payload.service_subject_ref,
       intentRef: payload.intent_ref,
       intentVersion: payload.intent_version as number | null,
+      expiresAt: new Date(expiresAt * 1000),
     };
   } catch {
     return undefined;

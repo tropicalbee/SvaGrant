@@ -52,7 +52,11 @@ export interface Credential {
   credential: string;
   holder: Pair;
   issuerKey: JWK;
-  statusToken: (entry?: number, issuedAt?: number) => Promise<string>;
+  statusToken: (
+    entry?: number,
+    issuedAt?: number,
+    expiresAt?: number,
+  ) => Promise<string>;
 }
 
 export async function mintCredential(
@@ -62,6 +66,8 @@ export async function mintCredential(
     residential_address: address,
     age_over_18: true,
   },
+  // Never selectively disclosable, unlike the claims.
+  times: { iat?: number; exp?: number } = {},
 ): Promise<Credential> {
   const signing = await ES256.generateKeyPair();
   const issuerKey: JWK = { ...signing.publicKey, kid: `dev-${randomUUID()}` };
@@ -88,12 +94,17 @@ export async function mintCredential(
           y: holder.publicKey.y,
         },
       },
+      ...times,
       ...claims,
     },
     { _sd: Object.keys(claims) } as never,
     { header: { kid: issuerKey.kid } },
   );
-  const statusToken = async (entry = 0, issuedAt = nowSeconds) =>
+  const statusToken = async (
+    entry = 0,
+    issuedAt = nowSeconds,
+    expiresAt = nowSeconds + 300,
+  ) =>
     new SignJWT({
       status_list: {
         bits: 2,
@@ -108,7 +119,7 @@ export async function mintCredential(
       })
       .setSubject(statusUrl)
       .setIssuedAt(issuedAt)
-      .setExpirationTime(nowSeconds + 300)
+      .setExpirationTime(expiresAt)
       .sign(
         await importJWK({ ...signing.privateKey, kid: issuerKey.kid }, "ES256"),
       );
@@ -152,9 +163,9 @@ export function memoryChallenges(clock: () => Date = () => now) {
     isConsumed(nonce: string) {
       return rows.get(sha256(nonce))?.used === true;
     },
-    issue(requestRef: string, notAfter?: Date) {
+    issue(requestRef: string, notAfter?: Date, maxSeconds = 300) {
       const nonce = randomBytes(32).toString("base64url");
-      const limit = clock().getTime() + 300000;
+      const limit = clock().getTime() + maxSeconds * 1000;
       const expiresAt = new Date(Math.min(limit, notAfter?.getTime() ?? limit));
       rows.set(sha256(nonce), {
         ref: requestRef,
@@ -202,7 +213,10 @@ export async function makeHarness(
     slots?: string[];
     issuer?: Credential;
     officer?: boolean;
+    passCheck?: boolean;
     now?: () => Date;
+    rateLimit?: boolean;
+    pageUrl?: string | undefined;
   } = {},
 ) {
   const memory = memoryRepository();
@@ -213,9 +227,12 @@ export async function makeHarness(
   const token = `sgg_${randomBytes(32).toString("base64url")}`;
   const serviceToken = `sgs_${randomBytes(32).toString("base64url")}`;
   const officerToken = `sgo_${randomBytes(32).toString("base64url")}`;
+  const checkToken = `sgc_${randomBytes(32).toString("base64url")}`;
   const sent: { url: string; init: RequestInit }[] = [];
   const logs: string[] = [];
   let gatewayStatus = 201;
+  // Outcomes of the next gateway calls; afterwards gatewayStatus answers.
+  const gatewayQueue: (() => Promise<Response>)[] = [];
   const statusFetches: string[] = [];
   let statusResponse: () => Promise<Response> = async () =>
     options.issuer
@@ -243,13 +260,23 @@ export async function makeHarness(
     ...(options.officer === false
       ? {}
       : { officerTokenSha256: sha256(officerToken) }),
+    ...(options.passCheck === false
+      ? {}
+      : {
+          passCheck: {
+            url: "http://attendant.svagrant.localhost",
+            token: checkToken,
+          },
+        }),
     slots: options.slots ?? slots,
+    ...(options.pageUrl ? { pageUrl: options.pageUrl } : {}),
   };
   const app = buildHospitalApp({
     config,
     repository,
     challenges,
     now: options.now ?? (() => now),
+    rateLimit: options.rateLimit ?? true,
     fetchImpl: (url, init) => {
       const requested =
         typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
@@ -266,6 +293,8 @@ export async function makeHarness(
               : url.url,
         init: init ?? {},
       });
+      const queued = gatewayQueue.shift();
+      if (queued) return queued();
       return Promise.resolve(
         new Response("{}", {
           status: gatewayStatus,
@@ -333,7 +362,7 @@ export async function makeHarness(
     };
     await repository.recordReceipt(receipt);
     const seeded = await repository.saveIntent(receipt.workflowId, {
-      department: "TEST_PRIVATE_DEPARTMENT_SEED",
+      department: "general",
       slot: config.slots[0]!,
       reason: null,
     });
@@ -421,6 +450,7 @@ export async function makeHarness(
     token,
     serviceToken,
     officerToken,
+    checkToken,
     officerComplete,
     bearer,
     gatewayKey,
@@ -435,6 +465,9 @@ export async function makeHarness(
     },
     setGatewayStatus(status: number) {
       gatewayStatus = status;
+    },
+    queueGateway(...outcomes: (() => Promise<Response>)[]) {
+      gatewayQueue.push(...outcomes);
     },
     challenge,
     submit,

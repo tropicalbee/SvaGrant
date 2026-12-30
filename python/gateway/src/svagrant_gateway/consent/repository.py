@@ -14,6 +14,7 @@ from svagrant_gateway.db.models import (
     ConsentEvent,
     ConsentRequest,
     ConsentRequestClaim,
+    DelegationGrant,
     VerificationRequest,
     WorkflowOperation,
 )
@@ -55,6 +56,15 @@ class ConsentTransaction(AuditTransaction, Protocol):
     def set_consent_state(
         self, consent_id: UUID, expected_state: str, state: str
     ) -> bool: ...
+    def set_ends(
+        self,
+        consent_id: UUID,
+        consent_end: datetime,
+        grant_id: UUID,
+        grant_end: datetime,
+    ) -> None: ...
+    def user_ended(self, ref: UUID, now: datetime) -> bool: ...
+    def set_desk_ticket(self, consent_id: UUID, ticket: str) -> None: ...
     def verification_for(self, consent_id: UUID) -> VerificationRecord | None: ...
     def set_verification_method(self, verification_id: UUID, method: str) -> None: ...
     def set_verification_state(
@@ -139,6 +149,7 @@ class SqlConsentTransaction(SqlTransaction):
             row.issued_at,
             row.expires_at,
             claims,
+            row.desk_ticket,
         )
 
     def consent(self, consent_id: UUID, *, lock: bool = False) -> ConsentRecord | None:
@@ -163,7 +174,7 @@ class SqlConsentTransaction(SqlTransaction):
             select(ConsentRequest)
             .where(
                 ConsentRequest.subject_ref == subject_ref,
-                ConsentRequest.state == "PENDING",
+                ConsentRequest.state.in_(("PENDING", "APPROVED")),
                 ConsentRequest.expires_at > now,
             )
             .order_by(ConsentRequest.id)
@@ -228,6 +239,31 @@ class SqlConsentTransaction(SqlTransaction):
                 .returning(ConsentRequest.id)
             )
             is not None
+        )
+
+    def set_ends(
+        self,
+        consent_id: UUID,
+        consent_end: datetime,
+        grant_id: UUID,
+        grant_end: datetime,
+    ) -> None:
+        self.db.execute(
+            update(ConsentRequest)
+            .where(ConsentRequest.id == consent_id)
+            .values(expires_at=consent_end)
+        )
+        self.db.execute(
+            update(DelegationGrant)
+            .where(DelegationGrant.id == grant_id)
+            .values(expires_at=grant_end)
+        )
+
+    def set_desk_ticket(self, consent_id: UUID, ticket: str) -> None:
+        self.db.execute(
+            update(ConsentRequest)
+            .where(ConsentRequest.id == consent_id)
+            .values(desk_ticket=ticket)
         )
 
     def verification_for(self, consent_id: UUID) -> VerificationRecord | None:

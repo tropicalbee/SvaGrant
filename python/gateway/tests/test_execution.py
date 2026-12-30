@@ -13,7 +13,12 @@ from execution_support import ExecutionFixture
 from fastapi.testclient import TestClient
 from test_consent import Flow
 
-from svagrant_gateway.execution.client import Failure, Success, Unknown
+from svagrant_gateway.execution.client import (
+    Failure,
+    NotRecorded,
+    Success,
+    Unknown,
+)
 from svagrant_gateway.execution.records import Intent
 from svagrant_gateway.registry import Registry
 
@@ -647,3 +652,223 @@ def test_AUTH_12_crash_claim_recovers_same_execution_without_redispatch(env):
     )
     assert result.json()["state"] == "SUCCEEDED"
     assert env.data.repository.grants[execution.grant_id].execution_count == 1
+
+
+def test_AUTH_05_confirmation_ten_minutes_after_sharing_executes(env):
+    workflow, consent, claims = env.prepared(receipt=False)
+    claims["exp"] = claims["iat"] + 900
+    assert env.receipt(claims).status_code == 200
+    env.data.advance(timedelta(seconds=600))
+    env.owner_headers = env.data.login(env.client, env.data.owner)
+    assert env.approve(consent.operation_ref).status_code == 200
+    assert env.execute(workflow).json()["state"] == "SUCCEEDED"
+
+
+def unknown_execution(env, state="UNKNOWN"):
+    workflow, _, _ = env.prepared()
+    env.data.service.result = Unknown()
+    key = uuid4()
+    assert env.execute(workflow, key=key).json()["state"] == "UNKNOWN"
+    execution = next(iter(env.data.repository.execution_rows.values()))
+    env.data.repository.execution_rows[execution.id] = replace(execution, state=state)
+    return workflow, key, execution
+
+
+def settle(env, execution):
+    return env.client.post(
+        f"/api/v1/operations/{execution.id}/reconcile", headers=env.data.agent_headers()
+    )
+
+
+@pytest.mark.parametrize("state", ["UNKNOWN", "AUTHORIZED", "IN_PROGRESS"])
+def test_AUTH_12_no_record_settles_only_after_120_seconds(env, state):
+    workflow, key, execution = unknown_execution(env, state)
+    env.data.service.status_result = NotRecorded(status="NOT_RECORDED")
+    env.data.advance(timedelta(seconds=120))
+    assert settle(env, execution).json()["state"] == "UNKNOWN"
+    assert env.branch_state(workflow["workflow_id"]) == "EXECUTING"
+    assert env.data.repository.grants[execution.grant_id].state == "RESERVED"
+    if state != "UNKNOWN":
+        # The move to UNKNOWN restarted the wait, which only delays the release.
+        env.data.advance(timedelta(seconds=120))
+    env.data.advance(timedelta(microseconds=1))
+    assert settle(env, execution).json()["state"] == "FAILED"
+    assert env.branch_state(workflow["workflow_id"]) == "READY_FOR_EXECUTION"
+    assert env.data.repository.grants[execution.grant_id].state == "ACTIVE"
+    assert env.execute(workflow, key=key).json()["state"] == "FAILED"
+    assert len(env.data.service.calls) == 1
+    env.data.service.result = Success(status="SUCCEEDED", service_result_ref=uuid4())
+    assert env.execute(workflow).json()["state"] == "SUCCEEDED"
+    assert env.execute(workflow, key=key).json()["state"] == "FAILED"
+    assert len(env.data.service.calls) == 2
+
+
+@pytest.mark.parametrize("state", ["AUTHORIZED", "IN_PROGRESS"])
+def test_AUTH_12_stale_reservation_with_no_record_settles_past_120_seconds(env, state):
+    workflow, _, execution = unknown_execution(env, state)
+    env.data.service.status_result = NotRecorded(status="NOT_RECORDED")
+    env.data.advance(timedelta(seconds=121))
+    assert settle(env, execution).json()["state"] == "FAILED"
+    assert env.branch_state(workflow["workflow_id"]) == "READY_FOR_EXECUTION"
+
+
+@pytest.mark.parametrize(
+    "answer,expected",
+    [
+        (TimeoutError("TEST_PRIVATE_status"), "UNKNOWN"),
+        (Unknown(), "UNKNOWN"),
+        (
+            Success(status="SUCCEEDED", service_result_ref=uuid4()),
+            "SUCCEEDED",
+        ),
+    ],
+)
+def test_AUTH_12_age_alone_never_settles_a_booking(env, answer, expected):
+    workflow, _, execution = unknown_execution(env)
+    if isinstance(answer, Exception):
+
+        def fail(*args):
+            raise answer
+
+        env.data.service.status = fail
+    else:
+        env.data.service.status_result = answer
+    env.data.advance(timedelta(days=1))
+    assert settle(env, execution).json()["state"] == expected
+    assert env.data.repository.grants[execution.grant_id].state == (
+        "CONSUMED" if expected == "SUCCEEDED" else "RESERVED"
+    )
+
+
+def test_AUTH_12_no_record_from_execute_stays_unknown(env):
+    workflow, _, _ = env.prepared()
+    env.data.service.result = NotRecorded(status="NOT_RECORDED")
+    response = env.execute(workflow)
+    assert response.status_code == 200, response.text
+    assert response.json()["state"] == "UNKNOWN"
+    assert env.branch_state(workflow["workflow_id"]) == "EXECUTING"
+
+
+def view(env, workflow):
+    body = env.client.get(
+        f"/api/v1/workflows/{workflow['workflow_id']}",
+        headers=env.data.agent_headers(),
+    ).json()
+    return body["state"], sorted(item["state"] for item in body["operations"])
+
+
+def test_AUTH_03_abandoned_workflow_reads_expired_from_its_expiry(env):
+    workflow, _, _ = env.prepared()
+    stored = next(iter(env.data.repository.workflows.values()))
+    env.data.auth.now = stored.expires_at - timedelta(microseconds=1)
+    assert view(env, workflow) == ("READY_FOR_EXECUTION", ["READY_FOR_EXECUTION"])
+    env.data.auth.now = stored.expires_at
+    before = dict(env.data.repository.operations)
+    assert view(env, workflow) == ("EXPIRED", ["EXPIRED"])
+    assert env.data.repository.operations == before
+
+
+def test_AUTH_03_expired_workflow_still_shows_an_executing_booking(env):
+    workflow, _, _ = unknown_execution(env)
+    env.data.advance(timedelta(days=1))
+    assert view(env, workflow) == ("EXECUTING", ["EXECUTING"])
+
+
+def test_AUTH_03_completed_booking_with_abandoned_branch_is_partly_completed(env):
+    workflow, _, _ = env.prepared()
+    assert env.execute(workflow).json()["state"] == "SUCCEEDED"
+    store = env.data.repository
+    ref, branch = next(iter(store.operations.items()))
+    invited = replace(branch, id=uuid4(), participant_id=uuid4(), state="ACTIVE")
+    store.operations[invited.id] = invited
+    env.data.advance(timedelta(days=1))
+    assert view(env, workflow) == ("PARTIALLY_COMPLETED", ["COMPLETED", "EXPIRED"])
+
+
+def test_AUTH_03_workflow_expired_before_delegation_shows_expired_branches(env):
+    created = env.client.post(
+        "/api/v1/workflows",
+        json={
+            "subject_ref": str(env.data.owner.user_id),
+            "service_id": "demo-hospital",
+            "operation": "book_appointment",
+        },
+        headers=env.data.agent_headers(),
+    ).json()
+    env.data.advance(timedelta(days=1))
+    assert view(env, created) == ("EXPIRED", ["EXPIRED"])
+
+
+def signed_receipt(env, claims):
+    return jwt.encode(
+        claims,
+        env.data.receipt_key,
+        algorithm="ES256",
+        headers={"typ": "svagrant-receipt+jwt"},
+    )
+
+
+def written(env):
+    repository = env.data.repository
+    return (
+        len(repository.receipt_rows),
+        [str(row.event_type) for row in repository.audit_events],
+        {k: v.state for k, v in repository.verifications.items()},
+        {k: v.state for k, v in repository.operations.items()},
+    )
+
+
+@pytest.mark.parametrize("result", ["VERIFIED", "REJECTED"])
+def test_AUTH_05_an_identical_receipt_is_answered_again_and_writes_nothing(env, result):
+    workflow, _, claims = env.prepared(receipt=False)
+    token = signed_receipt(env, {**claims, "result": result})
+    first = env.receipt(claims, token=token)
+    assert first.status_code == 200
+    before = written(env)
+    again = env.receipt(claims, token=token)
+    assert again.status_code == 200
+    assert again.json() == first.json()
+    assert again.json() == {"receipt_ref": claims["jti"], "status": result}
+    assert written(env) == before
+
+
+def test_AUTH_05_an_identical_receipt_after_a_cancel_leaves_it_cancelled(env):
+    workflow, _, claims = env.prepared(receipt=False)
+    token = signed_receipt(env, claims)
+    first = env.receipt(claims, token=token)
+    cancelled = env.client.post(
+        f"/api/v1/workflows/{workflow['workflow_id']}/cancel",
+        json={},
+        headers=env.data.agent_headers(),
+    )
+    assert cancelled.status_code == 200, cancelled.text
+    before = written(env)
+    again = env.receipt(claims, token=token)
+    assert again.status_code == 200
+    assert again.json() == first.json()
+    assert written(env) == before
+    assert env.branch_state(workflow["workflow_id"]) == "CANCELLED"
+
+
+def test_AUTH_05_a_changed_receipt_with_an_accepted_jti_is_refused(env):
+    _, _, claims = env.prepared(receipt=False)
+    assert env.receipt(claims).status_code == 200
+    before = written(env)
+    changed = env.receipt({**claims, "result": "REJECTED"})
+    assert changed.status_code == 409
+    assert changed.json()["error"]["code"] == "CONFLICT"
+    assert written(env) == before
+
+
+def test_AUTH_05_a_first_delivery_after_a_cancel_is_refused(env):
+    workflow, _, claims = env.prepared(receipt=False)
+    cancelled = env.client.post(
+        f"/api/v1/workflows/{workflow['workflow_id']}/cancel",
+        json={},
+        headers=env.data.agent_headers(),
+    )
+    assert cancelled.status_code == 200, cancelled.text
+    response = env.receipt(claims)
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "CONFLICT"
+    assert env.data.repository.receipt_rows == {}

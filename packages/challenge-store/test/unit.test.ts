@@ -254,3 +254,25 @@ test("ISSUE-046 CONS-03: a past or invalid expiry limit is refused before storag
     );
   expect(calls).toEqual([]);
 });
+
+test("a longer lifetime for one request still ends with the consent and never passes a day", async () => {
+  const { pool } = recorder();
+  const now = new Date("2026-12-04T00:00:00Z");
+  const store = createChallengeStore(pool, {
+    verifierId: "hospital",
+    ttlSeconds: 300,
+    now: () => now,
+  });
+  const after = (seconds: number) => new Date(now.getTime() + seconds * 1000);
+  expect((await store.issue("r", after(3600), 86400)).expiresAt).toEqual(
+    after(3600),
+  );
+  expect((await store.issue("r", after(200000), 86400)).expiresAt).toEqual(
+    after(86400),
+  );
+  expect((await store.issue("r", after(3600))).expiresAt).toEqual(after(300));
+  for (const seconds of [86401, 0, 1.5])
+    await expect(store.issue("r", after(3600), seconds)).rejects.toThrow(
+      "Invalid challenge request",
+    );
+});

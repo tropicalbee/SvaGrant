@@ -57,7 +57,8 @@ def test_REAUTH_05_CONS_05_assertion_times_use_the_authentication_clock(env, cas
         token = data.assertion(iat=issued, exp=issued + 60)
         data.now += timedelta(seconds=61)
     else:
-        token = data.assertion(iat=issued + 1, exp=issued + 61)
+        # Past the 5 seconds allowed for the wallet's clock (ISSUE-064).
+        token = data.assertion(iat=issued + 7, exp=issued + 61)
     before = dict(data.repository.sessions)
     response = env.client.post("/api/v1/citizen-sessions", json={"assertion": token})
     assert response.status_code == 401

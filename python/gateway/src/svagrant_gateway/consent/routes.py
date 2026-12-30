@@ -20,8 +20,8 @@ from svagrant_gateway.registry.pagination import Page, Paginator
 from .context import consent_context
 from .schemas import (
     AgentConsentView,
+    CitizenConsentView,
     ConsentRequestBody,
-    ConsentView,
     DecisionBody,
     DecisionResult,
     MethodBody,
@@ -107,17 +107,23 @@ def install_consent_routes(app: FastAPI) -> None:
         return reissue_challenge(consent_context(request), request_id, body)
 
     @app.post(
-        "/api/v1/citizen/consents/{request_id}/method", response_model=ConsentView
+        "/api/v1/citizen/consents/{request_id}/method",
+        response_model=CitizenConsentView,
+        response_model_exclude_none=True,
     )
     def choose(
         request_id: UUID, body: MethodBody, request: Request, citizen: Citizen
-    ) -> ConsentView:
+    ) -> CitizenConsentView:
         ctx = consent_context(request)
         choose_method(ctx, citizen, request_id, body)
         return read_citizen_consent(ctx, citizen, request_id)
 
-    @app.get("/api/v1/citizen/consents/{request_id}", response_model=ConsentView)
+    @app.get(
+        "/api/v1/citizen/consents/{request_id}",
+        response_model=CitizenConsentView,
+        response_model_exclude_none=True,
+    )
     def citizen_consent(
         request_id: UUID, request: Request, citizen: Citizen
-    ) -> ConsentView:
+    ) -> CitizenConsentView:
         return read_citizen_consent(consent_context(request), citizen, request_id)

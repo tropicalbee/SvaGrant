@@ -417,7 +417,7 @@ test("VC-01 (service side): a valid presentation is VERIFIED and a signed ADR-02
   expect(payload.assurance_level).toBe("credential_demo");
   expect(payload.jti).toMatch(uuid);
   expect(payload.service_subject_ref).toMatch(uuid);
-  expect(payload.exp! - payload.iat!).toBeLessThanOrEqual(300);
+  expect(payload.exp! - payload.iat!).toBe(900);
   expect(payload.iat).toBe(nowSeconds);
   const binding = (await h.memory.repository.findBinding(
     challenge.challenge_ref,
@@ -677,6 +677,58 @@ test("a gateway failure after verification is a 502 with a fixed body", async ()
   });
 });
 
+// ISSUE-057: a lost receipt is sent again
+
+const lost = () => Promise.reject(new TypeError("fetch failed"));
+const conflict = () =>
+  Promise.resolve(
+    new Response(JSON.stringify({ error: { code: "CONFLICT" } }), {
+      status: 409,
+    }),
+  );
+
+test("ISSUE-057 a receipt lost once still completes the verification", async () => {
+  const { h, challenge, presentation } = await verified();
+  h.queueGateway(lost);
+  const response = await h.submit({
+    challenge_ref: challenge.challenge_ref,
+    presentation,
+  });
+  expect(response.statusCode).toBe(200);
+  expect(response.json()).toEqual({ result: "VERIFIED" });
+  expect(h.sent).toHaveLength(2);
+  expect(sentReceipt(h, 1)).toBe(sentReceipt(h, 0));
+  expect(h.memory.receipts.size).toBe(1);
+});
+
+test("ISSUE-065 a lost answer followed by CONFLICT is not delivered", async () => {
+  const { h, challenge, presentation } = await verified();
+  h.queueGateway(lost, conflict);
+  const response = await h.submit({
+    challenge_ref: challenge.challenge_ref,
+    presentation,
+  });
+  expect(response.statusCode).toBe(502);
+  expect(response.json<{ error: { code: string } }>().error.code).toBe(
+    "RECEIPT_DELIVERY_FAILED",
+  );
+  expect(h.sent).toHaveLength(2);
+});
+
+test("ISSUE-057 VC-08: a failed delivery does not reopen the challenge", async () => {
+  const { h, challenge, presentation } = await verified();
+  h.queueGateway(lost, lost, lost);
+  const body = { challenge_ref: challenge.challenge_ref, presentation };
+  expect((await h.submit(body)).statusCode).toBe(502);
+  expect(h.sent).toHaveLength(3);
+  const again = await h.submit(body);
+  expect(again.statusCode).toBe(409);
+  expect(again.json<{ error: { code: string } }>().error.code).toBe(
+    "NONCE_REPLAY",
+  );
+  expect(h.sent).toHaveLength(3);
+});
+
 test("service_subject_ref is stable for one holder across verifications and differs for another holder", async () => {
   const credential = await mintCredential();
   const h = await harness({ issuer: credential });
@@ -786,6 +838,8 @@ test.each(["receiptRef", "serviceSubjectRef"] as const)(
       slot: intent.slot,
       intentRef: intent.intentRef,
       intentVersion: intent.version,
+      expiresAt: new Date((nowSeconds + 60) * 1000),
+      now: () => new Date(nowSeconds * 1000),
     };
     const first = await h.memory.repository.book(input);
     expect(await h.memory.repository.book(input)).toEqual(first);
@@ -1001,7 +1055,7 @@ test("a garbage authorization or body shape is refused with no booking", async (
 
 // Status
 
-test("status is UNKNOWN for a key with no record and needs the bearer token", async () => {
+test("ISSUE-056 status is NOT_RECORDED for a key with no record and needs the bearer token", async () => {
   const h = await harness();
   const key = randomUUID();
   const unknown = await h.app.inject({
@@ -1010,7 +1064,7 @@ test("status is UNKNOWN for a key with no record and needs the bearer token", as
     headers: h.bearer,
   });
   expect(unknown.statusCode).toBe(200);
-  expect(unknown.json()).toEqual({ status: "UNKNOWN" });
+  expect(unknown.json()).toEqual({ status: "NOT_RECORDED" });
   const anonymous = await h.app.inject({
     method: "GET",
     url: `/operations/status?idempotency_key=${key}`,

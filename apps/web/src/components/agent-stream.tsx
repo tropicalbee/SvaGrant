@@ -104,10 +104,10 @@ export function AgentStream({
               )}
             >
               <span className="sr-only">{stateText[state]}: </span>
-              <p className="text-[15px] leading-[22px]">
+              <p className="text-body leading-[22px]">
                 <Variants step={step} shown={shown} field="simple" />
               </p>
-              <p className="mt-0.5 font-mono text-[13px] leading-5 text-muted-foreground">
+              <p className="mt-0.5 font-mono text-frame leading-5 text-muted-foreground">
                 <Variants step={step} shown={shown} field="line" />
               </p>
             </div>

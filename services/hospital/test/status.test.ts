@@ -1,3 +1,4 @@
+import { decodeJwt } from "jose";
 import { afterEach, expect, test } from "vitest";
 
 import {
@@ -93,10 +94,90 @@ test.each([
         }),
       ),
   ],
+])(
+  "ISSUE-057 U2: %s from the status URL is 503 STATUS_UNAVAILABLE and consumes nothing",
+  async (_name, handler) => {
+    const { h, response, challenge } = await run(handler);
+    expect(response.statusCode).toBe(503);
+    expect(response.json()).toEqual({
+      error: {
+        code: "STATUS_UNAVAILABLE",
+        message: "Credential status is unavailable.",
+      },
+    });
+    expect(h.challenges.isConsumed(challenge.nonce)).toBe(false);
+    expect(h.memory.receipts.size).toBe(0);
+    expect(h.sent).toHaveLength(0);
+  },
+);
+
+test.each([
   ["a non-JWT body", () => listResponse(Promise.resolve("not-a-jwt"))],
-])("U2: %s from the status URL is REJECTED", async (_name, handler) => {
-  const { response } = await run(handler);
+  [
+    "an expired list",
+    (c: {
+      statusToken: (
+        entry: number,
+        issuedAt: number,
+        expiresAt: number,
+      ) => Promise<string>;
+    }) => listResponse(c.statusToken(0, nowSeconds - 3600, nowSeconds - 1800)),
+  ],
+])(
+  "U2: %s from the status URL is REJECTED and consumes the challenge",
+  async (_name, handler) => {
+    const { h, response, challenge } = await run(handler);
+    expect(response.json()).toEqual({ result: "REJECTED" });
+    expect(h.challenges.isConsumed(challenge.nonce)).toBe(true);
+    expect(h.sent).toHaveLength(1);
+  },
+);
+
+test("VC-05 (service side): a credential whose time has run out is REJECTED for that reason alone", async () => {
+  const day = 24 * 60 * 60;
+  // The issuer's times: a 30 day lifetime that ended a day ago.
+  const iat = nowSeconds - 31 * day;
+  async function submitted(exp: number) {
+    const credential = await mintCredential(undefined, { iat, exp });
+    const h = await makeHarness({ issuer: credential });
+    open.push(h);
+    const challenge = await h.challenge();
+    const response = await h.submit({
+      challenge_ref: challenge.challenge_ref,
+      presentation: await present(credential, { nonce: challenge.nonce }),
+    });
+    const { receipt } = JSON.parse(h.sent[0]!.init.body as string) as {
+      receipt: string;
+    };
+    return { h, challenge, response, result: decodeJwt(receipt).result };
+  }
+
+  const current = await submitted(nowSeconds + day);
+  expect(current.response.json()).toEqual({ result: "VERIFIED" });
+
+  const { h, challenge, response, result } = await submitted(nowSeconds - day);
+  expect(response.statusCode).toBe(200);
   expect(response.json()).toEqual({ result: "REJECTED" });
+  expect(result).toBe("REJECTED");
+  expect(h.memory.patients.size).toBe(0);
+  expect(h.challenges.isConsumed(challenge.nonce)).toBe(true);
+});
+
+test("ISSUE-057 VC-08: the same presentation works once the status list is back, and only once", async () => {
+  const credential = await mintCredential();
+  const h = await makeHarness({ issuer: credential });
+  open.push(h);
+  h.setStatusResponse(() => Promise.reject(new Error("down")));
+  const challenge = await h.challenge();
+  const payload = {
+    challenge_ref: challenge.challenge_ref,
+    presentation: await present(credential, { nonce: challenge.nonce }),
+  };
+  expect((await h.submit(payload)).statusCode).toBe(503);
+  h.setStatusResponse(listResponse(credential.statusToken()));
+  const results = await Promise.all([h.submit(payload), h.submit(payload)]);
+  expect(results.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+  expect(h.sent).toHaveLength(1);
 });
 
 test("U2: an issuer without a configured status URL is REJECTED and nothing is fetched", async () => {

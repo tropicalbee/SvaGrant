@@ -18,7 +18,7 @@ export const policyLineId = (line: number) => `policy-line-${line}`;
 
 // The row that "Change a row" edits, and the value it is given.
 const TAMPERED = "OPERATION_AUTHORIZED";
-const TAMPERED_TO = "OPERATION_DECLINED";
+const TAMPERED_TO: ChainedRow["event_type"] = "OPERATION_DECLINED";
 
 const short = (hash: string) => `${hash.slice(0, 8)}…${hash.slice(-6)}`;
 
@@ -45,7 +45,7 @@ function AuditChain() {
     let live = true;
     const rows = stored.map((row) =>
       changed && row.event_type === TAMPERED
-        ? { ...row, event_type: TAMPERED_TO as typeof row.event_type }
+        ? { ...row, event_type: TAMPERED_TO }
         : row,
     );
     void verifyChain(rows).then((next) => {
@@ -60,15 +60,15 @@ function AuditChain() {
 
   return (
     <section aria-labelledby="chain-title" className="p-4 sm:p-5">
-      <h3 id="chain-title" className="text-base font-medium">
+      <h3 id="chain-title" className="text-body font-medium">
         Audit chain
       </h3>
-      <p className="mt-1 text-sm text-muted-foreground">
+      <p className="mt-1 text-frame text-muted-foreground">
         Each row hashes the one before it. These hashes are computed in your
         browser from the sample rows (ADR-030). The last five are shown.
       </p>
       {!available ? (
-        <p className="mt-3 text-sm">
+        <p className="mt-3 text-frame">
           Open this page on localhost or https to compute the hashes.
         </p>
       ) : (
@@ -79,7 +79,7 @@ function AuditChain() {
               return (
                 <li
                   key={row.id}
-                  className={`grid grid-cols-[2rem_minmax(0,1fr)] gap-x-2 py-2 font-mono text-xs md:grid-cols-[2rem_minmax(0,1fr)_11rem_11rem] ${
+                  className={`grid grid-cols-[2rem_minmax(0,1fr)] gap-x-2 py-2 font-mono text-frame md:grid-cols-[2rem_minmax(0,1fr)_11rem_11rem] ${
                     failedAt === row.chain_seq ? "bg-muted" : ""
                   }`}
                 >
@@ -110,7 +110,7 @@ function AuditChain() {
           </ol>
           <p
             role="status"
-            className={`mt-3 font-mono text-xs break-all ${
+            className={`mt-3 font-mono text-frame break-all ${
               result && !result.ok ? "text-destructive" : ""
             }`}
           >
@@ -145,7 +145,7 @@ export function Proof({
     lines.some(([first, last]) => line >= first && line <= last);
   return (
     <section aria-labelledby="proof-title" className="mt-12">
-      <h2 id="proof-title" className="section-title">
+      <h2 id="proof-title" className="text-head font-medium">
         Proof
       </h2>
       <div className="mt-4 divide-y rounded-xl border bg-card">
@@ -154,10 +154,10 @@ export function Proof({
             aria-labelledby="receipt-title"
             className="min-w-0 p-4 sm:p-5"
           >
-            <h3 id="receipt-title" className="text-base font-medium">
+            <h3 id="receipt-title" className="text-body font-medium">
               Receipt
             </h3>
-            <p className="mt-1 mb-3 text-sm text-muted-foreground">
+            <p className="mt-1 mb-3 text-frame text-muted-foreground">
               No personal detail is in here.
             </p>
             <pre className={codeBlock}>
@@ -171,13 +171,13 @@ export function Proof({
             aria-labelledby="policy-title"
             className="min-w-0 p-4 sm:p-5"
           >
-            <h3 id="policy-title" className="text-base font-medium">
+            <h3 id="policy-title" className="text-body font-medium">
               Policy
             </h3>
-            <p className="mt-1 font-mono text-xs break-all text-muted-foreground">
+            <p className="mt-1 font-mono text-frame break-all text-muted-foreground">
               {POLICY_FILE}
             </p>
-            <p className="mt-1 mb-3 text-sm text-muted-foreground">
+            <p className="mt-1 mb-3 text-frame text-muted-foreground">
               {lines.length
                 ? `Marked lines were used by ${callName}.`
                 : `${callName} used no policy line.`}

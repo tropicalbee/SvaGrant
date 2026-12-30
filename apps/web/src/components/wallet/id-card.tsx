@@ -28,7 +28,7 @@ export function IdCard({
     >
       {/* Portrait, name and number, laid out as a card. No emblem. */}
       <div className="flex items-center gap-4 border-b bg-muted p-5">
-        <div className="flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-card text-2xl font-medium">
+        <div className="flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-card text-title font-medium">
           {person === "meera" ? (
             <img
               src={meeraFace}
@@ -42,13 +42,13 @@ export function IdCard({
           )}
         </div>
         <div className="min-w-0">
-          <p className="text-xl font-medium">{fullName}</p>
+          <p className="text-head font-medium">{fullName}</p>
           <p className="mt-0.5 tabular-nums">
             <span className="sr-only">Identity number ending </span>
             <span aria-hidden="true">XXXX XXXX </span>
             {number}
           </p>
-          <p className="mt-0.5 text-sm text-muted-foreground">
+          <p className="mt-0.5 text-body text-muted-foreground">
             Demo identity, made up
           </p>
         </div>
@@ -61,7 +61,7 @@ export function IdCard({
         </p>
       )}
 
-      <h2 className="px-5 pt-4 text-sm text-muted-foreground">
+      <h2 className="px-5 pt-4 text-body text-muted-foreground">
         Where each detail has been
       </h2>
       <ul className="px-5 pb-2">

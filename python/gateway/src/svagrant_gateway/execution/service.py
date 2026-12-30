@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 
 from svagrant_gateway.audit import EventType, References
 from svagrant_gateway.audit.transactions import denials
+from svagrant_gateway.consent.records import ConsentRecord
 from svagrant_gateway.consent.service import policy_consent_view
 from svagrant_gateway.delegation.authorize import authorize_operation
 from svagrant_gateway.delegation.records import GrantRecord
@@ -23,6 +24,9 @@ from .client import ServiceClient, ServiceResult, Success, Unknown
 from .records import ExecutionRecord, Intent, ReceiptRecord
 from .repository import ExecutionRepository, ExecutionTransaction
 from .signer import Signer
+
+# Twice the authorization's longest life, so a late booking cannot still commit.
+NOT_RECORDED_SETTLES_AFTER = timedelta(seconds=120)
 
 
 @dataclass(frozen=True)
@@ -134,10 +138,30 @@ def accept_receipt(ctx: ExecutionContext, service: str, token: str) -> dict:
         if workflow is None:
             raise ApiError("VERIFIER_MISMATCH")
         branch = tx.operation(consent.operation_ref, lock=True)
+        desk_refusal = (
+            receipt.verification_method == "assisted_manual"
+            and receipt.result == "REJECTED"
+        )
+        # Only a refusal writes the grant; locked before the consent, as elsewhere.
+        delegation = next(
+            (
+                tx.grant(g.id, lock=True)
+                for g in tx.grants(consent.operation_ref)
+                if desk_refusal
+                and g.grant_type == "WORKFLOW_DELEGATION"
+                and g.state == "ACTIVE"
+            ),
+            None,
+        )
         consent = tx.consent(consent.id, lock=True)
         verification = tx.verification(verification.id, lock=True)
         if consent is None or verification is None:
             raise ApiError("VERIFIER_MISMATCH")
+        token_sha256 = hashlib.sha256(token.encode()).hexdigest()
+        accepted = tx.receipt(receipt.jti)
+        # The same token again is a lost answer: repeat it and write nothing.
+        if accepted is not None and accepted.token_sha256 == token_sha256:
+            return {"receipt_ref": str(receipt.jti), "status": receipt.result}
         if branch is None or branch.state != "AWAITING_VERIFICATION":
             raise ApiError("CONFLICT")
         if (
@@ -191,7 +215,7 @@ def accept_receipt(ctx: ExecutionContext, service: str, token: str) -> dict:
                 uuid4(),
                 receipt,
                 consent.subject_ref,
-                hashlib.sha256(token.encode()).hexdigest(),
+                token_sha256,
             )
         )
         received = move("verification", verification.state, "PRESENTATION_RECEIVED")
@@ -222,7 +246,54 @@ def accept_receipt(ctx: ExecutionContext, service: str, token: str) -> dict:
                 move("branch", branch.state, "AWAITING_OPERATION_APPROVAL"),
             ):
                 raise ApiError("CONFLICT")
+        elif desk_refusal and delegation:
+            _end_desk_wait(ctx, tx, consent, delegation, verification.id)
     return {"receipt_ref": str(receipt.jti), "status": receipt.result}
+
+
+def _end_desk_wait(
+    ctx: ExecutionContext,
+    tx: ExecutionTransaction,
+    consent: ConsentRecord,
+    grant: GrantRecord,
+    verification_id: UUID,
+) -> None:
+    """Staff refused the ID, so nothing is left to wait for: the ends the desk
+    choice moved go back to the policy's times from issue, or to now if past."""
+    policy = ctx.policies[
+        (consent.service_id, consent.operation, consent.policy_version)
+    ]
+    grant_end = max(
+        ctx.now,
+        min(
+            grant.expires_at,
+            grant.issued_at + timedelta(seconds=policy.delegation.ttl_seconds),
+        ),
+    )
+    consent_end = max(
+        ctx.now,
+        min(
+            grant_end,
+            consent.expires_at,
+            consent.issued_at + timedelta(seconds=policy.consent.ttl_seconds),
+        ),
+    )
+    if grant_end == grant.expires_at and consent_end == consent.expires_at:
+        return
+    tx.set_ends(consent.id, consent_end, grant.id, grant_end)
+    tx.audit(
+        EventType.DESK_WAIT_ENDED,
+        References(
+            subject_ref=consent.subject_ref,
+            agent_ref=grant.agent_ref,
+            workflow_id=consent.workflow_id,
+            operation_ref=consent.operation_ref,
+            service_id=consent.service_id,
+            grant_id=grant.id,
+            consent_request_id=consent.id,
+            verification_request_id=verification_id,
+        ),
+    )
 
 
 def grant_view(grant: GrantRecord) -> GrantView:
@@ -247,6 +318,8 @@ def approve(ctx: ExecutionContext, subject_ref: UUID, operation_ref: UUID) -> di
         workflow = tx.workflow(branch.workflow_id, lock=True)
         if workflow is None:
             raise ApiError("NOT_FOUND")
+        if workflow.demonstration:
+            raise ApiError("POLICY_DENIED")
         branch = tx.operation(operation_ref)
         if branch is None:
             raise ApiError("NOT_FOUND")
@@ -329,6 +402,8 @@ def reserve(
             operation_ref=branch.id,
             service_id=branch.service_id,
         )
+        if workflow.demonstration:
+            raise ApiError("POLICY_DENIED")
         grants = tx.grants(branch.id)
         # Recover a reclaimed reservation without dispatching twice.
         existing = next(
@@ -342,6 +417,8 @@ def reserve(
         )
         if existing is not None:
             return existing
+        if tx.user_ended(branch.subject_ref, ctx.now):
+            raise ApiError("GRANT_REQUIRED")
         operation_grant = next(
             (
                 g
@@ -441,7 +518,12 @@ def reserve(
         )
         if not decision.allowed:
             raise ApiError(decision.code or "POLICY_DENIED")
-        if branch.state != "READY_FOR_EXECUTION" or workflow.expires_at <= ctx.now:
+        if (
+            branch.state != "READY_FOR_EXECUTION"
+            or workflow.expires_at <= ctx.now
+            # An approval freed by a refused booking must not outlive the visit.
+            or tx.visit_cancelled(workflow_id)
+        ):
             raise ApiError("CONFLICT")
         intent = tx.grant_intent(operation_grant.id)
         if intent != tx.intent(branch.id):
@@ -490,7 +572,11 @@ def execute(
 
 
 def apply_result(
-    ctx: ExecutionContext, execution_id: UUID, result: ServiceResult
+    ctx: ExecutionContext,
+    execution_id: UUID,
+    result: ServiceResult,
+    *,
+    not_recorded_is_final: bool = False,
 ) -> None:
     with ctx.repository.transaction() as tx:
         execution = tx.execution(execution_id, lock=True)
@@ -500,9 +586,12 @@ def apply_result(
         current = execution.state
         if current == "AUTHORIZED":
             current = move("execution", current, "IN_PROGRESS")
-        if current == "UNKNOWN" and result.status == "UNKNOWN":
+        outcome = result.status
+        if outcome == "NOT_RECORDED":
+            outcome = "FAILED" if not_recorded_is_final else "UNKNOWN"
+        if current == "UNKNOWN" and outcome == "UNKNOWN":
             return
-        state = move("execution", current, result.status)
+        state = move("execution", current, outcome)
         tx.save_execution(
             replace(
                 execution,
@@ -511,6 +600,7 @@ def apply_result(
                 service_result_ref=result.service_result_ref
                 if isinstance(result, Success)
                 else None,
+                pass_code=result.pass_code if isinstance(result, Success) else None,
             )
         )
         if state == "UNKNOWN":
@@ -582,6 +672,8 @@ def reconcile(ctx: ExecutionContext, agent_ref: UUID, execution_id: UUID) -> dic
     with ctx.repository.transaction() as tx:
         execution = tx.execution(execution_id, lock=True)
         assert execution is not None
+        # Read before the move to UNKNOWN below rewrites updated_at.
+        age = ctx.now - execution.updated_at
         if execution.state != "UNKNOWN":
             if (
                 execution.state not in {"AUTHORIZED", "IN_PROGRESS"}
@@ -606,5 +698,10 @@ def reconcile(ctx: ExecutionContext, agent_ref: UUID, execution_id: UUID) -> dic
         result = ctx.client.status(service, execution.idempotency_key)
     except Exception:
         result = Unknown()
-    apply_result(ctx, execution_id, result)
+    apply_result(
+        ctx,
+        execution_id,
+        result,
+        not_recorded_is_final=age > NOT_RECORDED_SETTLES_AFTER,
+    )
     return read(ctx, agent_ref, execution_id)

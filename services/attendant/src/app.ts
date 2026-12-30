@@ -1,33 +1,22 @@
 import {
   verifyAuthorization,
-  signReceipt,
-  deriveSubjectRef,
+  verifyAndSign,
+  deliverReceipt,
+  sha256,
+  type ChallengeIssuer,
 } from "../../../packages/service-kit/src/index.js";
-import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { limitRequests } from "../../../packages/service-kit/src/rate-limit.js";
+import { timingSafeEqual } from "node:crypto";
 import type { Writable } from "node:stream";
 
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
-import { decodeJwt } from "jose";
-
-import { verifyPresentation } from "../../../packages/verifier-core/src/index.js";
 
 import { operation, type AttendantConfig } from "./config.js";
 
-import type { Repository } from "./repository.js";
+import { ExpiredAuthorizationError, type Repository } from "./repository.js";
 
 export type { AttendantConfig } from "./config.js";
 
-export interface ChallengeIssuer {
-  issue(
-    requestRef: string,
-    notAfter?: Date,
-  ): Promise<{ nonce: string; expiresAt: Date }>;
-  consumeHash(
-    verifierId: string,
-    nonceSha256: string,
-    now: Date,
-  ): Promise<{ ok: true; requestRef: string } | { ok: false; code: string }>;
-}
 export interface AttendantAppOptions {
   config: AttendantConfig;
   repository: Repository;
@@ -35,6 +24,9 @@ export interface AttendantAppOptions {
   now?: () => Date;
   fetchImpl?: typeof fetch;
   logStream?: Writable;
+  // Per-address limits on the public routes; on unless switched off.
+  rateLimit?: boolean;
+  trustedProxy?: string;
 }
 
 const uuid = "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$";
@@ -78,6 +70,19 @@ const operationOutcomes = [
     },
   },
 ];
+const executeOutcomes = [
+  {
+    ...operationOutcomes[0],
+    properties: {
+      ...operationOutcomes[0]!.properties,
+      pass_code: { type: "string" },
+    },
+  },
+  operationOutcomes[1],
+];
+// Nothing tells when a visit is over, so a pass ends by age. The furthest
+// offered visit is nine days away.
+const passLifeMs = 14 * 86_400_000;
 const messages: Record<string, string> = {
   UNAUTHENTICATED: "Authentication required.",
   VALIDATION_ERROR: "Invalid request.",
@@ -88,88 +93,12 @@ const messages: Record<string, string> = {
   RECEIPT_DELIVERY_FAILED: "Receipt could not be delivered.",
   INTERNAL_ERROR: "Internal error.",
   INVALID_REQUEST: "Invalid request.",
+  STATUS_UNAVAILABLE: "Credential status is unavailable.",
+  RATE_LIMITED: "Too many requests.",
 };
 
 function fail(reply: FastifyReply, status: number, code: string) {
   return reply.code(status).send({ error: { code, message: messages[code] } });
-}
-
-const sha256 = (value: string) =>
-  createHash("sha256").update(value).digest("hex");
-
-function presentationNonce(presentation: string): string | undefined {
-  try {
-    const nonce = decodeJwt(presentation.split("~").at(-1) ?? "").nonce;
-    return typeof nonce === "string" ? nonce : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-const maxStatusBytes = 65536;
-
-function credentialIssuer(presentation: string): string | undefined {
-  try {
-    const issuer = decodeJwt(presentation.split("~")[0] ?? "").iss;
-    return typeof issuer === "string" ? issuer : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-// The URL comes from the hospital's own configuration, keyed by issuer. A
-// failure of any kind yields an empty token, which verifier-core refuses.
-async function fetchStatusList(
-  fetchImpl: typeof fetch,
-  url: string | undefined,
-): Promise<string> {
-  if (!url) return "";
-  try {
-    const response = await fetchImpl(url, {
-      method: "GET",
-      redirect: "error",
-      credentials: "omit",
-      headers: { accept: "application/statuslist+jwt" },
-      signal: AbortSignal.timeout(5000),
-    });
-    if (
-      response.status !== 200 ||
-      response.redirected ||
-      !(response.headers.get("content-type") ?? "").startsWith(
-        "application/statuslist+jwt",
-      )
-    ) {
-      await response.body?.cancel();
-      return "";
-    }
-    const reader = response.body?.getReader();
-    if (!reader) return "";
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > maxStatusBytes) {
-        await reader.cancel();
-        return "";
-      }
-      chunks.push(value);
-    }
-    return Buffer.concat(chunks).toString("utf8").trim();
-  } catch {
-    return "";
-  }
-}
-
-function matchesNonce(nonce: string, expectedHash: string): boolean {
-  return (
-    /^[0-9a-f]{64}$/.test(expectedHash) &&
-    timingSafeEqual(
-      Buffer.from(sha256(nonce), "hex"),
-      Buffer.from(expectedHash, "hex"),
-    )
-  );
 }
 
 export function buildAttendantApp(options: AttendantAppOptions) {
@@ -178,6 +107,7 @@ export function buildAttendantApp(options: AttendantAppOptions) {
   const expectedTokenHash = Buffer.from(config.gatewayTokenSha256, "hex");
   const requiredClaims = new Set(config.requiredClaims);
   const app = Fastify({
+    ...(options.trustedProxy ? { trustProxy: options.trustedProxy } : {}),
     bodyLimit: 8192,
     ajv: {
       customOptions: {
@@ -216,6 +146,11 @@ export function buildAttendantApp(options: AttendantAppOptions) {
     return fail(reply, 500, "INTERNAL_ERROR");
   });
   app.setNotFoundHandler((_request, reply) => fail(reply, 404, "NOT_FOUND"));
+  if (options.rateLimit !== false)
+    limitRequests(app, {
+      now: clock,
+      refuse: (reply) => fail(reply, 429, "RATE_LIMITED"),
+    });
 
   async function requireGateway(request: FastifyRequest, reply: FastifyReply) {
     const match = /^Bearer (sgg_[A-Za-z0-9_-]{43})$/.exec(
@@ -225,6 +160,56 @@ export function buildAttendantApp(options: AttendantAppOptions) {
     if (!match || !timingSafeEqual(presented, expectedTokenHash))
       return fail(reply, 401, "UNAUTHENTICATED");
     return undefined;
+  }
+
+  // Every answer here is about one operation or one pass.
+  app.addHook("onRequest", (_request, reply, done) => {
+    reply.header("Cache-Control", "no-store");
+    done();
+  });
+
+  if (config.checkTokenSha256 !== undefined) {
+    const expectedCheckHash = Buffer.from(config.checkTokenSha256, "hex");
+    app.post<{ Body: { pass_code: string } }>(
+      "/passes/check",
+      {
+        config: { rateLimit: false },
+        onRequest: async (request, reply) => {
+          const match = /^Bearer (sgc_[A-Za-z0-9_-]{43})$/.exec(
+            request.headers.authorization ?? "",
+          );
+          const presented = Buffer.from(sha256(match?.[1] ?? ""), "hex");
+          if (!match || !timingSafeEqual(presented, expectedCheckHash))
+            return fail(reply, 401, "UNAUTHENTICATED");
+          return undefined;
+        },
+        bodyLimit: 1024,
+        schema: {
+          response: {
+            ...errors,
+            200: {
+              type: "object",
+              additionalProperties: false,
+              required: ["valid"],
+              properties: { valid: { type: "boolean" } },
+            },
+          },
+          querystring: emptyQuery,
+          body: {
+            type: "object",
+            additionalProperties: false,
+            required: ["pass_code"],
+            properties: { pass_code: { type: "string", maxLength: 16 } },
+          },
+        },
+      },
+      async (request) => ({
+        valid: await repository.passIsLive(
+          request.body.pass_code.toUpperCase(),
+          new Date(clock().getTime() - passLifeMs),
+        ),
+      }),
+    );
   }
 
   app.post<{
@@ -241,6 +226,7 @@ export function buildAttendantApp(options: AttendantAppOptions) {
   }>(
     "/verifications/challenges",
     {
+      config: { rateLimit: false },
       onRequest: requireGateway,
       bodyLimit: 4096,
       schema: {
@@ -354,90 +340,31 @@ export function buildAttendantApp(options: AttendantAppOptions) {
       const { challenge_ref: challengeRef, presentation } = request.body;
       const binding = await repository.findBinding(challengeRef);
       if (!binding) return fail(reply, 409, "NONCE_REPLAY");
-      // ADR-013: only a caller holding the nonce may consume (ISSUE-012), and
-      // consumption precedes verification so it never runs on a reusable challenge.
-      const nonce = presentationNonce(presentation);
-      if (nonce === undefined || !matchesNonce(nonce, binding.nonceSha256))
-        return fail(reply, 409, "NONCE_REPLAY");
-      const now = clock();
-      const consumed = await challenges.consumeHash(
-        config.verifierId,
-        binding.nonceSha256,
-        now,
-      );
-      if (!consumed.ok || consumed.requestRef !== binding.challengeRef)
-        return fail(reply, 409, "NONCE_REPLAY");
-      await repository.markBindingConsumed(binding.challengeRef);
-      const issuer = credentialIssuer(presentation);
-      const statusUrl =
-        issuer !== undefined && Object.hasOwn(config.statusListUrls, issuer)
-          ? config.statusListUrls[issuer]
-          : undefined;
-      const verification = await verifyPresentation(presentation, {
-        statusList: {
-          uri: statusUrl ?? "",
-          token: await fetchStatusList(fetchImpl, statusUrl),
-        },
-        audience: config.verifierId,
-        nonce,
-        requiredClaims: binding.requiredClaims,
-        trustedIssuers: config.trustedIssuers,
-        now,
+      const outcome = await verifyAndSign(presentation, binding, {
+        config,
+        challenges,
+        fetchImpl,
+        clock,
+        markConsumed: (ref) => repository.markBindingConsumed(ref),
       });
-      const result = verification.ok ? "VERIFIED" : "REJECTED";
-      const serviceSubjectRef = verification.ok
-        ? await deriveSubjectRef(verification.holderJwk, config.subjectKey)
-        : randomUUID();
-      const { receiptRef, token } = await signReceipt(
-        config.receiptJwk,
-        {
-          serviceId: config.serviceId,
-          workflowId: binding.workflowId,
-          consentRequestId: binding.consentRequestId,
-          verificationRequestId: binding.verificationRequestId,
-          challengeRef: binding.challengeRef,
-          operation: binding.operation,
-          serviceSubjectRef,
-          policyVersion: binding.policyVersion,
-          result,
-        },
-        now,
-      );
+      if (!outcome.ok) return fail(reply, outcome.status, outcome.code);
       // Verified fields only: the attendant never keeps a claim value.
-      await repository.recordReceipt({
-        receiptRef,
-        serviceSubjectRef,
-        workflowId: binding.workflowId,
-        operation: binding.operation,
-        result,
-      });
-      try {
-        const response = await fetchImpl(config.gatewayReceiptUrl, {
-          method: "POST",
-          redirect: "error",
-          headers: {
-            authorization: `Bearer ${config.serviceToken}`,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({ receipt: token }),
-          signal: AbortSignal.timeout(10000),
-        });
-        await response.body?.cancel();
-        if (!response.ok || response.redirected)
-          return fail(reply, 502, "RECEIPT_DELIVERY_FAILED");
-      } catch {
+      await repository.recordReceipt(outcome.receipt);
+      if (!(await deliverReceipt(outcome.token, config, fetchImpl)))
         return fail(reply, 502, "RECEIPT_DELIVERY_FAILED");
-      }
-      return { result };
+      return { result: outcome.receipt.result };
     },
   );
 
   app.post<{ Body: { authorization: string } }>(
     "/operations/execute",
     {
+      config: { rateLimit: false },
       onRequest: requireGateway,
       schema: {
-        response: { ...errors, 200: { oneOf: operationOutcomes } },
+        // Only this answer and the status one carry the pass code, for the
+        // holder's booking list.
+        response: { ...errors, 200: { oneOf: executeOutcomes } },
         querystring: emptyQuery,
         body: {
           type: "object",
@@ -471,16 +398,28 @@ export function buildAttendantApp(options: AttendantAppOptions) {
       const appointmentRef = await repository.findAppointmentLink(
         receipt.workflowId,
       );
-      const record = await repository.issuePass({
-        idempotencyKey: authorization.idempotencyKey,
-        workflowId: receipt.workflowId,
-        receiptRef: receipt.receiptRef,
-        serviceSubjectRef: receipt.serviceSubjectRef,
-        appointmentRef,
-      });
-      return record.status === "SUCCEEDED"
-        ? { status: "SUCCEEDED", service_result_ref: record.serviceResultRef }
-        : { status: "FAILED", code: record.code };
+      try {
+        const record = await repository.issuePass({
+          idempotencyKey: authorization.idempotencyKey,
+          workflowId: receipt.workflowId,
+          receiptRef: receipt.receiptRef,
+          serviceSubjectRef: receipt.serviceSubjectRef,
+          appointmentRef,
+          expiresAt: authorization.expiresAt,
+          now: clock,
+        });
+        return record.status === "SUCCEEDED"
+          ? {
+              status: "SUCCEEDED",
+              service_result_ref: record.serviceResultRef,
+              ...(record.passCode ? { pass_code: record.passCode } : {}),
+            }
+          : { status: "FAILED", code: record.code };
+      } catch (error) {
+        if (error instanceof ExpiredAuthorizationError)
+          return fail(reply, 403, "INVALID_AUTHORIZATION");
+        throw error;
+      }
     },
   );
 
@@ -489,6 +428,7 @@ export function buildAttendantApp(options: AttendantAppOptions) {
   app.post<{ Body: { workflow_id: string; appointment_ref: string } }>(
     "/appointments/links",
     {
+      config: { rateLimit: false },
       onRequest: requireGateway,
       bodyLimit: 1024,
       schema: {
@@ -524,21 +464,55 @@ export function buildAttendantApp(options: AttendantAppOptions) {
     },
   );
 
+  // The visit was cancelled: its pass stops and no new one is made (PRIV-10: the
+  // workflow reference is all this route is told).
+  app.post<{ Body: { workflow_id: string } }>(
+    "/appointments/revoke",
+    {
+      config: { rateLimit: false },
+      onRequest: requireGateway,
+      bodyLimit: 1024,
+      schema: {
+        response: {
+          ...errors,
+          200: {
+            type: "object",
+            additionalProperties: false,
+            required: ["revoked"],
+            properties: { revoked: { const: true } },
+          },
+        },
+        querystring: emptyQuery,
+        body: {
+          type: "object",
+          additionalProperties: false,
+          required: ["workflow_id"],
+          properties: { workflow_id: uuidSchema },
+        },
+      },
+    },
+    async (request) => {
+      await repository.revoke(request.body.workflow_id);
+      return { revoked: true };
+    },
+  );
+
   app.get<{ Querystring: { idempotency_key: string } }>(
     "/operations/status",
     {
+      config: { rateLimit: false },
       onRequest: requireGateway,
       schema: {
         response: {
           ...errors,
           200: {
             oneOf: [
-              ...operationOutcomes,
+              ...executeOutcomes,
               {
                 type: "object",
                 additionalProperties: false,
                 required: ["status"],
-                properties: { status: { const: "UNKNOWN" } },
+                properties: { status: { const: "NOT_RECORDED" } },
               },
             ],
           },
@@ -555,9 +529,13 @@ export function buildAttendantApp(options: AttendantAppOptions) {
       const record = await repository.findOperation(
         request.query.idempotency_key,
       );
-      if (!record) return { status: "UNKNOWN" };
+      if (!record) return { status: "NOT_RECORDED" };
       return record.status === "SUCCEEDED"
-        ? { status: "SUCCEEDED", service_result_ref: record.serviceResultRef }
+        ? {
+            status: "SUCCEEDED",
+            service_result_ref: record.serviceResultRef,
+            ...(record.passCode ? { pass_code: record.passCode } : {}),
+          }
         : { status: "FAILED", code: record.code };
     },
   );

@@ -67,6 +67,10 @@ test.each([
   expect(() => statusListFetch(address)).not.toThrow();
 });
 
+test("H2-START an https issuer address on another host is accepted", () => {
+  expect(() => statusListFetch("https://issuer.example.com")).not.toThrow();
+});
+
 test.each([
   undefined,
   "",
@@ -79,7 +83,7 @@ test.each([
   "ftp://localhost",
 ])("LIVE1-03 non-local issuer address %s is refused", (address) => {
   expect(() => statusListFetch(address)).toThrow(
-    "Dev status list needs a local issuer address",
+    "Invalid issuer address for the status list",
   );
 });
 
@@ -107,7 +111,7 @@ async function issue(
     method: "POST",
     url: "/offers",
     headers: { authorization: `Bearer ${offerSecret}` },
-    payload: { profile_id: "meera" },
+    payload: { profile_id: "meera", holder_ref: "a".repeat(64) },
   });
   const token = await app.inject({
     method: "POST",

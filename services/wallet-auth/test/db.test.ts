@@ -359,3 +359,38 @@ test("WAL-LOCK-12_CONS-05_database_20_distinct_sources_lock_until_the_exact_boun
     0,
   );
 });
+
+test("H3-GUEST database guests keep persona and end time under the cap", async () => {
+  const guest = (persona: "meera" | "tara") => ({
+    persona,
+    profileId: `${persona}-${randomBytes(12).toString("hex")}`,
+    passwordHash: "not-a-real-hash",
+  });
+  const expiresAt = new Date(now.getTime() + 86400000);
+  expect((await repository.findAccount("meera"))!.persona).toBe("meera");
+  const made = await repository.createGuests(
+    [guest("meera"), guest("tara")],
+    expiresAt,
+    now,
+    1,
+  );
+  expect(made!.map((account) => [account.persona, account.expiresAt])).toEqual([
+    ["meera", expiresAt],
+    ["tara", expiresAt],
+  ]);
+  expect(
+    await repository.createGuests(
+      [guest("meera"), guest("tara")],
+      expiresAt,
+      now,
+      1,
+    ),
+  ).toBeUndefined();
+  const seeded = (await repository.findAccount("meera"))!;
+  await repository.expireAccounts([made![0]!.id, seeded.id], now);
+  expect((await repository.findAccountById(made![0]!.id))!.expiresAt).toEqual(
+    now,
+  );
+  // A seeded account never ends.
+  expect((await repository.findAccountById(seeded.id))!.expiresAt).toBeNull();
+});

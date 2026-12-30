@@ -42,6 +42,7 @@ from svagrant_gateway.execution.repository import (
     SqlExecutionRepository,
 )
 from svagrant_gateway.execution.routes import install_execution_routes
+from svagrant_gateway.execution.run_routes import install_run_routes
 from svagrant_gateway.execution.signer import Signer, SigningConfigurationError
 from svagrant_gateway.idempotency import SqlIdempotencyStore
 from svagrant_gateway.invitations import (
@@ -51,6 +52,7 @@ from svagrant_gateway.invitations import (
 )
 from svagrant_gateway.policy import PolicyEngine, load_policies
 from svagrant_gateway.policy.models import Alternative, Policy, Requirements
+from svagrant_gateway.rate_limit import RateLimit, RateLimiter
 from svagrant_gateway.registry import PublicService, Registry, load_registry
 from svagrant_gateway.registry.errors import (
     ApiError,
@@ -58,6 +60,12 @@ from svagrant_gateway.registry.errors import (
     install_error_handler,
 )
 from svagrant_gateway.registry.pagination import Page, Paginator
+from svagrant_gateway.trace import (
+    CallRepository,
+    SqlCallRepository,
+    TraceRecorder,
+    install_trace_routes,
+)
 from svagrant_gateway.workflows import install_workflow_routes
 
 GATEWAY_MAX_BODY_BYTES = 65536
@@ -102,6 +110,8 @@ def create_app(
     service_client: ServiceClient | None = None,
     idempotency_store: IdempotencyStore | None = None,
     link_client: LinkClient | None = None,
+    call_repository: CallRepository | None = None,
+    rate_limits: bool | None = None,
 ) -> FastAPI:
     root = Path(__file__).resolve().parents[4]
     paginator = Paginator()
@@ -117,6 +127,7 @@ def create_app(
         policies_path = policy_directory or root / "policies"
         if not policies_path.is_absolute():
             policies_path = root / policies_path
+        app.state.policy_directory = policies_path
         app.state.policies = load_policies(policies_path, app.state.registry)
         app.state.policy_engine = PolicyEngine(
             app.state.registry.public_list(), app.state.policies
@@ -139,6 +150,9 @@ def create_app(
         consents = consent_repository
         executions = execution_repository
         idempotency = idempotency_store
+        calls = call_repository
+        # Only a gateway wholly on the database records into it.
+        stored = not any((repository, delegation, consents, executions))
         if (
             repository is None
             or delegation is None
@@ -159,6 +173,8 @@ def create_app(
                 idempotency = idempotency or SqlIdempotencyStore(
                     engine, app.state.auth_clock
                 )
+                if stored:
+                    calls = calls or SqlCallRepository(engine)
             except Exception:
                 raise AuthConfigurationError() from None
         app.state.verifier_client = verifier_client or HttpVerifierClient(
@@ -174,6 +190,12 @@ def create_app(
         app.state.delegation_repository = delegation
         app.state.idempotency = idempotency
         app.state.execution_repository = executions
+        app.state.call_repository = calls
+        # On by default on the database; test adapters ask for them.
+        limited = stored if rate_limits is None else rate_limits
+        if os.environ.get("SVAGRANT_RATE_LIMITS") == "off":
+            limited = False
+        app.state.rate_limiter = RateLimiter() if limited else None
         app.state.intent_input_client = HttpIntentInputClient()
         app.state.service_client = service_client or HttpServiceClient(
             {
@@ -202,13 +224,17 @@ def create_app(
     app = GatewayApp(lifespan=lifespan, max_body_size=GATEWAY_MAX_BODY_BYTES)
     install_error_handler(app)
     install_auth_routes(app)
-    install_workflow_routes(app)
-    install_delegation_routes(app)
+    install_workflow_routes(app, paginator)
+    install_delegation_routes(app, paginator)
     install_consent_routes(app)
-    install_execution_routes(app)
+    install_execution_routes(app, paginator)
     install_intent_routes(app)
     install_decline_routes(app)
-    install_invitation_routes(app)
+    install_run_routes(app)
+    install_trace_routes(app)
+    app.add_middleware(TraceRecorder)
+    app.add_middleware(RateLimit)
+    install_invitation_routes(app, paginator)
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:

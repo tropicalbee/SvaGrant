@@ -64,11 +64,20 @@ export function createChallengeStore(pool: Pool, options: ChallengeOptions) {
       }
     },
     // notAfter only shortens the lifetime: the end of the consent behind it.
+    // maxSeconds replaces the store's lifetime for a request a person must
+    // carry to a desk, never beyond one day.
     async issue(
       requestRef: string,
       notAfter?: Date,
+      maxSeconds: number = ttlSeconds,
     ): Promise<{ nonce: string; expiresAt: Date }> {
-      if (typeof requestRef !== "string" || !requestRef.trim()) {
+      if (
+        typeof requestRef !== "string" ||
+        !requestRef.trim() ||
+        !Number.isInteger(maxSeconds) ||
+        maxSeconds < 1 ||
+        maxSeconds > 86_400
+      ) {
         throw new Error("Invalid challenge request");
       }
       const nonce = randomBytes(32).toString("base64url");
@@ -79,7 +88,7 @@ export function createChallengeStore(pool: Pool, options: ChallengeOptions) {
       )
         throw new Error("Invalid challenge request");
       const expiresAt = new Date(
-        Math.min(at + ttlSeconds * 1000, notAfter?.getTime() ?? Infinity),
+        Math.min(at + maxSeconds * 1000, notAfter?.getTime() ?? Infinity),
       );
       try {
         await insertRow(pool, verifierId, digest(nonce), requestRef, expiresAt);

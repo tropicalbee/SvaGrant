@@ -261,8 +261,9 @@ def test_P3_ALT_a_rejected_assisted_receipt_does_not_advance_the_branch(env) -> 
 @pytest.mark.parametrize(
     "result, expected",
     [
-        ("VERIFIED", "ASSISTED_VERIFICATION_COMPLETED"),
-        ("REJECTED", "VERIFICATION_FAILED"),
+        ("VERIFIED", ["ASSISTED_VERIFICATION_COMPLETED"]),
+        # A refusal also ends the longer wait the desk choice had opened.
+        ("REJECTED", ["VERIFICATION_FAILED", "DESK_WAIT_ENDED"]),
     ],
 )
 def test_CONS_02_FIX_MINOR_assisted_audit_matches_outcome(env, result, expected):
@@ -271,7 +272,7 @@ def test_CONS_02_FIX_MINOR_assisted_audit_matches_outcome(env, result, expected)
     response = env.receipt(claims_for(env, workflow, consent, result=result))
     assert response.status_code == 200, response.text
     rows = env.data.repository.audit_events[before:]
-    assert [row.event_type for row in rows] == [expected]
+    assert [row.event_type for row in rows] == expected
     assert str(rows[0].workflow_id) == workflow["workflow_id"]
     assert str(rows[0].consent_request_id) == consent["request_id"]
     assert rows[0].verification_request_id == verification_of(env, consent).id

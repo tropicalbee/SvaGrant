@@ -1,3 +1,7 @@
 # False positive: README prose about the credential type, not a secret.
 e19102bf26da7d593ceffa6f978801f3e8789f0d:services/synthetic-issuer/README.md:generic-api-key:7
 40d4567c06600d374cf1ca5fc97285a3e12951f0:services/synthetic-issuer/README.md:generic-api-key:7
+# False positive: made-up practice passwords in a test, used by no account.
+apps/web/src/api/session.test.ts:generic-api-key:24
+apps/web/src/api/session.test.ts:generic-api-key:29
+apps/web/src/api/session.test.ts:generic-api-key:34

@@ -1,5 +1,6 @@
 import type { JWK } from "jose";
 
+import { loadVerifierConfig } from "../../../packages/service-kit/src/settings.js";
 import type { TrustRegistry } from "../../../packages/verifier-core/src/index.js";
 
 export interface AttendantConfig {
@@ -8,6 +9,8 @@ export interface AttendantConfig {
   policyVersion: string;
   requiredClaims: string[];
   gatewayTokenSha256: string;
+  // The hospital desk's token for checking a pass; absent leaves the route unregistered.
+  checkTokenSha256?: string;
   serviceToken: string;
   gatewayReceiptUrl: string;
   receiptJwk: JWK;
@@ -60,4 +63,19 @@ export function parsePolicy(text: string): {
   )
     throw new Error("Invalid attendant policy");
   return { version, requiredClaims };
+}
+
+export async function loadConfig(
+  env: NodeJS.ProcessEnv,
+): Promise<AttendantConfig> {
+  const shared = await loadVerifierConfig(env, "attendant", parsePolicy);
+  const checkTokenSha256 = env.SVAGRANT_ATTENDANT_CHECK_TOKEN_SHA256?.trim();
+  if (checkTokenSha256 && !/^[0-9a-f]{64}$/.test(checkTokenSha256))
+    throw new Error("Invalid attendant check token");
+  return {
+    ...shared,
+    ...(checkTokenSha256 ? { checkTokenSha256 } : {}),
+    serviceId,
+    verifierId: env.SVAGRANT_ATTENDANT_VERIFIER_ID?.trim() || defaultVerifierId,
+  };
 }

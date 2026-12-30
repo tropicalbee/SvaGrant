@@ -33,6 +33,7 @@ ERRORS = {
     "PRIVATE_REFERENCE_INVALID": (403, "Reference rejected"),
     "SLOT_UNAVAILABLE": (409, "Slot unavailable"),
     "EXECUTION_UNKNOWN": (409, "Execution state unknown"),
+    "RATE_LIMITED": (429, "Too many requests"),
 }
 
 
@@ -93,3 +94,78 @@ async def error_handler(_request: Request, error: Exception) -> JSONResponse:
 def install_error_handler(app: FastAPI) -> None:
     for kind in (ApiError, RequestValidationError, HTTPException, Exception):
         app.add_exception_handler(kind, error_handler)
+
+
+# What a recorded call shows as its rule. Per route: a short name, the sections of the
+# operation's policy it rests on, and one sentence.
+ROUTE_RULES: dict[str, tuple[str, tuple[str, ...], str]] = {
+    "POST /api/v1/workflows": (
+        "create_workflow",
+        ("service_id", "operation"),
+        "The service and operation must have a reviewed policy.",
+    ),
+    "GET /api/v1/workflows/{workflow_id}": (
+        "get_workflow",
+        (),
+        "An agent reads only its own workflow: references and states.",
+    ),
+    "POST /api/v1/delegations/request": (
+        "request_delegation",
+        ("purpose", "delegation"),
+        "The backend sets the limit and expiry. A request is not an approval.",
+    ),
+    "POST /api/v1/citizen/delegations/{grant_id}/approve": (
+        "approve_delegation",
+        ("delegation",),
+        "Only the grant's subject approves, after a fresh sign-in.",
+    ),
+    "POST /api/v1/consents/request": (
+        "request_consent",
+        ("credential_requirements", "consent"),
+        "The claim list comes from the policy, never from the caller.",
+    ),
+    "POST /api/v1/wallet/consents/{request_id}/decision": (
+        "decide_consent",
+        ("credential_requirements",),
+        "The approved claims must equal the stored set, from the subject's wallet.",
+    ),
+    "POST /api/v1/citizen/consents/{request_id}/method": (
+        "choose_method",
+        ("alternatives",),
+        "Only the subject picks a method, and only one the policy lists.",
+    ),
+    "POST /api/v1/verifications/receipt": (
+        "verification_receipt",
+        ("verification",),
+        "Signature, service, workflow, challenge, subject and reuse are checked.",
+    ),
+    "POST /api/v1/citizen/operations/{operation_ref}/approve": (
+        "approve_operation",
+        ("delegation",),
+        "A fresh sign-in by the subject creates a single-use grant.",
+    ),
+    "POST /api/v1/operations/execute": (
+        "execute_operation",
+        ("delegation",),
+        "Delegation, consent, receipt, policy and approval are checked together.",
+    ),
+    "POST /api/v1/workflows/{workflow_id}/invitations": (
+        "create_invitation",
+        ("delegation",),
+        "An agent proposes; only the owner gets the link.",
+    ),
+}
+ERROR_RULES: dict[str, str] = {
+    "GRANT_REQUIRED": "Nothing happens without an active grant for exactly this step.",
+    "GRANT_CONSUMED": "The policy allows one execution, and it has been used.",
+    "CONSENT_REQUIRED": "A verified receipt under a live consent is needed first.",
+    "CONSENT_EXPIRED": "A consent that ran out approves nothing.",
+    "CLAIM_NOT_ALLOWED": "Only the claims the policy names may be shared.",
+    "POLICY_DENIED": "The active policy does not allow this.",
+    "POLICY_CHANGED": "The policy changed, so the earlier approval no longer counts.",
+    "SUBJECT_MISMATCH": "An approval binds to one person.",
+    "NOT_FOUND": "Another caller's object looks the same as an unknown one.",
+    "VALIDATION_ERROR": "Unknown fields and bad values are refused.",
+    "REAUTH_REQUIRED": "This step needs a sign-in from the last five minutes.",
+    "CONFLICT": "The request does not fit the current state, so nothing changed.",
+}

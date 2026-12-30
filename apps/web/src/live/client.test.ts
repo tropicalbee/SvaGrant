@@ -141,7 +141,7 @@ describe("live run", { timeout: 60000 }, () => {
       );
     expect(disclosed.sort()).toEqual(["date_of_birth", "full_name"]);
     const binding = JSON.parse(
-      Buffer.from(parts.at(-1)!.split(".")[1]!, "base64url").toString(),
+      Buffer.from(parts.at(-1)!.split(".")[1], "base64url").toString(),
     ) as Record<string, unknown>;
     expect(binding).toMatchObject({
       aud: "demo-hospital",
@@ -331,7 +331,7 @@ describe("live run", { timeout: 60000 }, () => {
     expect(backend.problems).toEqual([]);
     expect(backend.count(`POST ${run}/stop`)).toBe(1);
     for (const key of logout) expect(backend.count(key)).toBe(1);
-    await expect(stores[0]!.listCredentials("meera")).rejects.toThrow(
+    await expect(stores[0].listCredentials("meera")).rejects.toThrow(
       "Wallet locked",
     );
   });

@@ -531,3 +531,110 @@ test("VC-06: holder algorithm label must be ES256 even with a valid EC signature
     "INVALID_SIGNATURE",
   );
 });
+
+async function holderProof(claims: {
+  iat: number;
+  exp?: number;
+  nbf?: number;
+}): Promise<string> {
+  return bind(
+    await basePresentation(fixture),
+    fixture.holder.privateKey,
+    claims,
+  );
+}
+
+test.each([5, 60])(
+  "ISSUE-055 VC-12: holder proof dated %i s ahead accepted",
+  async (ahead) => {
+    await accepted(await holderProof({ iat: nowSeconds + ahead }));
+  },
+);
+
+test("ISSUE-055 VC-12: holder proof dated 61 s ahead rejected", async () => {
+  await rejected(
+    await holderProof({ iat: nowSeconds + 61 }),
+    "INVALID_SIGNATURE",
+  );
+});
+
+test("ISSUE-055 VC-12: holder proof 301 s old rejected", async () => {
+  await rejected(
+    await holderProof({ iat: nowSeconds - 301 }),
+    "INVALID_SIGNATURE",
+  );
+});
+
+test.each(["exp", "nbf"] as const)(
+  "ISSUE-055 VC-12: holder proof %s gets no clock allowance",
+  async (claim) => {
+    // exp is refused at now, nbf one second after it.
+    const time = claim === "exp" ? nowSeconds : nowSeconds + 1;
+    await rejected(
+      await holderProof({ iat: nowSeconds, [claim]: time }),
+      "INVALID_SIGNATURE",
+    );
+  },
+);
+
+async function withCredential(payload: Record<string, unknown>) {
+  const forged = await profilePresentation({ payload });
+  return {
+    presentation: forged.presentation,
+    config: expected(forged.fixture),
+  };
+}
+
+test("ISSUE-055 VC-05: credential issued 60 s ahead accepted", async () => {
+  const { presentation, config } = await withCredential({
+    iat: nowSeconds + 60,
+  });
+  expect((await verifyPresentation(presentation, config)).ok).toBe(true);
+});
+
+test("ISSUE-055 VC-05: credential issued 61 s ahead rejected", async () => {
+  const { presentation, config } = await withCredential({
+    iat: nowSeconds + 61,
+  });
+  await rejected(presentation, "INVALID_SIGNATURE", config);
+});
+
+test.each([0, 1])(
+  "ISSUE-055 VC-05: credential that expired %i s ago rejected",
+  async (ago) => {
+    const { presentation, config } = await withCredential({
+      exp: nowSeconds - ago,
+    });
+    await rejected(presentation, "CREDENTIAL_EXPIRED", config);
+  },
+);
+
+test("ISSUE-055 VC-05: credential expiring in 1 s accepted", async () => {
+  const { presentation, config } = await withCredential({
+    exp: nowSeconds + 1,
+  });
+  expect((await verifyPresentation(presentation, config)).ok).toBe(true);
+});
+
+test("ISSUE-055 VC-05: credential nbf gets no clock allowance", async () => {
+  const { presentation, config } = await withCredential({
+    nbf: nowSeconds + 1,
+  });
+  await rejected(presentation, "INVALID_SIGNATURE", config);
+});
+
+test.each([
+  ["audience", { audience: "urn:svagrant:other-verifier" }],
+  ["nonce", { nonce: "another-request-nonce" }],
+])(
+  "ISSUE-055 VC-05: just-expired credential with wrong %s stays expired",
+  async (_name, mismatch) => {
+    const { presentation, config } = await withCredential({
+      exp: nowSeconds - 1,
+    });
+    await rejected(presentation, "CREDENTIAL_EXPIRED", {
+      ...config,
+      ...mismatch,
+    });
+  },
+);

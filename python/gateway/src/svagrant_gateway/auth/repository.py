@@ -16,6 +16,11 @@ from svagrant_gateway.db.models import Agent, CitizenSession, UsedCitizenAsserti
 class Identity:
     ref: UUID
     is_active: bool
+    guest_expires_at: datetime | None = None
+    calendar_ref: UUID | None = None
+
+    def ended(self, now: datetime) -> bool:
+        return self.guest_expires_at is not None and self.guest_expires_at <= now
 
 
 @dataclass(frozen=True)
@@ -29,10 +34,22 @@ class SessionRecord:
     revoked_at: datetime | None
     user_active: bool
     reauthenticated_at: datetime | None = None
+    guest_expires_at: datetime | None = None
+
+
+def _identity(user: User) -> Identity:
+    return Identity(user.id, user.is_active, user.guest_expires_at, user.calendar_ref)
 
 
 class AuthRepository(Protocol):
     def user_by_wallet(self, account_ref: UUID) -> Identity | None: ...
+    def user(self, ref: UUID) -> Identity | None: ...
+    def ensure_guest(
+        self, account_ref: UUID, guest_expires_at: datetime
+    ) -> tuple[Identity, bool]:
+        """The account's user, made as a guest if there is none; True if made."""
+        ...
+
     def agent_by_principal(self, principal_ref: UUID) -> Identity | None: ...
     def issue_session(
         self, session: SessionRecord, jti_sha256: str, assertion_expires_at: datetime
@@ -49,7 +66,32 @@ class SqlAuthRepository:
     def user_by_wallet(self, account_ref: UUID) -> Identity | None:
         with Session(self.engine) as db:
             user = db.scalar(select(User).where(User.wallet_account_ref == account_ref))
-            return Identity(user.id, user.is_active) if user else None
+            return _identity(user) if user else None
+
+    def user(self, ref: UUID) -> Identity | None:
+        with Session(self.engine) as db:
+            user = db.get(User, ref)
+            return _identity(user) if user else None
+
+    def ensure_guest(
+        self, account_ref: UUID, guest_expires_at: datetime
+    ) -> tuple[Identity, bool]:
+        with Session(self.engine) as db, db.begin():
+            made = db.scalar(
+                insert(User)
+                .values(
+                    id=uuid4(),
+                    wallet_account_ref=account_ref,
+                    is_active=True,
+                    guest_expires_at=guest_expires_at,
+                    calendar_ref=uuid4(),
+                )
+                .on_conflict_do_nothing(index_elements=["wallet_account_ref"])
+                .returning(User.id)
+            )
+            user = db.scalar(select(User).where(User.wallet_account_ref == account_ref))
+            assert user is not None
+            return _identity(user), made is not None
 
     def agent_by_principal(self, principal_ref: UUID) -> Identity | None:
         with Session(self.engine) as db:
@@ -92,13 +134,13 @@ class SqlAuthRepository:
     def find_session(self, token_sha256: str) -> SessionRecord | None:
         with Session(self.engine) as db:
             row = db.execute(
-                select(CitizenSession, User.is_active)
+                select(CitizenSession, User.is_active, User.guest_expires_at)
                 .join(User, CitizenSession.user_id == User.id)
                 .where(CitizenSession.token_sha256 == token_sha256)
             ).one_or_none()
             if row is None:
                 return None
-            value, active = row
+            value, active, guest_expires_at = row
             return SessionRecord(
                 value.id,
                 value.user_id,
@@ -109,6 +151,7 @@ class SqlAuthRepository:
                 value.revoked_at,
                 active,
                 value.reauthenticated_at,
+                guest_expires_at,
             )
 
     def revoke_session(self, token_sha256: str, now: datetime) -> None:

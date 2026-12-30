@@ -202,7 +202,11 @@ export interface AuthorizationOptions {
 }
 
 export async function makeHarness(
-  options: { issuer?: Credential; subjectKey?: Buffer } = {},
+  options: {
+    issuer?: Credential;
+    subjectKey?: Buffer;
+    now?: () => Date;
+  } = {},
 ) {
   const memory = memoryRepository();
   const challenges = memoryChallenges();
@@ -211,9 +215,12 @@ export async function makeHarness(
   const receiptKey = await exportedKeyPair("dev-attendant-test");
   const token = `sgg_${randomBytes(32).toString("base64url")}`;
   const serviceToken = `sgs_${randomBytes(32).toString("base64url")}`;
+  const checkToken = `sgc_${randomBytes(32).toString("base64url")}`;
   const sent: { url: string; init: RequestInit }[] = [];
   const logs: string[] = [];
   let gatewayStatus = 201;
+  // Outcomes of the next gateway calls; afterwards gatewayStatus answers.
+  const gatewayQueue: (() => Promise<Response>)[] = [];
   const statusFetches: string[] = [];
   let statusResponse: () => Promise<Response> = async () =>
     options.issuer
@@ -228,6 +235,7 @@ export async function makeHarness(
     policyVersion,
     requiredClaims: [...requiredClaims],
     gatewayTokenSha256: sha256(token),
+    checkTokenSha256: sha256(checkToken),
     serviceToken,
     gatewayReceiptUrl:
       "http://gateway.svagrant.localhost/api/v1/verifications/receipt",
@@ -243,7 +251,7 @@ export async function makeHarness(
     config,
     repository,
     challenges,
-    now: () => now,
+    now: options.now ?? (() => now),
     fetchImpl: (url, init) => {
       const requested =
         typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
@@ -260,6 +268,8 @@ export async function makeHarness(
               : url.url,
         init: init ?? {},
       });
+      const queued = gatewayQueue.shift();
+      if (queued) return queued();
       return Promise.resolve(
         new Response("{}", {
           status: gatewayStatus,
@@ -390,6 +400,7 @@ export async function makeHarness(
     memory,
     token,
     serviceToken,
+    checkToken,
     bearer,
     gatewayKey,
     receiptKey,
@@ -403,6 +414,9 @@ export async function makeHarness(
     },
     setGatewayStatus(status: number) {
       gatewayStatus = status;
+    },
+    queueGateway(...outcomes: (() => Promise<Response>)[]) {
+      gatewayQueue.push(...outcomes);
     },
     challenge,
     submit,

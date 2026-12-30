@@ -21,6 +21,7 @@ class ConsentRecord:
     issued_at: datetime
     expires_at: datetime
     claims: tuple[str, ...]
+    desk_ticket: str | None = None
 
 
 @dataclass(frozen=True)

@@ -49,7 +49,7 @@ export const refuse = (status: number, code: string) =>
 
 async function credential(proof: string): Promise<string> {
   const header = JSON.parse(
-    Buffer.from(proof.split(".")[0]!, "base64url").toString(),
+    Buffer.from(proof.split(".")[0], "base64url").toString(),
   ) as { jwk: JsonWebKey };
   const { privateKey } = await ES256.generateKeyPair();
   const issuer = new SdJwtVcInstance({
@@ -88,6 +88,7 @@ export function fakeBackend() {
     workflow_id: ids.workflow,
     service_id: "demo-hospital",
     operation: "book_appointment",
+    operation_ref: ids.operation,
     purpose: "patient_registration",
     max_executions: 1,
     status: "PROPOSED",
@@ -347,12 +348,14 @@ export function fakeBackend() {
   }
 
   const fetchImpl: typeof fetch = async (target, init = {}) => {
-    const url = new URL(String(target));
+    const url = new URL(
+      String(target instanceof Request ? target.url : target),
+    );
     const call: Call = {
       key: `${init.method ?? "GET"} ${url.pathname}`,
       url: url.href,
       headers: { ...(init.headers as Record<string, string>) },
-      body: init.body ? JSON.parse(String(init.body)) : undefined,
+      body: init.body ? JSON.parse(String(init.body as string)) : undefined,
       credentials: init.credentials,
     };
     calls.push(call);

@@ -41,7 +41,7 @@ export function ProductPanel() {
           ref={panel}
           className="mt-6 overflow-hidden rounded-xl border bg-card lg:mt-8"
         >
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-2 text-sm lg:py-3">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-2 text-frame lg:py-3">
             <span>
               <span className="text-muted-foreground max-sm:hidden">
                 Workflows /{" "}
@@ -50,7 +50,7 @@ export function ProductPanel() {
             </span>
             <Badge
               variant={demo.phase === "done" ? "default" : "secondary"}
-              className="h-6 text-[13px] font-normal"
+              className="h-6 text-frame font-normal"
             >
               {demo.phase === "done" && <Check aria-hidden="true" />}
               {demo.step < 0 && demo.phase !== "failed"
@@ -58,7 +58,7 @@ export function ProductPanel() {
                 : status[demo.phase]}
             </Badge>
             {demo.mode !== "checking" && (
-              <Badge variant="outline" className="h-6 text-[13px] font-normal">
+              <Badge variant="outline" className="h-6 text-frame font-normal">
                 {demo.mode === "live" ? "Live" : "Scripted example"}
               </Badge>
             )}
@@ -79,7 +79,7 @@ export function ProductPanel() {
               <ConsentPanel key={demo.run} demo={demo} />
             </div>
             <div className="flex min-w-0 flex-col border-b lg:order-1 lg:border-r lg:border-b-0">
-              <h3 className="px-5 pt-5 text-base font-medium">
+              <h3 className="px-5 pt-5 text-body font-medium">
                 Agent activity
               </h3>
               <div className="px-5 pt-2 pb-4">
@@ -95,11 +95,11 @@ export function ProductPanel() {
               </p>
             </div>
             <div className="flex min-w-0 flex-col bg-page p-5 lg:order-2 lg:border-r">
-              <h3 className="text-base font-medium">Who talks to whom</h3>
+              <h3 className="text-body font-medium">Who talks to whom</h3>
               <div className="flex flex-1 items-center py-4">
                 <FlowMap link={demo.link} run={demo.run} />
               </div>
-              <p className="text-sm text-muted-foreground">
+              <p className="text-frame text-muted-foreground">
                 Her details and her reason go straight to the hospital, never to
                 the agent.
               </p>

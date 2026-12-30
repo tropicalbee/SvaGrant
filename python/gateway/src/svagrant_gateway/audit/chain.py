@@ -80,6 +80,16 @@ def canonical(row: AuditEvent) -> str:
     return canonical_values({name: getattr(row, name) for name in CANONICAL_FIELDS})
 
 
+def public_row(row: AuditEvent) -> dict[str, int | str | None]:
+    """One row as a client needs it to check the hash itself."""
+    values = {name: getattr(row, name) for name in CANONICAL_FIELDS}
+    shown: dict[str, int | str | None] = {
+        name: None if value is None else _field(value) for name, value in values.items()
+    }
+    shown["chain_seq"] = row.chain_seq
+    return shown | {"prev_sha256": row.prev_sha256, "row_sha256": row.row_sha256}
+
+
 def link_hash(prev_sha256: str, line: str) -> str:
     return hashlib.sha256((prev_sha256 + line).encode("utf-8")).hexdigest()
 

@@ -416,7 +416,7 @@ test("VC-01 (service side): a valid presentation is VERIFIED and a signed ADR-02
   expect(payload.assurance_level).toBe("credential_demo");
   expect(payload.jti).toMatch(uuid);
   expect(payload.service_subject_ref).toMatch(uuid);
-  expect(payload.exp! - payload.iat!).toBeLessThanOrEqual(300);
+  expect(payload.exp! - payload.iat!).toBe(900);
   expect(payload.iat).toBe(nowSeconds);
   const binding = (await h.memory.repository.findBinding(
     challenge.challenge_ref,
@@ -653,6 +653,58 @@ test("a gateway failure after verification is a 502 with a fixed body", async ()
   });
 });
 
+// ISSUE-057: a lost receipt is sent again
+
+const lost = () => Promise.reject(new TypeError("fetch failed"));
+const conflict = () =>
+  Promise.resolve(
+    new Response(JSON.stringify({ error: { code: "CONFLICT" } }), {
+      status: 409,
+    }),
+  );
+
+test("ISSUE-057 a receipt lost once still completes the verification", async () => {
+  const { h, challenge, presentation } = await verified();
+  h.queueGateway(lost);
+  const response = await h.submit({
+    challenge_ref: challenge.challenge_ref,
+    presentation,
+  });
+  expect(response.statusCode).toBe(200);
+  expect(response.json()).toEqual({ result: "VERIFIED" });
+  expect(h.sent).toHaveLength(2);
+  expect(sentReceipt(h, 1)).toBe(sentReceipt(h, 0));
+  expect(h.memory.receipts.size).toBe(1);
+});
+
+test("ISSUE-065 a lost answer followed by CONFLICT is not delivered", async () => {
+  const { h, challenge, presentation } = await verified();
+  h.queueGateway(lost, conflict);
+  const response = await h.submit({
+    challenge_ref: challenge.challenge_ref,
+    presentation,
+  });
+  expect(response.statusCode).toBe(502);
+  expect(response.json<{ error: { code: string } }>().error.code).toBe(
+    "RECEIPT_DELIVERY_FAILED",
+  );
+  expect(h.sent).toHaveLength(2);
+});
+
+test("ISSUE-057 VC-08: a failed delivery does not reopen the challenge", async () => {
+  const { h, challenge, presentation } = await verified();
+  h.queueGateway(lost, lost, lost);
+  const body = { challenge_ref: challenge.challenge_ref, presentation };
+  expect((await h.submit(body)).statusCode).toBe(502);
+  expect(h.sent).toHaveLength(3);
+  const again = await h.submit(body);
+  expect(again.statusCode).toBe(409);
+  expect(again.json<{ error: { code: string } }>().error.code).toBe(
+    "NONCE_REPLAY",
+  );
+  expect(h.sent).toHaveLength(3);
+});
+
 async function subjectRefOf(h: Harness, credential: Credential) {
   const challenge = await h.challenge();
   await h.submit({
@@ -719,7 +771,11 @@ test("AUTH-05 (service side): a valid authorization with a linked appointment is
   const { jwt, idempotencyKey } = await h.authorization(receipt);
   const response = await h.execute(jwt);
   expect(response.statusCode).toBe(200);
-  const body = response.json<{ status: string; service_result_ref: string }>();
+  const body = response.json<{
+    status: string;
+    service_result_ref: string;
+    pass_code: string;
+  }>();
   expect(body.status).toBe("SUCCEEDED");
   expect(body.service_result_ref).toMatch(uuid);
   expect(h.memory.passes.size).toBe(1);
@@ -740,6 +796,7 @@ test("AUTH-05 (service side): a valid authorization with a linked appointment is
   expect(status.json()).toEqual({
     status: "SUCCEEDED",
     service_result_ref: body.service_result_ref,
+    pass_code: body.pass_code,
   });
 });
 
@@ -1014,7 +1071,7 @@ test("a garbage authorization or body shape is refused with no pass", async () =
 
 // Status
 
-test("status is UNKNOWN for a key with no record and needs the bearer token", async () => {
+test("ISSUE-056 status is NOT_RECORDED for a key with no record and needs the bearer token", async () => {
   const h = await harness();
   const key = randomUUID();
   const unknown = await h.app.inject({
@@ -1023,7 +1080,7 @@ test("status is UNKNOWN for a key with no record and needs the bearer token", as
     headers: h.bearer,
   });
   expect(unknown.statusCode).toBe(200);
-  expect(unknown.json()).toEqual({ status: "UNKNOWN" });
+  expect(unknown.json()).toEqual({ status: "NOT_RECORDED" });
   const anonymous = await h.app.inject({
     method: "GET",
     url: `/operations/status?idempotency_key=${key}`,
@@ -1050,6 +1107,54 @@ test("unknown routes get the fixed not-found body", async () => {
   expect(response.json()).toEqual({
     error: { code: "NOT_FOUND", message: "Not found." },
   });
+});
+
+// Late bookings (ADR-047)
+
+test.each([
+  ["at", 60_000, 403, 0],
+  ["just before", 59_999, 200, 1],
+] as const)(
+  "ISSUE-056 AUTH-12: a pass that reaches storage %s the authorization's expiry answers accordingly",
+  async (_name, delay, status, passes) => {
+    let current = new Date(nowSeconds * 1000);
+    const h = await harness({ now: () => current });
+    const { receipt } = await linkedReceipt(h);
+    const { jwt } = await h.authorization(receipt);
+    const issuePass = h.memory.repository.issuePass.bind(h.memory.repository);
+    h.memory.repository.issuePass = (input) => {
+      current = new Date(nowSeconds * 1000 + delay);
+      return issuePass(input);
+    };
+    const response = await h.execute(jwt);
+    expect(response.statusCode).toBe(status);
+    if (status === 403)
+      expect(response.json()).toEqual({
+        error: {
+          code: "INVALID_AUTHORIZATION",
+          message: "Operation authorization refused.",
+        },
+      });
+    expect(h.memory.passes.size).toBe(passes);
+    expect(h.memory.operations.size).toBe(passes);
+  },
+);
+
+test("ISSUE-056 AUTH-05: a replay whose authorization expires before storage still returns the first pass", async () => {
+  let current = new Date(nowSeconds * 1000);
+  const h = await harness({ now: () => current });
+  const { receipt } = await linkedReceipt(h);
+  const { jwt } = await h.authorization(receipt);
+  const first = await h.execute(jwt);
+  const issuePass = h.memory.repository.issuePass.bind(h.memory.repository);
+  h.memory.repository.issuePass = (input) => {
+    current = new Date(nowSeconds * 1000 + 61_000);
+    return issuePass(input);
+  };
+  const replay = await h.execute(jwt);
+  expect(replay.statusCode).toBe(200);
+  expect(replay.json()).toEqual(first.json());
+  expect(h.memory.passes.size).toBe(1);
 });
 
 // PRIV-10
@@ -1249,4 +1354,134 @@ test("P3-INVITE PRIV-10 the link route rejects any extra patient field or non-UU
     expect(reply.json()).toEqual(invalidRequest);
   }
   expect(h.memory.links.size).toBe(0);
+});
+
+test("the pass code is 4 characters, the same on a repeat and in the status answer", async () => {
+  const h = await harness();
+  const first = await linkedReceipt(h);
+  const second = await linkedReceipt(h);
+  const { jwt, idempotencyKey } = await h.authorization(first.receipt);
+  const answer = (await h.execute(jwt)).json<{ pass_code: string }>();
+  expect(answer.pass_code).toMatch(/^[2-9A-HJKMNP-TV-Z]{4}$/);
+  expect((await h.execute(jwt)).json()).toEqual(answer);
+  const other = await h.authorization(second.receipt);
+  expect(
+    (await h.execute(other.jwt)).json<{ pass_code: string }>().pass_code,
+  ).not.toBe(answer.pass_code);
+  const status = await h.app.inject({
+    method: "GET",
+    url: `/operations/status?idempotency_key=${idempotencyKey}`,
+    headers: h.bearer,
+  });
+  expect(status.json()).toEqual(answer);
+});
+
+test("H3-LIMITS the public presentation route is limited by address, gateway routes are not", async () => {
+  const h = await harness();
+  const send = () =>
+    h.app.inject({
+      method: "POST",
+      url: "/verifications/presentations",
+      payload: { challenge_ref: randomUUID(), presentation: "x" },
+    });
+  for (let i = 0; i < 20; i++) expect((await send()).statusCode).toBe(409);
+  const refused = await send();
+  expect(refused.statusCode).toBe(429);
+  expect(refused.json()).toMatchObject({ error: { code: "RATE_LIMITED" } });
+  expect(refused.headers["retry-after"]).toBeDefined();
+  for (let i = 0; i < 30; i++)
+    expect((await h.execute("a.b.c")).statusCode).toBe(403);
+});
+
+// Checking a pass
+
+const passLifeMs = 14 * 86_400_000;
+
+async function issuedPass(h: Harness) {
+  const receipt = await h.seedReceipt();
+  await h.memory.repository.linkAppointment(receipt.workflowId, randomUUID());
+  const { jwt, idempotencyKey } = await h.authorization(receipt);
+  const response = await h.execute(jwt);
+  const { pass_code: passCode } = response.json<{ pass_code: string }>();
+  return { receipt, idempotencyKey, passCode };
+}
+const checkPass = (h: Harness, payload: object, token = h.checkToken) =>
+  h.app.inject({
+    method: "POST",
+    url: "/passes/check",
+    headers: token ? { authorization: `Bearer ${token}` } : {},
+    payload,
+  });
+
+test("H4-PASS a live pass is valid in either case; the answer and the log name nothing", async () => {
+  const h = await harness();
+  const { receipt, passCode } = await issuedPass(h);
+  h.logs.length = 0;
+  for (const code of [passCode, passCode.toLowerCase()]) {
+    const response = await checkPass(h, { pass_code: code });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ valid: true });
+    expect(response.headers["cache-control"]).toBe("no-store");
+  }
+  const log = h.logs.join("");
+  for (const secret of [
+    passCode,
+    receipt.workflowId,
+    receipt.serviceSubjectRef,
+    h.checkToken,
+  ]) {
+    expect(log).not.toContain(secret);
+    expect(log).not.toContain(secret.toLowerCase());
+  }
+});
+
+test("H4-PASS an unknown code and an ended pass get the same answer", async () => {
+  let current = new Date(nowSeconds * 1000);
+  const h = await harness({ now: () => current });
+  const { passCode } = await issuedPass(h);
+  const unknown = await checkPass(h, {
+    pass_code: passCode === "2222" ? "3333" : "2222",
+  });
+  current = new Date(current.getTime() + passLifeMs - 1000);
+  expect((await checkPass(h, { pass_code: passCode })).json()).toEqual({
+    valid: true,
+  });
+  current = new Date(current.getTime() + 1000);
+  const ended = await checkPass(h, { pass_code: passCode });
+  expect(unknown.json()).toEqual({ valid: false });
+  expect([ended.statusCode, ended.body]).toEqual([200, unknown.body]);
+});
+
+test("AUTH a pass check needs the check token, and that token opens nothing else", async () => {
+  const h = await harness();
+  const { passCode } = await issuedPass(h);
+  for (const token of ["", h.token, h.serviceToken, `sgc_${"A".repeat(43)}`]) {
+    const response = await checkPass(h, { pass_code: passCode }, token);
+    expect(response.statusCode).toBe(401);
+    expect(response.body).not.toContain("valid");
+  }
+  const headers = { authorization: `Bearer ${h.checkToken}` };
+  for (const [method, url] of [
+    ["POST", "/verifications/challenges"],
+    ["POST", "/operations/execute"],
+    ["POST", "/appointments/links"],
+    ["GET", `/operations/status?idempotency_key=${randomUUID()}`],
+  ] as const)
+    expect((await h.app.inject({ method, url, headers })).statusCode).toBe(401);
+  for (const payload of [{}, { pass_code: passCode, workflow_id: "x" }])
+    expect((await checkPass(h, payload)).statusCode).toBe(422);
+});
+
+test("H4-PASS the status of an issued pass carries its code again", async () => {
+  const h = await harness();
+  const { idempotencyKey, passCode } = await issuedPass(h);
+  const status = await h.app.inject({
+    method: "GET",
+    url: `/operations/status?idempotency_key=${idempotencyKey}`,
+    headers: h.bearer,
+  });
+  expect(status.json()).toMatchObject({
+    status: "SUCCEEDED",
+    pass_code: passCode,
+  });
 });

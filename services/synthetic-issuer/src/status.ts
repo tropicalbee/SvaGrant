@@ -188,6 +188,7 @@ export async function registerStatus(
   app.post<{ Params: { idx: string }; Body: { status: StatusName } }>(
     "/admin/credentials/:idx/status",
     {
+      config: { rateLimit: false },
       bodyLimit: 256,
       schema: {
         params: {

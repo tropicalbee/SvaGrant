@@ -1,9 +1,13 @@
+import { createHmac } from "node:crypto";
+
 import type { IssuerConfig } from "./config.js";
 
 export function createIssuerClient(config: IssuerConfig) {
   return {
     async offer(
+      accountId: string,
       profileId: string,
+      expired = false,
     ): Promise<{ pre_authorized_code: string; expires_in: number }> {
       try {
         const response = await (config.fetch ?? fetch)(
@@ -15,7 +19,14 @@ export function createIssuerClient(config: IssuerConfig) {
               authorization: `Bearer ${config.offerSecret}`,
               "content-type": "application/json",
             },
-            body: JSON.stringify({ profile_id: profileId }),
+            body: JSON.stringify({
+              profile_id: profileId,
+              // Lets the issuer count by account without learning which one.
+              holder_ref: createHmac("sha256", config.offerSecret)
+                .update(`offer-holder:${accountId}`)
+                .digest("hex"),
+              ...(expired ? { expired } : {}),
+            }),
             signal: AbortSignal.timeout(10000),
           },
         );

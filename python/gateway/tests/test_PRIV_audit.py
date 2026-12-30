@@ -324,7 +324,9 @@ def test_PRIV_07_owner_activity_is_ordered_paginated_and_private(env, caplog):
             "service_id",
             "claim_categories",
             "result",
+            "demonstration",
         }
+        assert item["demonstration"] is False
         assert item["workflow_id"] == workflow["workflow_id"]
         if item["event_type"].startswith(("CONSENT_", "VERIFICATION_")):
             assert item["claim_categories"] == ["date_of_birth", "full_name"]

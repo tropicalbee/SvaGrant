@@ -27,6 +27,7 @@ from svagrant_gateway.db.models import (
     ConsentRequest,
     ConsentRequestClaim,
     Service,
+    Workflow,
 )
 from svagrant_gateway.delegation.repository import SqlTransaction
 from svagrant_gateway.registry.errors import install_error_handler
@@ -47,7 +48,13 @@ class SqlBackend:
             poolclass=StaticPool,
             connect_args={"check_same_thread": False},
         )
-        for model in (AuditEvent, Service, ConsentRequest, ConsentRequestClaim):
+        for model in (
+            AuditEvent,
+            Service,
+            ConsentRequest,
+            ConsentRequestClaim,
+            Workflow,
+        ):
             model.__table__.create(self.engine)
         self.captured: list[str] = []
 

@@ -52,7 +52,7 @@ export function RequestPanel({
     >
       <div className="p-5 pb-3">
         {heading}
-        <p className="mt-3 text-lg">
+        <p className="mt-3 text-head">
           {REQUEST.verifier} asks for your {detailNames(REQUEST.fields)}
         </p>
         <p className="mt-2">{REQUEST.why}</p>

@@ -5,14 +5,14 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import RLock
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from auth_support import AuthFixture
 
-from svagrant_gateway.audit import EventType, References
+from svagrant_gateway.audit import EventType, References, chain
 from svagrant_gateway.audit.activity import CATEGORY_EVENTS, Activity, utc
 from svagrant_gateway.audit.events import event
 from svagrant_gateway.auth.config import AgentRecord
@@ -33,6 +33,14 @@ from svagrant_gateway.registry import load_registry
 ROOT = Path(__file__).resolve().parents[3]
 
 
+def newest(rows: list, position, after, limit: int) -> list:
+    """The SQL keyset order: time then id, descending, up to limit + 1 rows."""
+    ordered = sorted(rows, key=position, reverse=True)
+    if after is not None:
+        ordered = [row for row in ordered if position(row) < after]
+    return ordered[: limit + 1]
+
+
 class MemoryTransaction:
     def __init__(self, store: "MemoryDelegationRepository") -> None:
         self.store = store
@@ -44,6 +52,13 @@ class MemoryTransaction:
         self.store.audit_events.append(
             event(event_type, **refs.database_refs(service_ref))
         )
+
+    def audit_rows(self, workflow_id: UUID) -> list[dict]:
+        return [
+            chain.public_row(row)
+            for row in self.store.audit_events
+            if row.workflow_id == workflow_id
+        ]
 
     def activity(
         self, subject_ref: UUID, *, since: datetime, after, limit: int
@@ -71,6 +86,7 @@ class MemoryTransaction:
                 )
                 else ()
             )
+            workflow = self.store.workflows.get(row.workflow_id)
             result.append(
                 Activity(
                     row.id,
@@ -79,12 +95,54 @@ class MemoryTransaction:
                     row.workflow_id,
                     self.store.audit_service_ids.get(row.service_ref),
                     claims,
+                    workflow is not None
+                    and workflow.demonstration
+                    and workflow.owner_ref == subject_ref,
                 )
             )
         return result[: limit + 1]
 
     def user_exists(self, ref: UUID) -> bool:
         return ref in self.store.users
+
+    def user_is_guest(self, ref: UUID) -> bool:
+        return ref in self.store.guest_ends
+
+    def user_ended(self, ref: UUID, now: datetime) -> bool:
+        end = self.store.guest_ends.get(ref)
+        return end is not None and end <= now
+
+    def verified_end(self, operation_ref: UUID) -> datetime | None:
+        consents = getattr(self.store, "consents", {})
+        ends = [
+            min(
+                datetime.fromtimestamp(row.receipt.exp, UTC),
+                consents[row.receipt.consent_request_id].expires_at,
+            )
+            for row in getattr(self.store, "receipt_rows", {}).values()
+            if row.receipt.result == "VERIFIED"
+            and consents[row.receipt.consent_request_id].operation_ref == operation_ref
+        ]
+        return max(ends, default=None)
+
+    def approved_check(
+        self, operation_ref: UUID
+    ) -> tuple[datetime, str, datetime, str] | None:
+        checks = [
+            (consent, verification)
+            for verification in getattr(self.store, "verifications", {}).values()
+            for consent in [self.store.consents[verification.consent_request_id]]
+            if consent.operation_ref == operation_ref and consent.state == "APPROVED"
+        ]
+        if not checks:
+            return None
+        consent, verification = max(checks, key=lambda pair: pair[0].issued_at)
+        return (
+            consent.expires_at,
+            verification.state,
+            verification.expires_at,
+            verification.verification_method,
+        )
 
     def workflow(
         self, workflow_id: UUID, *, lock: bool = False
@@ -94,11 +152,64 @@ class MemoryTransaction:
         return self.store.workflows.get(workflow_id)
 
     def operations(self, workflow_id: UUID) -> list[OperationRecord]:
-        return [
-            item
+        return self.operations_for([workflow_id])
+
+    def operations_for(self, workflow_ids: list[UUID]) -> list[OperationRecord]:
+        return sorted(
+            (
+                item
+                for item in self.store.operations.values()
+                if item.workflow_id in workflow_ids
+            ),
+            key=lambda item: item.state == "CANCELLED",
+        )
+
+    def citizen_workflows(
+        self, subject_ref: UUID, *, after, limit: int
+    ) -> list[WorkflowRecord]:
+        takes_part = {
+            item.workflow_id
             for item in self.store.operations.values()
-            if item.workflow_id == workflow_id
+            if item.subject_ref == subject_ref
+        }
+        own = [
+            item
+            for item in self.store.workflows.values()
+            if (item.owner_ref == subject_ref or item.id in takes_part)
+            and not item.demonstration
         ]
+        return newest(own, lambda item: (item.created_at, item.id), after, limit)
+
+    def citizen_grants(
+        self, subject_ref: UUID, *, after, limit: int
+    ) -> list[GrantRecord]:
+        own = [
+            item
+            for item in self.store.grants.values()
+            if item.subject_ref == subject_ref
+        ]
+        return newest(own, lambda item: (item.issued_at, item.id), after, limit)
+
+    def citizen_invitations(
+        self, subject_ref: UUID, *, after, limit: int
+    ) -> list[InvitationRecord]:
+        own = [
+            item
+            for item in self.store.invitations.values()
+            if subject_ref in (item.inviter_ref, item.subject_ref)
+        ]
+        return newest(own, lambda item: (item.issued_at, item.id), after, limit)
+
+    def desk_tickets(self, operation_refs: list[UUID]) -> dict[UUID, str | None]:
+        consents = sorted(
+            getattr(self.store, "consents", {}).values(),
+            key=lambda item: (item.issued_at, item.id),
+        )
+        return {
+            item.operation_ref: item.desk_ticket
+            for item in consents
+            if item.operation_ref in operation_refs
+        }
 
     def participant_refs(self, workflow_id: UUID) -> frozenset[UUID]:
         return frozenset(item.subject_ref for item in self.operations(workflow_id))
@@ -134,8 +245,19 @@ class MemoryTransaction:
             item.operation_ref == operation_ref
             and item.state == "SUCCEEDED"
             and item.service_result_ref is not None
+            and item.cancelled_at is None
             for item in getattr(self.store, "execution_rows", {}).values()
         )
+
+    def visit_cancelled(self, workflow_id: UUID) -> bool:
+        return any(
+            item.cancelled_at is not None
+            and self.store.operations[item.operation_ref].workflow_id == workflow_id
+            for item in getattr(self.store, "execution_rows", {}).values()
+        )
+
+    def lock_invitations(self, workflow_id: UUID) -> list[InvitationRecord]:
+        return self.invitations_for(workflow_id)
 
     def invitation(
         self, invitation_id: UUID, *, lock: bool = False
@@ -195,6 +317,7 @@ class MemoryTransaction:
 class MemoryDelegationRepository:
     def __init__(self) -> None:
         self.users: set[UUID] = set()
+        self.guest_ends: dict[UUID, datetime] = {}
         self.workflows: dict[UUID, WorkflowRecord] = {}
         self.operations: dict[UUID, OperationRecord] = {}
         self.grants: dict[UUID, GrantRecord] = {}

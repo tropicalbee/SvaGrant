@@ -8,10 +8,12 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     UniqueConstraint,
     Uuid,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -120,6 +122,9 @@ class User(Identified, Created, Base):
     __tablename__ = "users"
     wallet_account_ref: Mapped[UUID | None] = mapped_column(Uuid(), unique=True)
     is_active: Mapped[bool] = mapped_column(Boolean(), default=True)
+    # Set only for a practice copy; a real account has neither.
+    guest_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    calendar_ref: Mapped[UUID | None] = mapped_column(Uuid())
 
 
 class Agent(Identified, Created, Base):
@@ -191,6 +196,9 @@ class Workflow(Identified, Created, Base):
     agent_ref: Mapped[UUID] = mapped_column(ForeignKey("agents.id"))
     state: Mapped[str] = mapped_column(String(32), default="DRAFT")
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    demonstration: Mapped[bool] = mapped_column(
+        Boolean(), default=False, server_default="false"
+    )
 
 
 class Participant(Identified, Created, Base):
@@ -209,8 +217,14 @@ class WorkflowOperation(Identified, Created, Base):
     __tablename__ = "workflow_operations"
     __table_args__ = (
         state_check(__tablename__, BRANCH_STATES),
-        UniqueConstraint(
-            "workflow_id", "operation", name="uq_workflow_operations_workflow_operation"
+        # One live branch per operation; a cancelled one no longer counts.
+        Index(
+            "uq_workflow_operations_workflow_operation",
+            "workflow_id",
+            "operation",
+            unique=True,
+            postgresql_where=text("state <> 'CANCELLED'"),
+            sqlite_where=text("state <> 'CANCELLED'"),
         ),
     )
     workflow_id: Mapped[UUID] = mapped_column(ForeignKey("workflows.id"))
@@ -281,6 +295,7 @@ class ConsentRequest(Identified, Base):
         DateTime(timezone=True), default=utc_now
     )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    desk_ticket: Mapped[str | None] = mapped_column(String(4))
 
 
 class ConsentRequestClaim(Identified, Base):
@@ -393,6 +408,8 @@ class OperationExecution(Identified, Created, Base):
     state: Mapped[str] = mapped_column(String(32), default="NOT_STARTED")
     attempt_count: Mapped[int] = mapped_column(Integer(), default=0)
     service_result_ref: Mapped[UUID | None] = mapped_column(Uuid())
+    pass_code: Mapped[str | None] = mapped_column(String(4))
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now
     )
@@ -424,6 +441,33 @@ class Invitation(Identified, Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class CallRecordRow(Identified, Base):
+    __tablename__ = "call_records"
+    __table_args__ = (Index("ix_call_records_workflow_id", "workflow_id"),)
+    workflow_id: Mapped[UUID] = mapped_column(ForeignKey("workflows.id"))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    source: Mapped[str] = mapped_column(String(16))
+    name: Mapped[str] = mapped_column(String(64))
+    route: Mapped[str] = mapped_column(String(128))
+    status: Mapped[int] = mapped_column(Integer())
+    code: Mapped[str | None] = mapped_column(String(64))
+    rule: Mapped[str | None] = mapped_column(String(255))
+    policy_lines: Mapped[str] = mapped_column(String(64))
+    subject_ref: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+
+
+class CallRecordField(Identified, Base):
+    """One allow-listed value of a recorded call (trace/fields.py)."""
+
+    __tablename__ = "call_record_fields"
+    __table_args__ = (Index("ix_call_record_fields_call_id", "call_id"),)
+    call_id: Mapped[UUID] = mapped_column(ForeignKey("call_records.id"))
+    position: Mapped[int] = mapped_column(Integer())
+    side: Mapped[str] = mapped_column(String(8))
+    path: Mapped[str] = mapped_column(String(128))
+    value: Mapped[str | None] = mapped_column(String(128))
 
 
 class AuditEvent(Identified, Base):

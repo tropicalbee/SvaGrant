@@ -1,8 +1,10 @@
 """Synthetic references and an HTTP boundary fake, never mocked permission code."""
 
 import json
+import sys
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -10,6 +12,10 @@ import httpx
 import pytest
 
 from svagrant_agent.tools import Gateway
+
+# test_AGENT_pass drives the real gateway with the gateway's own test adapters.
+for folder in ("src", "tests"):
+    sys.path.append(str(Path(__file__).resolve().parents[2] / "gateway" / folder))
 
 WORKFLOW = "cb891214-e44b-4627-88e6-cfe19339ec7b"
 SUBJECT = "41fc7118-5e75-43f1-8fa0-3aee47122ab4"

@@ -2,8 +2,8 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "noEmit": false,
-    "rootDir": "src",
-    "outDir": "dist"
+    "rootDir": "../..",
+    "outDir": "../../.scratch/build/synthetic-issuer"
   },
   "include": ["src/**/*.ts"],
   "exclude": ["src/**/*.test.ts"]
