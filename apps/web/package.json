@@ -9,26 +9,26 @@
     "build:static": "tsc -b && vite build --mode static --outDir dist/static"
   },
   "dependencies": {
-    "@fontsource-variable/geist": "^5.3.0",
+    "@fontsource-variable/geist": "^5.3.1",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
-    "geist": "1.9.2",
-    "lucide-react": "^1.87.0",
-    "motion": "15.0.1",
-    "radix-ui": "^1.8.1",
+    "geist": "1.10.0",
+    "lucide-react": "^1.96.0",
+    "motion": "15.0.3",
+    "radix-ui": "^1.9.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "shadcn": "^4.24.1",
-    "tw-animate-css": "^1.4.0"
+    "tw-animate-css": "^1.5.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.5",
-    "@types/node": "25.9.12",
-    "@types/react": "19.3.3",
+    "@types/node": "25.9.13",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "6.3.1",
+    "@vitejs/plugin-react": "6.4.0",
     "tailwindcss": "4.3.5",
     "typescript": "6.0.3",
-    "vite": "8.4.1"
+    "vite": "8.4.6"
   }
 }
