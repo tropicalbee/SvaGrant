@@ -31,6 +31,7 @@
     "test:story:decline": "npm run scripts:build && node .scratch/dev/build/scripts/story/family.mjs --decline",
     "eval:real": "npm run scripts:build && node .scratch/dev/build/scripts/story/measure.mjs",
     "eval:llm": "npm run scripts:build && node .scratch/dev/build/scripts/story/llm.mjs",
+    "eval:claude": "npm run scripts:build && node .scratch/dev/build/scripts/story/claude.mjs",
     "test:crash": "npm run scripts:build && node .scratch/dev/build/scripts/story/crash.mjs",
     "test:agent-leak": "npm run scripts:build && node .scratch/dev/build/scripts/story/agent-leak.mjs",
     "python:lint": "node scripts/python.mjs -m ruff check python/gateway && node scripts/python.mjs -m ruff check python/agent && node scripts/python.mjs -m ruff format --check python/agent && node scripts/python.mjs -m ruff check python/mcp && node scripts/python.mjs -m ruff format --check python/mcp && node scripts/python.mjs -m ruff check evaluation/heldout evaluation/baseline evaluation/report examples/mcp-client && node scripts/python.mjs -m ruff format --check evaluation/heldout evaluation/baseline evaluation/report examples/mcp-client",
