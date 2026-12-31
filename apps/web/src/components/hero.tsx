@@ -38,6 +38,7 @@ export function Hero() {
               alt="Meera, an older woman in glasses and a sari, reading her phone at a table."
               width={1000}
               height={1218}
+              fetchPriority="high"
               className="size-full"
             />
             {/* Hides where the table is cut at the drawing's left edge. Its

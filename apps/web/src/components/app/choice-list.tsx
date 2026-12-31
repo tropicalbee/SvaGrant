@@ -11,7 +11,7 @@ export function ChoiceList({ children }: { children: React.ReactNode }) {
 }
 
 const row =
-  "grid min-h-21 w-full cursor-pointer items-center gap-4 p-4 text-left hover:bg-muted focus-visible:-outline-offset-2 min-[760px]:gap-5 min-[760px]:px-6";
+  "grid min-h-21 w-full cursor-pointer items-center gap-4 p-4 text-left hover:bg-muted focus-visible:-outline-offset-2 min-[760px]:min-h-16 min-[760px]:gap-5 min-[760px]:px-6 min-[760px]:py-3";
 
 // A choice carries its short answer already.
 export function ChoiceRow({
@@ -30,17 +30,19 @@ export function ChoiceRow({
   const classes = cn(
     row,
     Icon
-      ? "grid-cols-[26px_minmax(0,1fr)_22px]"
-      : "grid-cols-[minmax(0,1fr)_22px]",
+      ? "grid-cols-[22px_minmax(0,1fr)_18px]"
+      : "grid-cols-[minmax(0,1fr)_18px]",
   );
   const content = (
     <>
-      {Icon && <Icon size={26} aria-hidden="true" />}
+      {Icon && <Icon size={22} aria-hidden="true" />}
       <span className="min-w-0">
         <span className="block text-head font-medium">{name}</span>
-        <span className="block text-muted-foreground">{answer}</span>
+        <span className="block text-pretty text-muted-foreground">
+          {answer}
+        </span>
       </span>
-      <ChevronRight size={22} aria-hidden="true" />
+      <ChevronRight size={18} aria-hidden="true" />
     </>
   );
   return (

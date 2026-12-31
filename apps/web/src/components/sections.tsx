@@ -105,7 +105,7 @@ export function Limits() {
               alt="A hospital clerk working at a computer behind the registration desk."
               width={1200}
               height={781}
-              loading="lazy"
+              fetchPriority="low"
               className="block h-auto w-full md:h-[240px] md:w-auto"
             />
           </div>
@@ -167,7 +167,7 @@ export function Developers() {
             alt="The AI agent, a robot drawn in dashed lines with its eyes closed, holding a sealed envelope."
             width={900}
             height={1327}
-            loading="lazy"
+            fetchPriority="low"
             className="block h-[220px] w-auto shrink-0 lg:h-[260px]"
           />
           <p className="pb-6 text-body">

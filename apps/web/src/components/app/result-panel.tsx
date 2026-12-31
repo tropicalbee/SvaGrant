@@ -49,7 +49,10 @@ export function ResultPanel({
     <div className={column}>
       <Panel className="px-4 py-6 min-[760px]:px-6 min-[760px]:py-8">
         {Icon ? <Icon aria-hidden="true" className="size-7" /> : <Ring />}
-        <h1 tabIndex={-1} className="mt-3 text-title font-medium text-balance">
+        <h1
+          tabIndex={-1}
+          className="mt-3 text-title font-semibold text-balance"
+        >
           {title}
         </h1>
         <div role={status ? "status" : undefined}>

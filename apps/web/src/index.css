@@ -19,28 +19,31 @@
 :root {
   color-scheme: light;
   /* page, box, quiet area */
-  --background: #fafafa;
-  --card: #ffffff;
-  --muted: #f4f4f4;
+  --background: #f2f2f2;
+  --card: #fafafa;
+  --muted: #ebebeb;
   /* text, second text */
-  --foreground: #171717;
+  --foreground: #1f1f1f;
   --muted-foreground: #4d4d4d;
   /* line, border of a button or field */
-  --border: #eaeaea;
-  --input: #8a8a8a;
+  --border: #dedede;
+  --input: #7d7d7d;
   /* main button */
-  --primary: #171717;
+  --primary: #262626;
   --primary-foreground: #fafafa;
   /* behind a drawn face; a private detail on the landing page */
-  --photo: #ffffff;
-  --tag: #171717;
-  --tag-foreground: #fafafa;
+  --photo: #fafafa;
+  --tag: #dcdcdc;
+  --tag-foreground: #1f1f1f;
   /* a refused call */
   --destructive: #b91c1c;
   /* not colours on screen: what an SVG mask keeps and cuts */
   --mask-show: #ffffff;
   --mask-hide: #000000;
 
+  --frame-size: 14px;
+  --body-size: 16px;
+  --head-size: 18px;
   --title-size: 24px;
   --hero-size: 32px;
   --section-size: 26px;
@@ -69,15 +72,20 @@
     --hero-size: 36px;
   }
 }
+/* Laptop sizes follow what well-known software sites use (docs/DESIGN.md). A
+   phone keeps 16 px: below that, iPhones zoom into a field. */
 @media (width >= 760px) {
   :root {
-    --title-size: 28px;
+    --frame-size: 13px;
+    --body-size: 14px;
+    --head-size: 15px;
+    --title-size: 20px;
   }
 }
 @media (width >= 64rem) {
   :root {
-    --hero-size: 48px;
-    --section-size: 32px;
+    --hero-size: 44px;
+    --section-size: 28px;
   }
 }
 
@@ -87,11 +95,11 @@
   --font-mono: "Geist Mono", ui-monospace, monospace;
 
   /* Also listed in src/lib/utils.ts, so cn() knows they are sizes. */
-  --text-frame: 14px;
+  --text-frame: var(--frame-size);
   --text-frame--line-height: 1.5;
-  --text-body: 16px;
+  --text-body: var(--body-size);
   --text-body--line-height: 1.5;
-  --text-head: 18px;
+  --text-head: var(--head-size);
   --text-head--line-height: 1.4;
   --text-title: var(--title-size);
   --text-title--line-height: 1.25;
@@ -156,7 +164,7 @@
     @apply border-border outline-ring;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-body text-foreground;
     -webkit-font-smoothing: antialiased;
   }
   html {
@@ -212,6 +220,11 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* Edge draws its own eye next to ours. */
+input::-ms-reveal {
+  display: none;
 }
 
 /* The browser's own cross is a colour outside the rules. */

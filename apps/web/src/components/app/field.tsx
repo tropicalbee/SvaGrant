@@ -65,7 +65,7 @@ export function Select({
     <span className="relative block">
       <select
         className={cn(
-          "h-12 w-full min-w-0 cursor-pointer appearance-none rounded-md border border-input bg-card pr-10 pl-3 text-body aria-invalid:border-2 aria-invalid:border-foreground",
+          "h-12 w-full min-w-0 min-[760px]:h-10 cursor-pointer appearance-none rounded-md border border-input bg-card pr-10 pl-3 text-body aria-invalid:border-2 aria-invalid:border-foreground",
           className,
         )}
         {...props}
