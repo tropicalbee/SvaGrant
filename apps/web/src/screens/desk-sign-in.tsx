@@ -7,6 +7,7 @@ import { session } from "@/api/browser";
 import { ChoiceList, ChoiceRow } from "@/components/app/choice-list";
 import { Actions } from "@/components/app/actions";
 import { Field } from "@/components/app/field";
+import { PasswordInput } from "@/components/app/password-field";
 import { Page, Panel, PanelBody } from "@/components/app/page";
 import { Input } from "@/components/ui/input";
 import type { createDesk, DeskState } from "@/desk/session";
@@ -150,10 +151,8 @@ export function SignIn({
               error={empty ? passwordProblem("EMPTY") : undefined}
             >
               {(control) => (
-                <Input
+                <PasswordInput
                   {...control}
-                  type="password"
-                  autoComplete="current-password"
                   maxLength={256}
                   value={password}
                   onChange={(e) => {
