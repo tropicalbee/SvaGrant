@@ -1,7 +1,7 @@
 import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig, type ProxyOptions } from "vite";
+import { defineConfig, type Plugin, type ProxyOptions } from "vite";
 
 // Local use only: the page reaches the services through its own address, on the
 // addresses scripts/dev/setup.mts uses. The design gives the wallet an origin of
@@ -94,8 +94,28 @@ const proxies = Object.fromEntries([
   proxy("", 3001, "issuer", ["/token", "/credentials"]),
 ]);
 
+// `--mode static` builds the scripted demo: files only, served from any path,
+// with a stand-in for the wallet's keys.
+const scriptedDemo: Plugin = {
+  name: "svagrant-scripted-demo",
+  config: (_, { mode }) =>
+    mode === "static"
+      ? {
+          base: "./",
+          resolve: {
+            alias: {
+              "@svagrant/wallet-core": path.resolve(
+                import.meta.dirname,
+                "./src/scripted/wallet-core.ts",
+              ),
+            },
+          },
+        }
+      : undefined,
+};
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), scriptedDemo],
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "./src"),

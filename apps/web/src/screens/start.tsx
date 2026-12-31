@@ -5,6 +5,7 @@ import { Actions } from "@/components/app/actions";
 import { LoadingPage } from "@/components/app/loading";
 import { Facts, Page, Panel, PanelBody } from "@/components/app/page";
 import { codeOf } from "@/live/http";
+import { scripted } from "@/scripted/on";
 
 import { Busy, Failed, Note } from "./parts";
 import { go, useAnswer, useTitle } from "./use";
@@ -89,8 +90,9 @@ export default function Start() {
             }}
           />
           <Note>
-            Everyone here is made up. Don’t type your own details. Your copy is
-            cleared within a day.
+            {scripted
+              ? "Everyone here is made up, and the answers come from this page, not from real services. Don’t type your own details. Close the tab and your copy is gone."
+              : "Everyone here is made up. Don’t type your own details. Your copy is cleared within a day."}
           </Note>
         </PanelBody>
       </Panel>

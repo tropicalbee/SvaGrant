@@ -4,7 +4,8 @@ import { MotionConfig } from "motion/react";
 import { Frame, type Screen } from "@/components/app/frame";
 import meera from "@/assets/meera-face.webp";
 import { usePerson, useStaff } from "@/api/person";
-import { column } from "@/components/app/page";
+import { Actions } from "@/components/app/actions";
+import { column, Page, Panel, PanelBody } from "@/components/app/page";
 import { Footer, Header } from "@/components/chrome";
 import { Faq } from "@/components/faq";
 import { Features } from "@/components/features";
@@ -13,6 +14,8 @@ import { How } from "@/components/how";
 import { Developers, Limits } from "@/components/sections";
 import { Why } from "@/components/why";
 import { useRoute, type Route } from "@/route";
+import { scripted } from "@/scripted/on";
+import { useTitle } from "@/screens/use";
 
 function NotLoaded() {
   return (
@@ -59,6 +62,41 @@ const current: Partial<Record<Route["page"], Screen>> = {
   developer: "developer",
 };
 
+// What the scripted demo has no answers for.
+function needsServers(route: Route) {
+  if (route.page === "visits")
+    return ["add", "ticket", "stop-link"].includes(route.part ?? "");
+  if (route.page === "wallet") return route.part === "switch";
+  return ["join", "desk", "developer", "stopped"].includes(route.page);
+}
+
+function NeedsServers() {
+  const title = "This part needs the real services";
+  useTitle(title);
+  return (
+    <Page
+      title={title}
+      lead="This page is a scripted demo. It has no servers behind it."
+    >
+      <Panel>
+        <PanelBody className="flex flex-col gap-4">
+          <p>
+            On your own computer you can run the whole app, with the hospital
+            desk, Tara’s pass and the developer view.
+          </p>
+          <Actions
+            no={{ label: "Go back", href: "#/visits" }}
+            yes={{
+              label: "Read the setup guide",
+              href: "https://github.com/tropicalbee/SvaGrant/blob/main/SETUP.md",
+            }}
+          />
+        </PanelBody>
+      </Panel>
+    </Page>
+  );
+}
+
 function Landing() {
   return (
     <div id="top" className="min-h-dvh bg-page">
@@ -81,6 +119,7 @@ export function App() {
   const route = useRoute();
   const person = usePerson();
   const staff = useStaff();
+  const unavailable = scripted && needsServers(route);
   return (
     <MotionConfig reducedMotion="user">
       {route.page === "home" ? (
@@ -120,14 +159,20 @@ export function App() {
               </p>
             }
           >
-            {route.page === "start" && <Start />}
-            {route.page === "visits" && <Visits route={route} />}
-            {route.page === "join" && <Join />}
-            {route.page === "stopped" && <Stopped kind={route.id} />}
-            {route.page === "wallet" && <Wallet route={route} />}
-            {route.page === "desk" && <Desk route={route} />}
-            {route.page === "developer" && <Developer id={route.id} />}
-            {route.page === "missing" && <Missing />}
+            {unavailable ? (
+              <NeedsServers />
+            ) : (
+              <>
+                {route.page === "start" && <Start />}
+                {route.page === "visits" && <Visits route={route} />}
+                {route.page === "join" && <Join />}
+                {route.page === "stopped" && <Stopped kind={route.id} />}
+                {route.page === "wallet" && <Wallet route={route} />}
+                {route.page === "desk" && <Desk route={route} />}
+                {route.page === "developer" && <Developer id={route.id} />}
+                {route.page === "missing" && <Missing />}
+              </>
+            )}
           </Suspense>
         </Frame>
       )}
