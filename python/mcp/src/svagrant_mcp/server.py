@@ -67,6 +67,14 @@ TOOL_ANNOTATIONS = {
         read_only_hint=False, destructive_hint=False, idempotent_hint=True
     ),
 }
+INSTRUCTIONS = (
+    "The person decides in their own wallet, never in this chat. The top-level state "
+    "of a workflow shows the answers: ACTIVE means that the owner gave the permission "
+    "you asked for, and READY_FOR_EXECUTION that the person concerned said yes to the "
+    "operation itself. SvaGrant sets neither without them. ACTIVE says nothing about "
+    "an invited second person, and nothing when it is the state inside an operation. "
+    "Names, dates of birth, ID numbers and the reason for a visit are never returned."
+)
 
 
 def build_server(gateway: Gateway) -> Server[None]:
@@ -109,6 +117,7 @@ def build_server(gateway: Gateway) -> Server[None]:
     return Server(
         "svagrant",
         version="0.0.0",
+        instructions=INSTRUCTIONS,
         on_list_tools=list_tools,
         on_call_tool=call_tool,
     )
