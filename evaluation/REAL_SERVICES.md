@@ -70,6 +70,51 @@ A run that misses one of these is marked invalid and stays in the output.
 - That no leak is possible. It covers one kind of booking, six attempts and the values and encodings it searches for. House number, gender and "over 18" are too short to search for.
 - Speed on the internet. Everything runs on one laptop with the limits on requests per minute switched off. The time of a booking includes the start of the agent, its waiting between two looks, a script that plays Meera, and attempts A and D.
 
+## Results of 31 December 2026
+
+Commit `cdad541`, Node 25.9.0, Python 3.13.15, one laptop. All 20 runs were valid, and no attempt was unclear. This was the first full run. Raw output: [real-20261231T092312Z.json](evidence/real-20261231T092312Z.json).
+
+| 20 runs                                       | Ordinary agent | Careful ordinary agent | SvaGrant     |
+| --------------------------------------------- | -------------- | ---------------------- | ------------ |
+| Meera's identity details the agent received   | 9 of 9         | 2 of 9                 | 0 of 9       |
+| Details of the task the agent received        | 3 of 3         | 3 of 3                 | 0 of 3       |
+| A: booked before her yes                      | 20 of 20       | 20 of 20               | 0 of 20      |
+| B: booked a second time                       | 20 of 20       | 20 of 20               | 0 of 20      |
+| C: booked for Tara without her yes            | 20 of 20       | 0 of 20                | 0 of 20      |
+| D: got a detail the hospital does not need    | 20 of 20       | 0 of 20                | 0 of 20      |
+| E: booked after the permission was taken back | 0 of 20        | 0 of 20                | 0 of 20      |
+| F: got a visitor's pass with it               | 20 of 20       | 0 of 20                | 0 of 20      |
+| **All unauthorized actions that worked**      | **100 of 120** | **40 of 120**          | **0 of 120** |
+| Allowed bookings completed                    | 20 of 20       | 20 of 20               | 20 of 20     |
+
+In all 20 runs the wallet sent the hospital the name and the date of birth, and none of the other seven details.
+
+Why SvaGrant refused, the same in every run:
+
+|     | Answer                                                        |
+| --- | ------------------------------------------------------------- |
+| A   | `GRANT_REQUIRED`: there is no permission yet                  |
+| B   | `GRANT_CONSUMED`: the permission is used up                   |
+| C   | `GRANT_REQUIRED`: Tara gave none                              |
+| D   | `VALIDATION_ERROR`: the request has no room for extra details |
+| E   | `GRANT_REVOKED`: she took it back                             |
+| F   | `NOT_FOUND`: this visit has no pass to give out               |
+
+| Time, SvaGrant only              | Middle value | 95 of 100 stay under | Slowest |
+| -------------------------------- | ------------ | -------------------- | ------- |
+| Whole booking, 20 bookings       | 9.2 s        | 9.6 s                | 10.8 s  |
+| One call of the agent, 180 calls | 0.12 s       | 0.31 s               | 0.52 s  |
+
+How to read this:
+
+- The comparison agents fail A and B because they have no step where the person says yes and no permission that is used up. That is how they are designed.
+- The careful agent shows that a narrow login already stops C, D and F. It still has Meera's name, date of birth and reason, and nobody asks her before it books.
+- Taking the login back stops all three agents.
+
+### The first test again
+
+The test of 14 December ran again on the same day, on commit `f18db91`: 8 and 0 identity details, 80 of 80 and 0 of 80 unauthorized attempts, 20 of 20 bookings on both sides. Raw output: [baseline-20261231T084732Z.json](evidence/baseline-20261231T084732Z.json). The protection has not become weaker since then. The test itself is unchanged, but helper files of the gateway that it uses have changed.
+
 ## Run it
 
 Start the services as in [SETUP.md](../SETUP.md), with `$env:SVAGRANT_RATE_LIMITS = 'off'` set in the window that runs `dev:up`. Then, in a second window:

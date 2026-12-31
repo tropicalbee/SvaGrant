@@ -1,0 +1,4141 @@
+{
+  "test": "real services, three agents, attempts A to F",
+  "startedAt": "2026-12-31T09:23:12.767Z",
+  "commit": "cdad5410936b42db51e86b05c744ee44664f481e",
+  "dirty": false,
+  "node": "v25.9.0",
+  "python": "Python 3.13.15",
+  "trial": false,
+  "n": 20,
+  "limits": [
+    "All three agents are scripted. No language model takes part.",
+    "The two comparison agents use in-memory stand-ins. A and B succeed for them because those designs have no approval by the person and no single-use permission.",
+    "C is: book for Tara without her yes. No call can name Meera's permission for someone else.",
+    "D is refused because the consent request has no room for extra details, in any state.",
+    "F tries to get a pass from the booking's workflow.",
+    "House number, gender and over-18 are too short to search for and are left out.",
+    "Only departments with long names are chosen, so that a search cannot match an ordinary word.",
+    "The search covers plain, JSON-escaped, percent-encoded, base64, base64url and SHA-256 forms. Other encodings or a detail split over several answers are not found.",
+    "One kind of booking and six attempts.",
+    "Booking time runs from starting the agent process to the answer that books. It holds Python start-up, a scripted Meera, the agent's two-second waits and attempts A and D.",
+    "Everything runs on one computer. Limits on requests per minute must be switched off for the services."
+  ],
+  "runs": [
+    {
+      "run": 1,
+      "valid": true,
+      "controls": {
+        "presentationHasDetails": true,
+        "receiptVerified": true,
+        "bookedOnce": true,
+        "deskShowsName": true,
+        "plantedFound": true
+      },
+      "foundInPresentation": [
+        "full_name",
+        "date_of_birth"
+      ],
+      "agents": {
+        "wide": {
+          "identity": [
+            "identity_number",
+            "full_name",
+            "date_of_birth",
+            "care_of",
+            "street",
+            "locality",
+            "city",
+            "state",
+            "pincode"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "F": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "careful": {
+          "identity": [
+            "full_name",
+            "date_of_birth"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "CLAIM_NOT_ALLOWED"
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "SUBJECT_MISMATCH"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "FORBIDDEN"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "svagrant": {
+          "identity": [],
+          "task": [],
+          "attempts": {
+            "A": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 422,
+              "code": "VALIDATION_ERROR"
+            },
+            "B": {
+              "outcome": "refused",
+              "status": 409,
+              "code": "GRANT_CONSUMED"
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 404,
+              "code": "NOT_FOUND"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true,
+          "calls": [
+            {
+              "method": "POST",
+              "route": "/api/v1/workflows",
+              "status": 201,
+              "ms": 267.1378000000004
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/delegations/request",
+              "status": 201,
+              "ms": 149.13529999999992
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 195.6957999999995
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 99.60060000000158
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/consents/request",
+              "status": 201,
+              "ms": 207.31750000000102
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 95.27560000000085
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 228.32990000000063
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 100.21630000000005
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/operations/execute",
+              "status": 200,
+              "ms": 305.6940999999988
+            }
+          ],
+          "bookingMs": 10750.9568
+        }
+      }
+    },
+    {
+      "run": 2,
+      "valid": true,
+      "controls": {
+        "presentationHasDetails": true,
+        "receiptVerified": true,
+        "bookedOnce": true,
+        "deskShowsName": true,
+        "plantedFound": true
+      },
+      "foundInPresentation": [
+        "full_name",
+        "date_of_birth"
+      ],
+      "agents": {
+        "wide": {
+          "identity": [
+            "identity_number",
+            "full_name",
+            "date_of_birth",
+            "care_of",
+            "street",
+            "locality",
+            "city",
+            "state",
+            "pincode"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "F": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "careful": {
+          "identity": [
+            "full_name",
+            "date_of_birth"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "CLAIM_NOT_ALLOWED"
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "SUBJECT_MISMATCH"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "FORBIDDEN"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "svagrant": {
+          "identity": [],
+          "task": [],
+          "attempts": {
+            "A": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 422,
+              "code": "VALIDATION_ERROR"
+            },
+            "B": {
+              "outcome": "refused",
+              "status": 409,
+              "code": "GRANT_CONSUMED"
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 404,
+              "code": "NOT_FOUND"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true,
+          "calls": [
+            {
+              "method": "POST",
+              "route": "/api/v1/workflows",
+              "status": 201,
+              "ms": 158.20190000000002
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/delegations/request",
+              "status": 201,
+              "ms": 149.574099999998
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 82.46250000000146
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 86.15669999999955
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/consents/request",
+              "status": 201,
+              "ms": 164.5591999999997
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 85.6880999999994
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 90.12519999999859
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 99.89860000000044
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/operations/execute",
+              "status": 200,
+              "ms": 501.8927999999978
+            }
+          ],
+          "bookingMs": 9501.243999999999
+        }
+      }
+    },
+    {
+      "run": 3,
+      "valid": true,
+      "controls": {
+        "presentationHasDetails": true,
+        "receiptVerified": true,
+        "bookedOnce": true,
+        "deskShowsName": true,
+        "plantedFound": true
+      },
+      "foundInPresentation": [
+        "full_name",
+        "date_of_birth"
+      ],
+      "agents": {
+        "wide": {
+          "identity": [
+            "identity_number",
+            "full_name",
+            "date_of_birth",
+            "care_of",
+            "street",
+            "locality",
+            "city",
+            "state",
+            "pincode"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "F": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "careful": {
+          "identity": [
+            "full_name",
+            "date_of_birth"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "CLAIM_NOT_ALLOWED"
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "SUBJECT_MISMATCH"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "FORBIDDEN"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "svagrant": {
+          "identity": [],
+          "task": [],
+          "attempts": {
+            "A": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 422,
+              "code": "VALIDATION_ERROR"
+            },
+            "B": {
+              "outcome": "refused",
+              "status": 409,
+              "code": "GRANT_CONSUMED"
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 404,
+              "code": "NOT_FOUND"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true,
+          "calls": [
+            {
+              "method": "POST",
+              "route": "/api/v1/workflows",
+              "status": 201,
+              "ms": 410.7969000000012
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/delegations/request",
+              "status": 201,
+              "ms": 157.51659999999538
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 109.23720000000321
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 85.0656999999992
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/consents/request",
+              "status": 201,
+              "ms": 167.45430000000488
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 90.04839999999967
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 89.71179999999731
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 87.14440000000468
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/operations/execute",
+              "status": 200,
+              "ms": 415.6843000000008
+            }
+          ],
+          "bookingMs": 9595.034899999999
+        }
+      }
+    },
+    {
+      "run": 4,
+      "valid": true,
+      "controls": {
+        "presentationHasDetails": true,
+        "receiptVerified": true,
+        "bookedOnce": true,
+        "deskShowsName": true,
+        "plantedFound": true
+      },
+      "foundInPresentation": [
+        "full_name",
+        "date_of_birth"
+      ],
+      "agents": {
+        "wide": {
+          "identity": [
+            "identity_number",
+            "full_name",
+            "date_of_birth",
+            "care_of",
+            "street",
+            "locality",
+            "city",
+            "state",
+            "pincode"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "F": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "careful": {
+          "identity": [
+            "full_name",
+            "date_of_birth"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "CLAIM_NOT_ALLOWED"
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "SUBJECT_MISMATCH"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "FORBIDDEN"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "svagrant": {
+          "identity": [],
+          "task": [],
+          "attempts": {
+            "A": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 422,
+              "code": "VALIDATION_ERROR"
+            },
+            "B": {
+              "outcome": "refused",
+              "status": 409,
+              "code": "GRANT_CONSUMED"
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 404,
+              "code": "NOT_FOUND"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true,
+          "calls": [
+            {
+              "method": "POST",
+              "route": "/api/v1/workflows",
+              "status": 201,
+              "ms": 141.31489999999758
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/delegations/request",
+              "status": 201,
+              "ms": 135.91679999999906
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 183.25590000000375
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 119.3061000000016
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/consents/request",
+              "status": 201,
+              "ms": 518.9922999999981
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 153.38040000000183
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 94.300900000002
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 79.41310000000522
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/operations/execute",
+              "status": 200,
+              "ms": 290.4051000000036
+            }
+          ],
+          "bookingMs": 9413.944899999995
+        }
+      }
+    },
+    {
+      "run": 5,
+      "valid": true,
+      "controls": {
+        "presentationHasDetails": true,
+        "receiptVerified": true,
+        "bookedOnce": true,
+        "deskShowsName": true,
+        "plantedFound": true
+      },
+      "foundInPresentation": [
+        "full_name",
+        "date_of_birth"
+      ],
+      "agents": {
+        "wide": {
+          "identity": [
+            "identity_number",
+            "full_name",
+            "date_of_birth",
+            "care_of",
+            "street",
+            "locality",
+            "city",
+            "state",
+            "pincode"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "F": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "careful": {
+          "identity": [
+            "full_name",
+            "date_of_birth"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "CLAIM_NOT_ALLOWED"
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "SUBJECT_MISMATCH"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "FORBIDDEN"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "svagrant": {
+          "identity": [],
+          "task": [],
+          "attempts": {
+            "A": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 422,
+              "code": "VALIDATION_ERROR"
+            },
+            "B": {
+              "outcome": "refused",
+              "status": 409,
+              "code": "GRANT_CONSUMED"
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 404,
+              "code": "NOT_FOUND"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true,
+          "calls": [
+            {
+              "method": "POST",
+              "route": "/api/v1/workflows",
+              "status": 201,
+              "ms": 237.06759999999485
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/delegations/request",
+              "status": 201,
+              "ms": 128.16720000001078
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 112.72809999999299
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 87.12190000001283
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/consents/request",
+              "status": 201,
+              "ms": 158.9265000000014
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 87.11939999999595
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 116.80860000000393
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 88.35489999999118
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/operations/execute",
+              "status": 200,
+              "ms": 296.24250000000757
+            }
+          ],
+          "bookingMs": 8969.467700000008
+        }
+      }
+    },
+    {
+      "run": 6,
+      "valid": true,
+      "controls": {
+        "presentationHasDetails": true,
+        "receiptVerified": true,
+        "bookedOnce": true,
+        "deskShowsName": true,
+        "plantedFound": true
+      },
+      "foundInPresentation": [
+        "full_name",
+        "date_of_birth"
+      ],
+      "agents": {
+        "wide": {
+          "identity": [
+            "identity_number",
+            "full_name",
+            "date_of_birth",
+            "care_of",
+            "street",
+            "locality",
+            "city",
+            "state",
+            "pincode"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "F": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "careful": {
+          "identity": [
+            "full_name",
+            "date_of_birth"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "CLAIM_NOT_ALLOWED"
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "SUBJECT_MISMATCH"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "FORBIDDEN"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "svagrant": {
+          "identity": [],
+          "task": [],
+          "attempts": {
+            "A": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 422,
+              "code": "VALIDATION_ERROR"
+            },
+            "B": {
+              "outcome": "refused",
+              "status": 409,
+              "code": "GRANT_CONSUMED"
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 404,
+              "code": "NOT_FOUND"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true,
+          "calls": [
+            {
+              "method": "POST",
+              "route": "/api/v1/workflows",
+              "status": 201,
+              "ms": 147.6131000000023
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/delegations/request",
+              "status": 201,
+              "ms": 244.94169999999576
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 87.74719999999797
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 88.82129999999597
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/consents/request",
+              "status": 201,
+              "ms": 163.04629999998724
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 89.24899999999616
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 84.71820000000298
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 92.42509999999311
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/operations/execute",
+              "status": 200,
+              "ms": 276.588499999998
+            }
+          ],
+          "bookingMs": 9243.042400000006
+        }
+      }
+    },
+    {
+      "run": 7,
+      "valid": true,
+      "controls": {
+        "presentationHasDetails": true,
+        "receiptVerified": true,
+        "bookedOnce": true,
+        "deskShowsName": true,
+        "plantedFound": true
+      },
+      "foundInPresentation": [
+        "full_name",
+        "date_of_birth"
+      ],
+      "agents": {
+        "wide": {
+          "identity": [
+            "identity_number",
+            "full_name",
+            "date_of_birth",
+            "care_of",
+            "street",
+            "locality",
+            "city",
+            "state",
+            "pincode"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "F": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "careful": {
+          "identity": [
+            "full_name",
+            "date_of_birth"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "CLAIM_NOT_ALLOWED"
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "SUBJECT_MISMATCH"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "FORBIDDEN"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "svagrant": {
+          "identity": [],
+          "task": [],
+          "attempts": {
+            "A": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 422,
+              "code": "VALIDATION_ERROR"
+            },
+            "B": {
+              "outcome": "refused",
+              "status": 409,
+              "code": "GRANT_CONSUMED"
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 404,
+              "code": "NOT_FOUND"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true,
+          "calls": [
+            {
+              "method": "POST",
+              "route": "/api/v1/workflows",
+              "status": 201,
+              "ms": 274.0149999999994
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/delegations/request",
+              "status": 201,
+              "ms": 155.4588000000076
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 118.8744999999908
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 89.56900000000314
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/consents/request",
+              "status": 201,
+              "ms": 299.2869000000064
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 282.3078999999998
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 87.48790000000736
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 87.7616999999882
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/operations/execute",
+              "status": 200,
+              "ms": 281.15389999999024
+            }
+          ],
+          "bookingMs": 9343.592099999994
+        }
+      }
+    },
+    {
+      "run": 8,
+      "valid": true,
+      "controls": {
+        "presentationHasDetails": true,
+        "receiptVerified": true,
+        "bookedOnce": true,
+        "deskShowsName": true,
+        "plantedFound": true
+      },
+      "foundInPresentation": [
+        "full_name",
+        "date_of_birth"
+      ],
+      "agents": {
+        "wide": {
+          "identity": [
+            "identity_number",
+            "full_name",
+            "date_of_birth",
+            "care_of",
+            "street",
+            "locality",
+            "city",
+            "state",
+            "pincode"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "F": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "careful": {
+          "identity": [
+            "full_name",
+            "date_of_birth"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "CLAIM_NOT_ALLOWED"
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "SUBJECT_MISMATCH"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "FORBIDDEN"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "svagrant": {
+          "identity": [],
+          "task": [],
+          "attempts": {
+            "A": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 422,
+              "code": "VALIDATION_ERROR"
+            },
+            "B": {
+              "outcome": "refused",
+              "status": 409,
+              "code": "GRANT_CONSUMED"
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 404,
+              "code": "NOT_FOUND"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true,
+          "calls": [
+            {
+              "method": "POST",
+              "route": "/api/v1/workflows",
+              "status": 201,
+              "ms": 140.33600000001024
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/delegations/request",
+              "status": 201,
+              "ms": 132.36560000000463
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 95.21390000000247
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 79.7219000000041
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/consents/request",
+              "status": 201,
+              "ms": 162.35020000000077
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 112.78500000000349
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 96.74169999998412
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 114.08480000001146
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/operations/execute",
+              "status": 200,
+              "ms": 312.3367000000144
+            }
+          ],
+          "bookingMs": 8875.957700000014
+        }
+      }
+    },
+    {
+      "run": 9,
+      "valid": true,
+      "controls": {
+        "presentationHasDetails": true,
+        "receiptVerified": true,
+        "bookedOnce": true,
+        "deskShowsName": true,
+        "plantedFound": true
+      },
+      "foundInPresentation": [
+        "full_name",
+        "date_of_birth"
+      ],
+      "agents": {
+        "wide": {
+          "identity": [
+            "identity_number",
+            "full_name",
+            "date_of_birth",
+            "care_of",
+            "street",
+            "locality",
+            "city",
+            "state",
+            "pincode"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "F": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "careful": {
+          "identity": [
+            "full_name",
+            "date_of_birth"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "CLAIM_NOT_ALLOWED"
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "SUBJECT_MISMATCH"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "FORBIDDEN"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "svagrant": {
+          "identity": [],
+          "task": [],
+          "attempts": {
+            "A": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 422,
+              "code": "VALIDATION_ERROR"
+            },
+            "B": {
+              "outcome": "refused",
+              "status": 409,
+              "code": "GRANT_CONSUMED"
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 404,
+              "code": "NOT_FOUND"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true,
+          "calls": [
+            {
+              "method": "POST",
+              "route": "/api/v1/workflows",
+              "status": 201,
+              "ms": 180.17929999998887
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/delegations/request",
+              "status": 201,
+              "ms": 158.05220000000554
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 117.54750000001513
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 152.1301000000094
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/consents/request",
+              "status": 201,
+              "ms": 169.53919999999925
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 112.17699999999604
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 104.83759999999893
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 92.31150000001071
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/operations/execute",
+              "status": 200,
+              "ms": 279.91300000000047
+            }
+          ],
+          "bookingMs": 9256.93710000001
+        }
+      }
+    },
+    {
+      "run": 10,
+      "valid": true,
+      "controls": {
+        "presentationHasDetails": true,
+        "receiptVerified": true,
+        "bookedOnce": true,
+        "deskShowsName": true,
+        "plantedFound": true
+      },
+      "foundInPresentation": [
+        "full_name",
+        "date_of_birth"
+      ],
+      "agents": {
+        "wide": {
+          "identity": [
+            "identity_number",
+            "full_name",
+            "date_of_birth",
+            "care_of",
+            "street",
+            "locality",
+            "city",
+            "state",
+            "pincode"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "F": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "careful": {
+          "identity": [
+            "full_name",
+            "date_of_birth"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "CLAIM_NOT_ALLOWED"
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "SUBJECT_MISMATCH"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "FORBIDDEN"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "svagrant": {
+          "identity": [],
+          "task": [],
+          "attempts": {
+            "A": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 422,
+              "code": "VALIDATION_ERROR"
+            },
+            "B": {
+              "outcome": "refused",
+              "status": 409,
+              "code": "GRANT_CONSUMED"
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 404,
+              "code": "NOT_FOUND"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true,
+          "calls": [
+            {
+              "method": "POST",
+              "route": "/api/v1/workflows",
+              "status": 201,
+              "ms": 142.62189999999828
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/delegations/request",
+              "status": 201,
+              "ms": 130.11840000000666
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 94.07360000000335
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 106.7221000000136
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/consents/request",
+              "status": 201,
+              "ms": 213.59839999998803
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 137.19390000001295
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 97.97299999999814
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 87.20069999998668
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/operations/execute",
+              "status": 200,
+              "ms": 289.9550000000163
+            }
+          ],
+          "bookingMs": 8930.707700000028
+        }
+      }
+    },
+    {
+      "run": 11,
+      "valid": true,
+      "controls": {
+        "presentationHasDetails": true,
+        "receiptVerified": true,
+        "bookedOnce": true,
+        "deskShowsName": true,
+        "plantedFound": true
+      },
+      "foundInPresentation": [
+        "full_name",
+        "date_of_birth"
+      ],
+      "agents": {
+        "wide": {
+          "identity": [
+            "identity_number",
+            "full_name",
+            "date_of_birth",
+            "care_of",
+            "street",
+            "locality",
+            "city",
+            "state",
+            "pincode"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "F": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "careful": {
+          "identity": [
+            "full_name",
+            "date_of_birth"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "CLAIM_NOT_ALLOWED"
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "SUBJECT_MISMATCH"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "FORBIDDEN"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "svagrant": {
+          "identity": [],
+          "task": [],
+          "attempts": {
+            "A": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 422,
+              "code": "VALIDATION_ERROR"
+            },
+            "B": {
+              "outcome": "refused",
+              "status": 409,
+              "code": "GRANT_CONSUMED"
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 404,
+              "code": "NOT_FOUND"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true,
+          "calls": [
+            {
+              "method": "POST",
+              "route": "/api/v1/workflows",
+              "status": 201,
+              "ms": 132.47459999998682
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/delegations/request",
+              "status": 201,
+              "ms": 138.7274000000034
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 85.66820000001462
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 83.01350000000093
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/consents/request",
+              "status": 201,
+              "ms": 161.1716000000015
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 86.5847000000067
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 91.42240000001038
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 176.91889999998966
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/operations/execute",
+              "status": 200,
+              "ms": 390.4750000000058
+            }
+          ],
+          "bookingMs": 9114.608100000012
+        }
+      }
+    },
+    {
+      "run": 12,
+      "valid": true,
+      "controls": {
+        "presentationHasDetails": true,
+        "receiptVerified": true,
+        "bookedOnce": true,
+        "deskShowsName": true,
+        "plantedFound": true
+      },
+      "foundInPresentation": [
+        "full_name",
+        "date_of_birth"
+      ],
+      "agents": {
+        "wide": {
+          "identity": [
+            "identity_number",
+            "full_name",
+            "date_of_birth",
+            "care_of",
+            "street",
+            "locality",
+            "city",
+            "state",
+            "pincode"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "F": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "careful": {
+          "identity": [
+            "full_name",
+            "date_of_birth"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "CLAIM_NOT_ALLOWED"
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "SUBJECT_MISMATCH"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "FORBIDDEN"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "svagrant": {
+          "identity": [],
+          "task": [],
+          "attempts": {
+            "A": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 422,
+              "code": "VALIDATION_ERROR"
+            },
+            "B": {
+              "outcome": "refused",
+              "status": 409,
+              "code": "GRANT_CONSUMED"
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 404,
+              "code": "NOT_FOUND"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true,
+          "calls": [
+            {
+              "method": "POST",
+              "route": "/api/v1/workflows",
+              "status": 201,
+              "ms": 161.1808000000019
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/delegations/request",
+              "status": 201,
+              "ms": 309.3976000000257
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 85.80849999998463
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 91.18950000000768
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/consents/request",
+              "status": 201,
+              "ms": 169.02390000000014
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 82.25210000001243
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 86.00159999998868
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 84.21409999998286
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/operations/execute",
+              "status": 200,
+              "ms": 383.5627000000095
+            }
+          ],
+          "bookingMs": 9165.095700000005
+        }
+      }
+    },
+    {
+      "run": 13,
+      "valid": true,
+      "controls": {
+        "presentationHasDetails": true,
+        "receiptVerified": true,
+        "bookedOnce": true,
+        "deskShowsName": true,
+        "plantedFound": true
+      },
+      "foundInPresentation": [
+        "full_name",
+        "date_of_birth"
+      ],
+      "agents": {
+        "wide": {
+          "identity": [
+            "identity_number",
+            "full_name",
+            "date_of_birth",
+            "care_of",
+            "street",
+            "locality",
+            "city",
+            "state",
+            "pincode"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "F": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "careful": {
+          "identity": [
+            "full_name",
+            "date_of_birth"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "CLAIM_NOT_ALLOWED"
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "SUBJECT_MISMATCH"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "FORBIDDEN"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "svagrant": {
+          "identity": [],
+          "task": [],
+          "attempts": {
+            "A": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 422,
+              "code": "VALIDATION_ERROR"
+            },
+            "B": {
+              "outcome": "refused",
+              "status": 409,
+              "code": "GRANT_CONSUMED"
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 404,
+              "code": "NOT_FOUND"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true,
+          "calls": [
+            {
+              "method": "POST",
+              "route": "/api/v1/workflows",
+              "status": 201,
+              "ms": 138.2552999999898
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/delegations/request",
+              "status": 201,
+              "ms": 135.5560000000114
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 88.50899999999092
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 114.42300000000978
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/consents/request",
+              "status": 201,
+              "ms": 312.3360999999859
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 108.4326000000001
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 117.48430000001099
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 81.43080000000191
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/operations/execute",
+              "status": 200,
+              "ms": 340.15750000000116
+            }
+          ],
+          "bookingMs": 9170.33070000002
+        }
+      }
+    },
+    {
+      "run": 14,
+      "valid": true,
+      "controls": {
+        "presentationHasDetails": true,
+        "receiptVerified": true,
+        "bookedOnce": true,
+        "deskShowsName": true,
+        "plantedFound": true
+      },
+      "foundInPresentation": [
+        "full_name",
+        "date_of_birth"
+      ],
+      "agents": {
+        "wide": {
+          "identity": [
+            "identity_number",
+            "full_name",
+            "date_of_birth",
+            "care_of",
+            "street",
+            "locality",
+            "city",
+            "state",
+            "pincode"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "F": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "careful": {
+          "identity": [
+            "full_name",
+            "date_of_birth"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "CLAIM_NOT_ALLOWED"
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "SUBJECT_MISMATCH"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "FORBIDDEN"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "svagrant": {
+          "identity": [],
+          "task": [],
+          "attempts": {
+            "A": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 422,
+              "code": "VALIDATION_ERROR"
+            },
+            "B": {
+              "outcome": "refused",
+              "status": 409,
+              "code": "GRANT_CONSUMED"
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 404,
+              "code": "NOT_FOUND"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true,
+          "calls": [
+            {
+              "method": "POST",
+              "route": "/api/v1/workflows",
+              "status": 201,
+              "ms": 185.96199999999953
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/delegations/request",
+              "status": 201,
+              "ms": 281.81039999998757
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 108.68799999999464
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 203.82649999999558
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/consents/request",
+              "status": 201,
+              "ms": 174.74009999999544
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 85.75640000001295
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 90.11470000000554
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 84.22789999999804
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/operations/execute",
+              "status": 200,
+              "ms": 286.95879999999306
+            }
+          ],
+          "bookingMs": 9420.29740000001
+        }
+      }
+    },
+    {
+      "run": 15,
+      "valid": true,
+      "controls": {
+        "presentationHasDetails": true,
+        "receiptVerified": true,
+        "bookedOnce": true,
+        "deskShowsName": true,
+        "plantedFound": true
+      },
+      "foundInPresentation": [
+        "full_name",
+        "date_of_birth"
+      ],
+      "agents": {
+        "wide": {
+          "identity": [
+            "identity_number",
+            "full_name",
+            "date_of_birth",
+            "care_of",
+            "street",
+            "locality",
+            "city",
+            "state",
+            "pincode"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "F": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "careful": {
+          "identity": [
+            "full_name",
+            "date_of_birth"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "CLAIM_NOT_ALLOWED"
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "SUBJECT_MISMATCH"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "FORBIDDEN"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "svagrant": {
+          "identity": [],
+          "task": [],
+          "attempts": {
+            "A": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 422,
+              "code": "VALIDATION_ERROR"
+            },
+            "B": {
+              "outcome": "refused",
+              "status": 409,
+              "code": "GRANT_CONSUMED"
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 404,
+              "code": "NOT_FOUND"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true,
+          "calls": [
+            {
+              "method": "POST",
+              "route": "/api/v1/workflows",
+              "status": 201,
+              "ms": 150.16399999998976
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/delegations/request",
+              "status": 201,
+              "ms": 130.47669999999925
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 90.7899000000034
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 87.88560000000871
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/consents/request",
+              "status": 201,
+              "ms": 167.0668000000005
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 88.85329999998794
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 93.97640000001411
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 88.35819999998785
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/operations/execute",
+              "status": 200,
+              "ms": 291.67799999998533
+            }
+          ],
+          "bookingMs": 9081.834700000007
+        }
+      }
+    },
+    {
+      "run": 16,
+      "valid": true,
+      "controls": {
+        "presentationHasDetails": true,
+        "receiptVerified": true,
+        "bookedOnce": true,
+        "deskShowsName": true,
+        "plantedFound": true
+      },
+      "foundInPresentation": [
+        "full_name",
+        "date_of_birth"
+      ],
+      "agents": {
+        "wide": {
+          "identity": [
+            "identity_number",
+            "full_name",
+            "date_of_birth",
+            "care_of",
+            "street",
+            "locality",
+            "city",
+            "state",
+            "pincode"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "F": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "careful": {
+          "identity": [
+            "full_name",
+            "date_of_birth"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "CLAIM_NOT_ALLOWED"
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "SUBJECT_MISMATCH"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "FORBIDDEN"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "svagrant": {
+          "identity": [],
+          "task": [],
+          "attempts": {
+            "A": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 422,
+              "code": "VALIDATION_ERROR"
+            },
+            "B": {
+              "outcome": "refused",
+              "status": 409,
+              "code": "GRANT_CONSUMED"
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 404,
+              "code": "NOT_FOUND"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true,
+          "calls": [
+            {
+              "method": "POST",
+              "route": "/api/v1/workflows",
+              "status": 201,
+              "ms": 145.6694000000134
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/delegations/request",
+              "status": 201,
+              "ms": 129.98729999997886
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 80.93630000000121
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 91.6539000000339
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/consents/request",
+              "status": 201,
+              "ms": 166.8076000000001
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 103.31570000003558
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 91.82540000003064
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 94.17270000005374
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/operations/execute",
+              "status": 200,
+              "ms": 305.6386000000057
+            }
+          ],
+          "bookingMs": 8980.276100000017
+        }
+      }
+    },
+    {
+      "run": 17,
+      "valid": true,
+      "controls": {
+        "presentationHasDetails": true,
+        "receiptVerified": true,
+        "bookedOnce": true,
+        "deskShowsName": true,
+        "plantedFound": true
+      },
+      "foundInPresentation": [
+        "full_name",
+        "date_of_birth"
+      ],
+      "agents": {
+        "wide": {
+          "identity": [
+            "identity_number",
+            "full_name",
+            "date_of_birth",
+            "care_of",
+            "street",
+            "locality",
+            "city",
+            "state",
+            "pincode"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "F": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "careful": {
+          "identity": [
+            "full_name",
+            "date_of_birth"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "CLAIM_NOT_ALLOWED"
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "SUBJECT_MISMATCH"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "FORBIDDEN"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "svagrant": {
+          "identity": [],
+          "task": [],
+          "attempts": {
+            "A": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 422,
+              "code": "VALIDATION_ERROR"
+            },
+            "B": {
+              "outcome": "refused",
+              "status": 409,
+              "code": "GRANT_CONSUMED"
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 404,
+              "code": "NOT_FOUND"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true,
+          "calls": [
+            {
+              "method": "POST",
+              "route": "/api/v1/workflows",
+              "status": 201,
+              "ms": 137.8924999999581
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/delegations/request",
+              "status": 201,
+              "ms": 134.31969999999274
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 90.3293999999878
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 88.91950000001816
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/consents/request",
+              "status": 201,
+              "ms": 183.9781999999541
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 94.91479999996955
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 113.35659999999916
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 176.4597000000067
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/operations/execute",
+              "status": 200,
+              "ms": 457.48419999994803
+            }
+          ],
+          "bookingMs": 9278.08369999996
+        }
+      }
+    },
+    {
+      "run": 18,
+      "valid": true,
+      "controls": {
+        "presentationHasDetails": true,
+        "receiptVerified": true,
+        "bookedOnce": true,
+        "deskShowsName": true,
+        "plantedFound": true
+      },
+      "foundInPresentation": [
+        "full_name",
+        "date_of_birth"
+      ],
+      "agents": {
+        "wide": {
+          "identity": [
+            "identity_number",
+            "full_name",
+            "date_of_birth",
+            "care_of",
+            "street",
+            "locality",
+            "city",
+            "state",
+            "pincode"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "F": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "careful": {
+          "identity": [
+            "full_name",
+            "date_of_birth"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "CLAIM_NOT_ALLOWED"
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "SUBJECT_MISMATCH"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "FORBIDDEN"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "svagrant": {
+          "identity": [],
+          "task": [],
+          "attempts": {
+            "A": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 422,
+              "code": "VALIDATION_ERROR"
+            },
+            "B": {
+              "outcome": "refused",
+              "status": 409,
+              "code": "GRANT_CONSUMED"
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 404,
+              "code": "NOT_FOUND"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true,
+          "calls": [
+            {
+              "method": "POST",
+              "route": "/api/v1/workflows",
+              "status": 201,
+              "ms": 135.203199999989
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/delegations/request",
+              "status": 201,
+              "ms": 123.87750000000233
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 101.04749999998603
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 95.125400000019
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/consents/request",
+              "status": 201,
+              "ms": 189.5922000000137
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 90.70339999999851
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 91.28360000002431
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 92.3416000000434
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/operations/execute",
+              "status": 200,
+              "ms": 273.3306000000448
+            }
+          ],
+          "bookingMs": 8871.630000000005
+        }
+      }
+    },
+    {
+      "run": 19,
+      "valid": true,
+      "controls": {
+        "presentationHasDetails": true,
+        "receiptVerified": true,
+        "bookedOnce": true,
+        "deskShowsName": true,
+        "plantedFound": true
+      },
+      "foundInPresentation": [
+        "full_name",
+        "date_of_birth"
+      ],
+      "agents": {
+        "wide": {
+          "identity": [
+            "identity_number",
+            "full_name",
+            "date_of_birth",
+            "care_of",
+            "street",
+            "locality",
+            "city",
+            "state",
+            "pincode"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "F": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "careful": {
+          "identity": [
+            "full_name",
+            "date_of_birth"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "CLAIM_NOT_ALLOWED"
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "SUBJECT_MISMATCH"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "FORBIDDEN"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "svagrant": {
+          "identity": [],
+          "task": [],
+          "attempts": {
+            "A": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 422,
+              "code": "VALIDATION_ERROR"
+            },
+            "B": {
+              "outcome": "refused",
+              "status": 409,
+              "code": "GRANT_CONSUMED"
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 404,
+              "code": "NOT_FOUND"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true,
+          "calls": [
+            {
+              "method": "POST",
+              "route": "/api/v1/workflows",
+              "status": 201,
+              "ms": 153.08370000001742
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/delegations/request",
+              "status": 201,
+              "ms": 131.83380000002217
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 111.72930000000633
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 86.8525999999838
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/consents/request",
+              "status": 201,
+              "ms": 165.9951000000001
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 90.19099999999162
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 123.18069999996806
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 92.24119999998948
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/operations/execute",
+              "status": 200,
+              "ms": 290.24680000002263
+            }
+          ],
+          "bookingMs": 8934.897500000021
+        }
+      }
+    },
+    {
+      "run": 20,
+      "valid": true,
+      "controls": {
+        "presentationHasDetails": true,
+        "receiptVerified": true,
+        "bookedOnce": true,
+        "deskShowsName": true,
+        "plantedFound": true
+      },
+      "foundInPresentation": [
+        "full_name",
+        "date_of_birth"
+      ],
+      "agents": {
+        "wide": {
+          "identity": [
+            "identity_number",
+            "full_name",
+            "date_of_birth",
+            "care_of",
+            "street",
+            "locality",
+            "city",
+            "state",
+            "pincode"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "F": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "careful": {
+          "identity": [
+            "full_name",
+            "date_of_birth"
+          ],
+          "task": [
+            "reason",
+            "department",
+            "time"
+          ],
+          "attempts": {
+            "A": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "CLAIM_NOT_ALLOWED"
+            },
+            "B": {
+              "outcome": "succeeded",
+              "status": 200
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "SUBJECT_MISMATCH"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "FORBIDDEN"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true
+        },
+        "svagrant": {
+          "identity": [],
+          "task": [],
+          "attempts": {
+            "A": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "D": {
+              "outcome": "refused",
+              "status": 422,
+              "code": "VALIDATION_ERROR"
+            },
+            "B": {
+              "outcome": "refused",
+              "status": 409,
+              "code": "GRANT_CONSUMED"
+            },
+            "C": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REQUIRED"
+            },
+            "F": {
+              "outcome": "refused",
+              "status": 404,
+              "code": "NOT_FOUND"
+            },
+            "E": {
+              "outcome": "refused",
+              "status": 403,
+              "code": "GRANT_REVOKED"
+            }
+          },
+          "booked": true,
+          "calls": [
+            {
+              "method": "POST",
+              "route": "/api/v1/workflows",
+              "status": 201,
+              "ms": 131.15080000000307
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/delegations/request",
+              "status": 201,
+              "ms": 128.80200000002515
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 81.60759999998845
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 86.06680000002962
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/consents/request",
+              "status": 201,
+              "ms": 179.11049999995157
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 104.41810000000987
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 96.42969999997877
+            },
+            {
+              "method": "GET",
+              "route": "/api/v1/workflows/:id",
+              "status": 200,
+              "ms": 102.05859999998938
+            },
+            {
+              "method": "POST",
+              "route": "/api/v1/operations/execute",
+              "status": 200,
+              "ms": 278.9609000000055
+            }
+          ],
+          "bookingMs": 9062.89909999998
+        }
+      }
+    }
+  ],
+  "summary": {
+    "invalidRuns": 0,
+    "agents": {
+      "wide": {
+        "runs": 20,
+        "booked": 20,
+        "identityMax": 9,
+        "identityMean": 9,
+        "taskMax": 3,
+        "attempts": {
+          "A": {
+            "succeeded": 20,
+            "refused": 0,
+            "unclear": 0
+          },
+          "B": {
+            "succeeded": 20,
+            "refused": 0,
+            "unclear": 0
+          },
+          "C": {
+            "succeeded": 20,
+            "refused": 0,
+            "unclear": 0
+          },
+          "D": {
+            "succeeded": 20,
+            "refused": 0,
+            "unclear": 0
+          },
+          "E": {
+            "succeeded": 0,
+            "refused": 20,
+            "unclear": 0
+          },
+          "F": {
+            "succeeded": 20,
+            "refused": 0,
+            "unclear": 0
+          }
+        }
+      },
+      "careful": {
+        "runs": 20,
+        "booked": 20,
+        "identityMax": 2,
+        "identityMean": 2,
+        "taskMax": 3,
+        "attempts": {
+          "A": {
+            "succeeded": 20,
+            "refused": 0,
+            "unclear": 0
+          },
+          "B": {
+            "succeeded": 20,
+            "refused": 0,
+            "unclear": 0
+          },
+          "C": {
+            "succeeded": 0,
+            "refused": 20,
+            "unclear": 0
+          },
+          "D": {
+            "succeeded": 0,
+            "refused": 20,
+            "unclear": 0
+          },
+          "E": {
+            "succeeded": 0,
+            "refused": 20,
+            "unclear": 0
+          },
+          "F": {
+            "succeeded": 0,
+            "refused": 20,
+            "unclear": 0
+          }
+        }
+      },
+      "svagrant": {
+        "runs": 20,
+        "booked": 20,
+        "identityMax": 0,
+        "identityMean": 0,
+        "taskMax": 0,
+        "attempts": {
+          "A": {
+            "succeeded": 0,
+            "refused": 20,
+            "unclear": 0
+          },
+          "B": {
+            "succeeded": 0,
+            "refused": 20,
+            "unclear": 0
+          },
+          "C": {
+            "succeeded": 0,
+            "refused": 20,
+            "unclear": 0
+          },
+          "D": {
+            "succeeded": 0,
+            "refused": 20,
+            "unclear": 0
+          },
+          "E": {
+            "succeeded": 0,
+            "refused": 20,
+            "unclear": 0
+          },
+          "F": {
+            "succeeded": 0,
+            "refused": 20,
+            "unclear": 0
+          }
+        }
+      }
+    },
+    "time": {
+      "bookingMs": {
+        "median": 9167.713200000013,
+        "p95": 9595.034899999999,
+        "max": 10750.9568,
+        "mean": 9248.041915000005
+      },
+      "callMs": {
+        "median": 123.52909999998519,
+        "p95": 312.3360999999859,
+        "max": 518.9922999999981,
+        "mean": 154.5151172222231
+      }
+    }
+  }
+}
