@@ -1,4 +1,5 @@
 import pg from "pg";
+import { surviveDatabaseLoss } from "../../../packages/service-kit/src/database.js";
 import { listenAddress } from "../../../packages/service-kit/src/listen.js";
 import { limitSettings } from "../../../packages/service-kit/src/rate-limit.js";
 import { loadGuestConfig } from "./guests.js";
@@ -30,6 +31,7 @@ try {
     ...limitSettings(process.env),
   });
   app.get("/healthz", () => ({ status: "ok" }));
+  surviveDatabaseLoss(pool, () => app.log.error("Database connection lost"));
   app.addHook("onClose", () => pool.end());
   for (const signal of ["SIGINT", "SIGTERM"] as const)
     process.once(signal, () => {

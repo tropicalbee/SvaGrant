@@ -1,6 +1,7 @@
 import pg from "pg";
 
 import { createChallengeStore } from "../../../packages/challenge-store/src/index.js";
+import { surviveDatabaseLoss } from "../../../packages/service-kit/src/database.js";
 import { listenAddress } from "../../../packages/service-kit/src/listen.js";
 import { statusListFetch } from "../../../packages/service-kit/src/status-list.js";
 import { limitSettings } from "../../../packages/service-kit/src/rate-limit.js";
@@ -27,6 +28,7 @@ const app = buildHospitalApp({
   ...limitSettings(process.env),
 });
 app.get("/healthz", () => ({ status: "ok" }));
+surviveDatabaseLoss(pool, () => app.log.error("Database connection lost"));
 app.addHook("onClose", () => pool.end());
 for (const signal of ["SIGINT", "SIGTERM"] as const)
   process.once(signal, () => {

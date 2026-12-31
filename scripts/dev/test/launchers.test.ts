@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { EventEmitter } from "node:events";
 import { dirname, resolve } from "node:path";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
@@ -11,6 +12,7 @@ const built = vi.hoisted(() => ({
   options: [] as Record<string, unknown>[],
   routes: [] as string[],
   listens: [] as unknown[],
+  pools: [] as EventEmitter[],
   app: (options: Record<string, unknown>) => {
     built.options.push(options);
     return {
@@ -27,7 +29,16 @@ const built = vi.hoisted(() => ({
   },
 }));
 const store = () => ({ migrate: () => Promise.resolve() });
-vi.mock("pg", () => ({ default: { Pool: class {} } }));
+vi.mock("pg", async () => {
+  const { EventEmitter } = await import("node:events");
+  class Pool extends EventEmitter {
+    constructor() {
+      super();
+      built.pools.push(this);
+    }
+  }
+  return { default: { Pool } };
+});
 vi.mock("../../../packages/challenge-store/src/index.js", () => ({
   createChallengeStore: store,
 }));
@@ -73,6 +84,7 @@ beforeEach(() => {
   built.options.length = 0;
   built.routes.length = 0;
   built.listens.length = 0;
+  built.pools.length = 0;
   vi.stubEnv("SVAGRANT_BIND_HOST", "");
 });
 afterEach(() => {
@@ -191,6 +203,16 @@ test.each(["hospital", "attendant"] as const)(
     useChildEnvironment(service);
     await import(`../${service}.mts`);
     expect(built.routes).toEqual(["/healthz"]);
+  },
+);
+
+test.each(["hospital", "attendant"] as const)(
+  "the %s server survives a lost database connection",
+  async (service) => {
+    useChildEnvironment(service);
+    await import(`../${service}.mts`);
+    expect(built.pools).toHaveLength(1);
+    expect(built.pools[0]?.listenerCount("error")).toBe(1);
   },
 );
 
