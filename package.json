@@ -29,6 +29,7 @@
     "test:e2e": "npm run scripts:build && node .scratch/dev/build/scripts/story/e2e.mjs",
     "test:story": "npm run scripts:build && node .scratch/dev/build/scripts/story/family.mjs",
     "test:story:decline": "npm run scripts:build && node .scratch/dev/build/scripts/story/family.mjs --decline",
+    "eval:real": "npm run scripts:build && node .scratch/dev/build/scripts/story/measure.mjs",
     "test:agent-leak": "npm run scripts:build && node .scratch/dev/build/scripts/story/agent-leak.mjs",
     "python:lint": "node scripts/python.mjs -m ruff check python/gateway && node scripts/python.mjs -m ruff check python/agent && node scripts/python.mjs -m ruff format --check python/agent && node scripts/python.mjs -m ruff check python/mcp && node scripts/python.mjs -m ruff format --check python/mcp && node scripts/python.mjs -m ruff check evaluation/heldout evaluation/baseline evaluation/report examples/mcp-client && node scripts/python.mjs -m ruff format --check evaluation/heldout evaluation/baseline evaluation/report examples/mcp-client",
     "python:test": "node -e \"const {spawnSync}=require('node:child_process');const r=spawnSync(process.execPath,['scripts/python.mjs','-m','pytest','-c','python/gateway/pyproject.toml','python/gateway/tests','--cov=svagrant_gateway','--cov-fail-under=80','--basetemp','.scratch/pytest-runs/check-'+Date.now()],{stdio:'inherit',env:{...process.env,COVERAGE_FILE:'.scratch/coverage/gateway/.coverage'}});process.exit(r.status??1)\" && npm run agent:test && npm run mcp:test",
