@@ -21,6 +21,7 @@ import {
 } from "@/booking/history";
 import { codeOf } from "@/live/http";
 import type { Route } from "@/route";
+import { scripted } from "@/scripted/on";
 
 import { OpenWallet } from "./open";
 import {
@@ -224,12 +225,14 @@ export function Home({
             href="#/wallet/stop"
           />
         )}
-        <ChoiceRow
-          icon={ArrowLeftRight}
-          name="Switch to another person"
-          answer={`${other} uses this wallet too, with her own password.`}
-          href="#/wallet/switch"
-        />
+        {!scripted && (
+          <ChoiceRow
+            icon={ArrowLeftRight}
+            name="Switch to another person"
+            answer={`${other} uses this wallet too, with her own password.`}
+            href="#/wallet/switch"
+          />
+        )}
       </ChoiceList>
     </Page>
   );

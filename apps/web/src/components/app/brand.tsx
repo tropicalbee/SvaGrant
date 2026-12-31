@@ -4,9 +4,11 @@ import { Moon, Sun } from "lucide-react";
 import { LogoMark } from "@/components/logo-mark";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { scripted } from "@/scripted/on";
 
-export const notice =
-  "Demo with made-up identities. Not affiliated with UIDAI or any government body.";
+export const notice = scripted
+  ? "Scripted demo with made-up people. No real servers, no AI model. Not affiliated with UIDAI or any government body."
+  : "Demo with made-up identities. Not affiliated with UIDAI or any government body.";
 
 export function Brand({
   name = "SvaGrant",
