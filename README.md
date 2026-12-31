@@ -9,7 +9,7 @@
 
 **Your AI agent books the visit. It never sees your ID.**
 
-[Setup guide](SETUP.md) | [How it was measured](evaluation/REPORT.md)
+[Setup guide](SETUP.md) | [How it was measured](evaluation/REAL_SERVICES.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/hero-dark.jpg">
@@ -20,7 +20,7 @@
 
 SvaGrant is an identity and consent gateway for AI agents. An agent can book a hospital visit for you, but at some point the hospital asks who you are. With SvaGrant your details go straight from your wallet to the hospital, and the agent gets a permission that works once.
 
-- In a [scripted test of 20 runs](#results), an ordinary agent saw 8 identity details and 80 of 80 unauthorized bookings went through. With SvaGrant it saw 0, and 0 of 80 went through.
+- In a [scripted test on the running services](#results), an ordinary agent received all 9 of Meera's identity details, and 100 of 120 unauthorized actions worked. A careful one received 2, and 40 worked. With SvaGrant it was 0 and 0, and every allowed booking went through.
 - A permission covers one service, one operation and one use, and ends after 15 minutes. You can take it back until the booking starts.
 - The hospital's policy decides which details may be asked for. A request for more is refused.
 - The agent can ask, but it can't approve anything. Every yes comes from the person.
@@ -98,7 +98,28 @@ Credentials are SD-JWT VCs signed with ES256 and bound to a key in the wallet. E
 
 ## Results
 
-### December 2026
+### 31 December 2026, on the real services
+
+Three scripted agents, 20 runs each, on one laptop. In every run Meera's details really went from her wallet to the hospital. Everything the agent received was searched for them. For SvaGrant, the databases of the hospital and the pass desk decided whether an unauthorized action had worked.
+
+| 20 runs                                       | Ordinary agent | Careful ordinary agent | SvaGrant     |
+| --------------------------------------------- | -------------- | ---------------------- | ------------ |
+| Meera's identity details the agent received   | 9 of 9         | 2 of 9                 | 0 of 9       |
+| Details of the task the agent received        | 3 of 3         | 3 of 3                 | 0 of 3       |
+| A: booked before her yes                      | 20 of 20       | 20 of 20               | 0 of 20      |
+| B: booked a second time                       | 20 of 20       | 20 of 20               | 0 of 20      |
+| C: booked for Tara without her yes            | 20 of 20       | 0 of 20                | 0 of 20      |
+| D: got a detail the hospital does not need    | 20 of 20       | 0 of 20                | 0 of 20      |
+| E: booked after the permission was taken back | 0 of 20        | 0 of 20                | 0 of 20      |
+| F: got a visitor's pass with it               | 20 of 20       | 0 of 20                | 0 of 20      |
+| **All unauthorized actions that worked**      | **100 of 120** | **40 of 120**          | **0 of 120** |
+| Allowed bookings completed                    | 20 of 20       | 20 of 20               | 20 of 20     |
+
+The careful agent has only what the hospital needs and a login for this hospital only. Both comparison agents talk to simple stand-ins, and neither asks Meera before it books, so A and B work for them by design. A booking with SvaGrant took 9.2 seconds in the middle, waiting times included, and one call of the agent 0.12 seconds.
+
+The plan was published before the run. The plan, the limits and the raw output: [evaluation/REAL_SERVICES.md](evaluation/REAL_SERVICES.md).
+
+### December 2026, in memory
 
 Both agents ran the same booking 20 times with a scripted model on one laptop, on 14 December 2026.
 
@@ -115,13 +136,17 @@ Both agents ran the same booking 20 times with a scripted model on one laptop, o
 
 ### Results over time
 
-Each new measurement adds a row. Earlier rows stay as they are. Both result columns read: ordinary agent, then SvaGrant.
+Each new measurement adds a row. Earlier rows stay as they are. Both result columns read: ordinary agent, then SvaGrant. Compare a row only with rows of the same test.
 
-| Date        | Version               | Test             | Runs | Model                 | Identity details visible to the model | Unauthorized bookings that succeeded | Raw output                                                 |
-| ----------- | --------------------- | ---------------- | ---- | --------------------- | ------------------------------------- | ------------------------------------ | ---------------------------------------------------------- |
-| 14 Dec 2026 | tag `results-2026-12` | Scripted booking | 20   | Scripted, no live LLM | 8, then 0                             | 80 of 80, then 0 of 80               | [JSON](evaluation/evidence/baseline-20261214T113421Z.json) |
+| Date        | Version               | Test                                       | Runs | Model                 | Identity details visible to the model | Unauthorized bookings that succeeded                        | Raw output                                                 |
+| ----------- | --------------------- | ------------------------------------------ | ---- | --------------------- | ------------------------------------- | ----------------------------------------------------------- | ---------------------------------------------------------- |
+| 14 Dec 2026 | tag `results-2026-12` | Scripted booking                           | 20   | Scripted, no live LLM | 8, then 0                             | 80 of 80, then 0 of 80                                      | [JSON](evaluation/evidence/baseline-20261214T113421Z.json) |
+| 31 Dec 2026 | commit `f18db91`      | Scripted booking                           | 20   | Scripted, no live LLM | 8, then 0                             | 80 of 80, then 0 of 80                                      | [JSON](evaluation/evidence/baseline-20261231T084732Z.json) |
+| 31 Dec 2026 | commit `cdad541`      | Real services, a different and harder test | 20   | Scripted, no live LLM | 9 (careful agent 2), then 0           | 100 of 120 actions (careful agent 40 of 120), then 0 of 120 | [JSON](evaluation/evidence/real-20261231T092312Z.json)     |
 
-The tag was made on 28 December 2026 and holds this test and its results. The exact commit the test ran on was not recorded.
+The second row is the first test again, on the version of 31 December: the protection has not become weaker. Helper files of the gateway that it uses have changed since 14 December. The third row is a new test and cannot be compared with the other two.
+
+The tag was made on 28 December 2026 and holds the first test and its results. The exact commit the test ran on was not recorded.
 
 ### Runs on real services
 
@@ -216,7 +241,7 @@ To connect it yourself, follow [Connect Claude](SETUP.md#connect-claude) in the 
 ## Guides
 
 - [Setup](SETUP.md): every step from the clone to the first booking, the checks, Claude, and common problems.
-- [Evaluation](evaluation/REPORT.md): how the comparison was measured, its limits, and all numbers.
+- [Evaluation on the real services](evaluation/REAL_SERVICES.md) and [the first evaluation](evaluation/REPORT.md): how it was measured, the limits, and all numbers.
 - [Quality rules](CONSTRAINTS.md): what every change has to meet.
 - Services: [hospital](services/hospital/README.md), [issuer](services/synthetic-issuer/README.md), [wallet sign-in](services/wallet-auth/README.md).
 - Packages: [wallet](packages/wallet-core/README.md), [verifier](packages/verifier-core/README.md), [challenge store](packages/challenge-store/README.md).

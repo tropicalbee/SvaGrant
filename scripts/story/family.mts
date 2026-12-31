@@ -117,7 +117,7 @@ export interface Meera {
   booking: Booking;
 }
 
-async function provisionCredential(
+export async function provisionCredential(
   story: Story,
   person: Person,
 ): Promise<void> {
@@ -437,7 +437,7 @@ export async function meeraBooking(
   return { person, workflowId, operationRef, booking };
 }
 
-async function approveConsent(
+export async function approveConsent(
   story: Story,
   person: Person,
   requestId: string,
