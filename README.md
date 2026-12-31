@@ -148,6 +148,25 @@ The second row is the first test again, on the version of 31 December: the prote
 
 The tag was made on 28 December 2026 and holds the first test and its results. The exact commit the test ran on was not recorded.
 
+### Crash and restart
+
+On 31 December 2026 a test killed services, the agent or the database in the middle of a booking, once each, on one laptop with the scripted agent. In all eight cases Meera ended with exactly one booking. Her permission was used once, another try did not book again, the audit chain was intact, and no answer during the outage gave away a personal detail or an internal error text.
+
+| What was stopped, and when                                | Bookings | Result |
+| --------------------------------------------------------- | -------- | ------ |
+| Gateway, after the hospital had booked                    | 1        | passed |
+| Gateway, before the booking reached the hospital          | 1        | passed |
+| Hospital, as the booking arrived                          | 1        | passed |
+| Only the hospital's answer was lost                       | 1        | passed |
+| Database, while everyone waited for Meera's last yes      | 1        | passed |
+| Database, at the moment of her last yes                   | 1        | passed |
+| All five services, while everyone waited for her last yes | 1        | passed |
+| The agent, before it heard that the booking had worked    | 1        | passed |
+
+The first run failed in the two database cases: the hospital and the wallet sign-in ended when the database stopped and did not come back. That is fixed. In the second and third case the agent waited for a form that nobody would send, so the test ended it and a new agent finished the booking.
+
+Each case ran once, so a rare timing problem could be missed. A connection that goes silent without closing was not tested. Raw output: [first run](evaluation/evidence/crash-20261231T094711Z.json), [run with the fix](evaluation/evidence/crash-20261231T105500Z.json) on commit `9ed7809`.
+
 ### Runs on real services
 
 These are single runs on one laptop. They show that the parts work together, not how reliable they are.
