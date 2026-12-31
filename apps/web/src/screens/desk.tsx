@@ -197,7 +197,7 @@ function Home({
     setRefusing(false);
     setPinned(undefined);
     setTyped("");
-    load.reload();
+    void load.reload();
   };
 
   async function decide(ticket: string, approve: boolean) {
@@ -580,7 +580,7 @@ function AllVisits() {
       first.current = false;
       return;
     }
-    const timer = setTimeout(load.reload, 300);
+    const timer = setTimeout(() => void load.reload(), 300);
     return () => clearTimeout(timer);
   }, [status, q, pages]);
   useTitle("All visits");
