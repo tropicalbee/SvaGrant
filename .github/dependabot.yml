@@ -1,10 +1,12 @@
-# Version updates come once a month and majors are done by hand; security updates come at once whatever this file says.
+# Version updates come once a month, only for versions at least a week old, and majors are done by hand; security updates come at once whatever this file says.
 version: 2
 updates:
   - package-ecosystem: npm
     directories: ["/", "/apps/web"]
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
     groups:
       minor-and-patch:
         patterns: ["*"]
@@ -16,6 +18,8 @@ updates:
     directories: ["/python/gateway", "/python/agent", "/python/mcp"]
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
     groups:
       minor-and-patch:
         patterns: ["*"]
@@ -27,6 +31,8 @@ updates:
     directory: "/"
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
     groups:
       minor-and-patch:
         patterns: ["*"]
