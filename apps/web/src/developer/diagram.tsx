@@ -98,7 +98,8 @@ export function Diagram({
           Only the newest calls are kept. Older ones are gone.
         </p>
       )}
-      <p className="mb-2 flex flex-wrap gap-x-6 gap-y-1 text-muted-foreground">
+      {/* The list says both in words. */}
+      <p className="mb-2 hidden flex-wrap gap-x-6 gap-y-1 text-muted-foreground @[600px]:flex">
         {run.calls.some((call) => call.details) && (
           <span className="inline-flex items-center gap-2">
             <span className="w-7 border-t-[3px] border-foreground" />
@@ -146,18 +147,18 @@ export function Diagram({
                   }${statusText(call)}`}
                   onClick={() => onSelect(call.id)}
                   className={cn(
-                    "group block min-h-12 w-full cursor-pointer px-4 py-2 text-left hover:bg-muted focus-visible:-outline-offset-2 aria-[current=true]:bg-muted @[600px]:py-0",
+                    "group grid min-h-12 w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-1 p-4 text-left hover:bg-muted focus-visible:-outline-offset-2 aria-[current=true]:bg-muted @[600px]:py-0",
                     columns,
                   )}
                 >
-                  <span className="text-muted-foreground tabular-nums">
+                  <span className="order-2 text-muted-foreground tabular-nums @[600px]:order-none">
                     {time}
                   </span>
-                  <span className="block min-w-0 @[600px]:hidden">
-                    <span className="block font-mono break-all">
+                  <span className="order-1 min-w-0 @[600px]:hidden">
+                    <span className="block font-mono font-medium break-all">
                       {call.name}
                     </span>
-                    <span className="block text-muted-foreground">
+                    <span className="mt-1 block text-muted-foreground">
                       {route}
                       {call.details ? `, ${call.details} personal details` : ""}
                     </span>
@@ -165,7 +166,7 @@ export function Diagram({
                   <Arrow call={call} lanes={run.lanes} />
                   <span
                     className={cn(
-                      "block font-mono [overflow-wrap:anywhere] @[600px]:text-right",
+                      "order-3 col-span-2 font-mono [overflow-wrap:anywhere] @[600px]:order-none @[600px]:col-span-1 @[600px]:text-right",
                       call.refused && "font-medium text-destructive",
                     )}
                   >

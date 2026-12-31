@@ -50,7 +50,9 @@ function Section({
         />
         {title}
       </summary>
-      <div className="flex flex-col gap-2 px-5 pb-4">{children}</div>
+      <div className="flex flex-col gap-2 px-5 pb-4 max-[760px]:gap-3 max-[760px]:pb-6">
+        {children}
+      </div>
     </details>
   );
 }
@@ -107,7 +109,7 @@ export function Details({
           <X aria-hidden="true" className="size-4.5" />
         </button>
       </div>
-      <div className="border-b px-5 py-3 text-muted-foreground">
+      <div className="border-b px-5 py-3 text-muted-foreground max-[760px]:space-y-1 max-[760px]:py-4">
         <p>
           {run.names[call.from]} to {run.names[call.to]}
         </p>
