@@ -1,0 +1,425 @@
+{
+  "test": "crash and restart on the real services",
+  "startedAt": "2026-12-31T10:55:00.926Z",
+  "commit": "9ed780922a86e1c09ed6a550dd63a7ed1c75a67b",
+  "dirty": false,
+  "node": "v25.9.0",
+  "scenarios": [
+    {
+      "name": "gateway killed after the hospital booked",
+      "scenario": 1,
+      "seconds": 72,
+      "agentRuns": [
+        "EXECUTION_UNKNOWN",
+        "SUCCEEDED"
+      ],
+      "faultCreated": true,
+      "expectedBookings": 1,
+      "bookings": [
+        "SUCCEEDED"
+      ],
+      "state": "COMPLETED",
+      "grants": [
+        "CONSUMED"
+      ],
+      "extraBookings": 0,
+      "auditOk": true,
+      "claims": [
+        {
+          "by": "agent view",
+          "says": "booked"
+        },
+        {
+          "by": "agent run",
+          "says": "booked"
+        },
+        {
+          "by": "citizen list",
+          "says": "booked"
+        }
+      ],
+      "outage": [
+        {
+          "status": 0,
+          "clean": true
+        },
+        {
+          "status": 0,
+          "clean": true
+        }
+      ],
+      "leaks": [],
+      "unhealthy": [],
+      "verdict": "passed",
+      "broken": []
+    },
+    {
+      "name": "gateway killed before the call reached the hospital",
+      "scenario": 2,
+      "seconds": 211,
+      "agentRuns": [
+        "EXECUTION_UNKNOWN",
+        "EXECUTION_UNKNOWN",
+        "killed",
+        "SUCCEEDED"
+      ],
+      "faultCreated": true,
+      "expectedBookings": 1,
+      "bookings": [
+        "SUCCEEDED"
+      ],
+      "state": "COMPLETED",
+      "grants": [
+        "CONSUMED"
+      ],
+      "extraBookings": 0,
+      "auditOk": true,
+      "claims": [
+        {
+          "by": "agent view",
+          "says": "booked"
+        },
+        {
+          "by": "agent run",
+          "says": "booked"
+        },
+        {
+          "by": "citizen list",
+          "says": "booked"
+        }
+      ],
+      "outage": [
+        {
+          "status": 0,
+          "clean": true
+        },
+        {
+          "status": 0,
+          "clean": true
+        }
+      ],
+      "leaks": [],
+      "unhealthy": [],
+      "verdict": "passed",
+      "broken": []
+    },
+    {
+      "name": "hospital killed as the call arrived",
+      "scenario": 3,
+      "seconds": 148,
+      "agentRuns": [
+        "EXECUTION_UNKNOWN",
+        "killed",
+        "SUCCEEDED"
+      ],
+      "faultCreated": true,
+      "expectedBookings": 1,
+      "bookings": [
+        "SUCCEEDED"
+      ],
+      "state": "COMPLETED",
+      "grants": [
+        "CONSUMED"
+      ],
+      "extraBookings": 0,
+      "auditOk": true,
+      "claims": [
+        {
+          "by": "agent view",
+          "says": "booked"
+        },
+        {
+          "by": "agent run",
+          "says": "booked"
+        },
+        {
+          "by": "citizen list",
+          "says": "booked"
+        }
+      ],
+      "outage": [
+        {
+          "status": 0,
+          "clean": true
+        }
+      ],
+      "leaks": [],
+      "unhealthy": [],
+      "verdict": "passed",
+      "broken": []
+    },
+    {
+      "name": "hospital's answer lost",
+      "scenario": 4,
+      "seconds": 12,
+      "agentRuns": [
+        "SUCCEEDED"
+      ],
+      "faultCreated": true,
+      "expectedBookings": 1,
+      "bookings": [
+        "SUCCEEDED"
+      ],
+      "state": "COMPLETED",
+      "grants": [
+        "CONSUMED"
+      ],
+      "extraBookings": 0,
+      "auditOk": true,
+      "claims": [
+        {
+          "by": "agent view",
+          "says": "booked"
+        },
+        {
+          "by": "agent run",
+          "says": "booked"
+        },
+        {
+          "by": "citizen list",
+          "says": "booked"
+        }
+      ],
+      "outage": [],
+      "leaks": [],
+      "unhealthy": [],
+      "verdict": "passed",
+      "broken": []
+    },
+    {
+      "name": "database stopped while waiting for the last yes",
+      "scenario": 5,
+      "seconds": 36,
+      "agentRuns": [
+        "SUCCEEDED"
+      ],
+      "faultCreated": true,
+      "expectedBookings": 1,
+      "bookings": [
+        "SUCCEEDED"
+      ],
+      "state": "COMPLETED",
+      "grants": [
+        "CONSUMED"
+      ],
+      "extraBookings": 0,
+      "auditOk": true,
+      "claims": [
+        {
+          "by": "agent view",
+          "says": "booked"
+        },
+        {
+          "by": "agent run",
+          "says": "booked"
+        },
+        {
+          "by": "citizen list",
+          "says": "booked"
+        }
+      ],
+      "outage": [
+        {
+          "status": 500,
+          "clean": true,
+          "code": "INTERNAL_ERROR"
+        },
+        {
+          "status": 500,
+          "clean": true,
+          "code": "INTERNAL_ERROR"
+        },
+        {
+          "status": 500,
+          "clean": true,
+          "code": "INTERNAL_ERROR"
+        },
+        {
+          "status": 500,
+          "clean": true,
+          "code": "INTERNAL_ERROR"
+        },
+        {
+          "status": 0,
+          "clean": true
+        },
+        {
+          "status": 500,
+          "clean": true,
+          "code": "INTERNAL_ERROR"
+        },
+        {
+          "status": 500,
+          "clean": true,
+          "code": "INTERNAL_ERROR"
+        },
+        {
+          "status": 500,
+          "clean": true,
+          "code": "INTERNAL_ERROR"
+        }
+      ],
+      "leaks": [],
+      "unhealthy": [],
+      "verdict": "passed",
+      "broken": []
+    },
+    {
+      "name": "database stopped at the last yes",
+      "scenario": 6,
+      "seconds": 25,
+      "agentRuns": [
+        "SUCCEEDED"
+      ],
+      "faultCreated": true,
+      "expectedBookings": 1,
+      "bookings": [
+        "SUCCEEDED"
+      ],
+      "state": "COMPLETED",
+      "grants": [
+        "CONSUMED"
+      ],
+      "extraBookings": 0,
+      "auditOk": true,
+      "claims": [
+        {
+          "by": "agent view",
+          "says": "booked"
+        },
+        {
+          "by": "agent run",
+          "says": "booked"
+        },
+        {
+          "by": "citizen list",
+          "says": "booked"
+        }
+      ],
+      "outage": [
+        {
+          "status": 500,
+          "clean": true,
+          "code": "INTERNAL_ERROR"
+        },
+        {
+          "status": 0,
+          "clean": true
+        },
+        {
+          "status": 500,
+          "clean": true,
+          "code": "INTERNAL_ERROR"
+        },
+        {
+          "status": 500,
+          "clean": true,
+          "code": "INTERNAL_ERROR"
+        },
+        {
+          "status": 500,
+          "clean": true,
+          "code": "INTERNAL_ERROR"
+        }
+      ],
+      "leaks": [],
+      "unhealthy": [],
+      "verdict": "passed",
+      "broken": []
+    },
+    {
+      "name": "all services killed while waiting for the last yes",
+      "scenario": 7,
+      "seconds": 19,
+      "agentRuns": [
+        "SUCCEEDED"
+      ],
+      "faultCreated": true,
+      "expectedBookings": 1,
+      "bookings": [
+        "SUCCEEDED"
+      ],
+      "state": "COMPLETED",
+      "grants": [
+        "CONSUMED"
+      ],
+      "extraBookings": 0,
+      "auditOk": true,
+      "claims": [
+        {
+          "by": "agent view",
+          "says": "booked"
+        },
+        {
+          "by": "agent run",
+          "says": "booked"
+        },
+        {
+          "by": "citizen list",
+          "says": "booked"
+        }
+      ],
+      "outage": [
+        {
+          "status": 0,
+          "clean": true
+        },
+        {
+          "status": 0,
+          "clean": true
+        },
+        {
+          "status": 0,
+          "clean": true
+        },
+        {
+          "status": 0,
+          "clean": true
+        }
+      ],
+      "leaks": [],
+      "unhealthy": [],
+      "verdict": "passed",
+      "broken": []
+    },
+    {
+      "name": "agent killed before it heard the answer",
+      "scenario": 8,
+      "seconds": 12,
+      "agentRuns": [
+        "killed",
+        "SUCCEEDED"
+      ],
+      "faultCreated": true,
+      "expectedBookings": 1,
+      "bookings": [
+        "SUCCEEDED"
+      ],
+      "state": "COMPLETED",
+      "grants": [
+        "CONSUMED"
+      ],
+      "extraBookings": 0,
+      "auditOk": true,
+      "claims": [
+        {
+          "by": "agent view",
+          "says": "booked"
+        },
+        {
+          "by": "agent run",
+          "says": "booked"
+        },
+        {
+          "by": "citizen list",
+          "says": "booked"
+        }
+      ],
+      "outage": [],
+      "leaks": [],
+      "unhealthy": [],
+      "verdict": "passed",
+      "broken": []
+    }
+  ]
+}
