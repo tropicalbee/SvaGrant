@@ -379,6 +379,7 @@ export function Loaded<T>({
   what,
   rows,
   here,
+  wide,
   failure = ["We can’t load your visits", "Your visits have not changed."],
   children,
 }: {
@@ -390,6 +391,7 @@ export function Loaded<T>({
   rows?: number;
   /** This is the visits page itself. */
   here?: boolean;
+  wide?: boolean;
   children: (data: T) => React.ReactNode;
 }) {
   useTitle(title);
@@ -420,7 +422,7 @@ export function Loaded<T>({
       />
     );
   if (slow) return <Slow retry={here ? load.reload : undefined} />;
-  return <LoadingPage title={title} what={what} rows={rows} />;
+  return <LoadingPage title={title} what={what} rows={rows} wide={wide} />;
 }
 
 export function Slow({
@@ -445,7 +447,7 @@ export function Slow({
       }
       note={
         answered
-          ? "You can close this page. Your answer is saved, and you find the visit under Visits."
+          ? "You can close this page. Your answer is saved, and you find the visit under Home."
           : "You can close this page and come back later."
       }
       actions={{

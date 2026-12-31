@@ -6,12 +6,24 @@ import { App } from "@/App";
 import { notice } from "@/components/app/brand";
 import { parse } from "@/route";
 import { OpenWallet } from "@/screens/open";
+import Visits, { List } from "@/screens/visits";
 import { Home } from "@/screens/wallet";
 
-const mode = vi.hoisted(() => ({ scripted: true, hash: "" }));
+const mode = vi.hoisted(
+  (): { scripted: boolean; hash: string; who: "meera" | null } => ({
+    scripted: true,
+    hash: "",
+    who: "meera",
+  }),
+);
 
 vi.mock("@/api/browser", () => ({
-  session: { practicePassword: () => undefined, now: () => 0 },
+  session: {
+    practicePassword: () => undefined,
+    practice: () => ({}),
+    who: () => mode.who,
+    now: () => 0,
+  },
   booking: {},
 }));
 vi.mock("@/scripted/on", () => ({
@@ -106,4 +118,25 @@ test("the scripted wallet has no switch to another person", () => {
   expect(wallet()).not.toContain("Switch to another person");
   mode.scripted = false;
   expect(wallet()).toContain("Switch to another person");
+});
+
+test("the scripted home does not lead to what needs the servers", () => {
+  const home = () =>
+    renderToStaticMarkup(
+      <List data={{ visits: [], waiting: [], active: undefined }} />,
+    );
+  expect(home()).toContain('href="#/wallet"');
+  expect(home()).not.toContain("#/stopped");
+  mode.scripted = false;
+  expect(home()).toContain('href="#/stopped"');
+});
+
+test("the home asks a signed-out person to sign in, and nobody else", () => {
+  const home = () =>
+    renderToStaticMarkup(<Visits route={{ page: "visits" }} />);
+  expect(home()).not.toContain('name="password"');
+  mode.who = null;
+  expect(home()).toContain("Sign in to see your visits");
+  expect(home()).toContain('name="password"');
+  mode.who = "meera";
 });

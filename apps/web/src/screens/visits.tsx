@@ -1,6 +1,8 @@
-import { CalendarDays, CircleAlert, CircleX } from "lucide-react";
+import { useState } from "react";
+import { CalendarDays, CircleAlert, CircleX, IdCard } from "lucide-react";
 
 import { booking, session } from "@/api/browser";
+import { usePerson } from "@/api/person";
 import { AgentMark } from "@/components/agent-mark";
 import { Actions } from "@/components/app/actions";
 import { ChoiceList, ChoiceRow } from "@/components/app/choice-list";
@@ -15,8 +17,10 @@ import {
   when,
 } from "@/booking/words";
 import type { Route } from "@/route";
+import { scripted } from "@/scripted/on";
 
 import { GuestVisit } from "./guest";
+import { OpenWallet } from "./open";
 import { Failed, Loaded, Note } from "./parts";
 import { useAnswer, useLoad, useTitle } from "./use";
 import { bookVisit, OwnerVisit, sentNow, Working } from "./visit";
@@ -28,6 +32,16 @@ export default function Visits({
 }: {
   route: Extract<Route, { page: "visits" }>;
 }) {
+  const [, setOpened] = useState(0);
+  // Signed out, for example in the ID wallet: ask here, and stay here.
+  if (session.practice() && !session.who())
+    return (
+      <OpenWallet
+        title="Sign in to see your visits"
+        button="Sign in"
+        done={() => setOpened((n) => n + 1)}
+      />
+    );
   return route.id ? (
     <One key={route.id} id={route.id} part={route.part} />
   ) : (
@@ -56,14 +70,18 @@ function One({
   );
 }
 
+const hello = (name?: string) => (name ? `Hello, ${name}` : "Your visits");
+
 function Home() {
+  const person = usePerson();
   const load = useLoad(() => booking.home(), "home", 10_000);
   return (
     <Loaded
       load={load}
-      title="Your visits"
+      title={hello(person?.name)}
       what="Loading your visits."
       rows={3}
+      wide
       here
     >
       {(data) => <List data={data} />}
@@ -126,8 +144,8 @@ export function List({ data }: { data: HomeData }) {
   const busy = visits.some(
     (i) => i.owner && (i.screen === "booking" || i.screen === "working"),
   );
-  const title = "Your visits";
-  useTitle(title);
+  const title = hello(usePerson()?.name);
+  useTitle("Home");
 
   if (answer.failed) return <Failed answer={answer} />;
   // The agent makes the visit; this takes a few seconds.
@@ -148,8 +166,9 @@ export function List({ data }: { data: HomeData }) {
     onClick: () => void bookVisit(answer),
   };
 
-  // Practice copies only: the servers give a real account nothing here.
-  const stopped = session.practice() && (
+  // Practice copies only: the servers give a real account nothing here, and the
+  // scripted demo has no servers to refuse anything.
+  const stopped = session.practice() && !scripted && (
     <ChoiceRow
       icon={CircleX}
       name="See what gets stopped"
@@ -158,9 +177,28 @@ export function List({ data }: { data: HomeData }) {
     />
   );
 
+  const wallet = (
+    <ChoiceRow
+      icon={IdCard}
+      name="ID wallet"
+      answer="See who has your details."
+      href="#/wallet"
+    />
+  );
+
   if (!visits.length)
     return (
-      <Page title={title} lead="You have no visits yet.">
+      <Page
+        title={title}
+        lead="You have no visits yet."
+        wide
+        aside={
+          <ChoiceList>
+            {wallet}
+            {stopped}
+          </ChoiceList>
+        }
+      >
         <Panel>
           <PanelBody className="flex flex-col gap-4">
             <p>
@@ -170,7 +208,6 @@ export function List({ data }: { data: HomeData }) {
             <Actions yes={book} />
           </PanelBody>
         </Panel>
-        {stopped && <ChoiceList>{stopped}</ChoiceList>}
       </Page>
     );
 
@@ -196,8 +233,36 @@ export function List({ data }: { data: HomeData }) {
                   ? `Your next visit is ${slotLong(next)}.`
                   : "Nothing needs your answer right now."
       }
+      wide
+      aside={
+        <ChoiceList>
+          {agentVisit && (
+            <ChoiceRow
+              icon={AgentMark}
+              name="What can the AI agent do?"
+              answer={
+                sent?.owner && atService(sent.screen)
+                  ? sentNow(sent.screen)
+                  : active
+                    ? `It can book one visit, until ${when(active.expires_at, session.now())}.`
+                    : "Nothing. It has no permission from you."
+              }
+              href={`#/visits/${agentVisit}/agent`}
+            />
+          )}
+          {wallet}
+          {stopped}
+        </ChoiceList>
+      }
     >
-      {needs.length > 0 ? null : unsure.length > 0 ? (
+      {needs.length > 0 ? (
+        <Actions
+          yes={{
+            label: "Answer now",
+            href: `#/visits/${needs[0].workflow.workflow_id}`,
+          }}
+        />
+      ) : unsure.length > 0 ? (
         <div className="flex flex-col gap-3">
           <Actions
             yes={{
@@ -212,6 +277,7 @@ export function List({ data }: { data: HomeData }) {
       ) : (
         !busy && <Actions yes={book} />
       )}
+      <h2 className="mt-2 text-head font-medium">Your visits</h2>
       <ChoiceList>
         {sorted.map((item) => (
           <ChoiceRow
@@ -231,25 +297,6 @@ export function List({ data }: { data: HomeData }) {
           />
         ))}
       </ChoiceList>
-      {(agentVisit || stopped) && (
-        <ChoiceList>
-          {agentVisit && (
-            <ChoiceRow
-              icon={AgentMark}
-              name="What can the AI agent do?"
-              answer={
-                sent?.owner && atService(sent.screen)
-                  ? sentNow(sent.screen)
-                  : active
-                    ? `It can book one visit, until ${when(active.expires_at, session.now())}.`
-                    : "Nothing. It has no permission from you."
-              }
-              href={`#/visits/${agentVisit}/agent`}
-            />
-          )}
-          {stopped}
-        </ChoiceList>
-      )}
     </Page>
   );
 }

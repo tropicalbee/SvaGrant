@@ -12,9 +12,9 @@ export function LoadingRows({ count = 3 }: { count?: number }) {
       {Array.from({ length: count }, (_, i) => (
         <div
           key={i}
-          className="grid min-h-21 grid-cols-[26px_minmax(0,1fr)] items-center gap-4 p-4 min-[760px]:gap-5 min-[760px]:px-6"
+          className="grid min-h-21 grid-cols-[22px_minmax(0,1fr)] items-center gap-4 p-4 min-[760px]:min-h-16 min-[760px]:gap-5 min-[760px]:px-6 min-[760px]:py-3"
         >
-          <Bar className="size-6.5" />
+          <Bar className="size-5.5" />
           <span className="grid gap-2.5">
             <Bar className="h-4.5 w-[45%]" />
             <Bar className="w-3/4" />
@@ -48,14 +48,16 @@ export function LoadingPage({
   title,
   what,
   rows,
+  wide,
 }: {
   title: string;
   what: string;
   /** A list of this many rows; without it, a question with two answers. */
   rows?: number;
+  wide?: boolean;
 }) {
   return (
-    <Page title={title} lead={what} status>
+    <Page title={title} lead={what} status wide={wide}>
       {rows ? <LoadingRows count={rows} /> : <LoadingBox />}
     </Page>
   );
