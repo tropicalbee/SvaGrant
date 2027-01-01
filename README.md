@@ -178,9 +178,9 @@ On 31 December 2026 a test killed services, the agent or the database in the mid
 | All five services, while everyone waited for her last yes | 1        | passed |
 | The agent, before it heard that the booking had worked    | 1        | passed |
 
-The first run failed in the two database cases: the hospital and the wallet sign-in ended when the database stopped and did not come back. That is fixed. In the second and third case the agent waited for a form that nobody would send, so the test ended it and a new agent finished the booking.
+The first run failed in the two database cases: the hospital and the wallet sign-in ended when the database stopped and did not come back. That is fixed. In the second and third case the agent waited for a form that nobody would send, so the test ended it and a new agent finished the booking. Since 1 January 2027 the agent sends such a booking again by itself. Both cases ran once more that day, without the test stepping in, and ended with one booking each.
 
-Each case ran once, so a rare timing problem could be missed. A connection that goes silent without closing was not tested. Raw output: [first run](evaluation/evidence/crash-20261231T094711Z.json), [run with the fix](evaluation/evidence/crash-20261231T105500Z.json) on commit `9ed7809`.
+Each case ran once, so a rare timing problem could be missed. A connection that goes silent without closing was not tested. Raw output: [first run](evaluation/evidence/crash-20261231T094711Z.json), [run with the fix](evaluation/evidence/crash-20261231T105500Z.json) on commit `9ed7809`, [second and third case again](evaluation/evidence/crash-20270101T131846Z.json) on commit `83d4f7b` with the agent's fix not yet committed.
 
 ### Runs on real services
 
@@ -246,7 +246,7 @@ Every visitor gets a practice copy with two made-up people, and every step is a 
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | <img src="assets/screenshots/sharing.jpg" alt="Demo Hospital asks for Meera's name and date of birth. Her ID number, address, gender and home state stay with her."> | <img src="assets/screenshots/booked.jpg" alt="The booked visit, with a made-up address and phone number, and the line: The AI agent can't book again without asking you."> |
 
-These two pictures, the one at the top and the comparison under "The problem" were taken on the demo page on 1 January 2027. The two under "See it stop an agent" show the real services on 30 December 2026, before the colours changed. The pictures of Claude are from 28 and 31 December.
+The pictures of the app are from 1 January 2027. These two, the one at the top and the comparison under "The problem" were taken on the demo page, and the two under "See it stop an agent" with the real services. The pictures of Claude are from 28 and 31 December.
 
 ## Use it with Claude
 
