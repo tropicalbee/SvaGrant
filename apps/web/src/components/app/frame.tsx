@@ -1,7 +1,13 @@
 import { useEffect, useReducer, useRef } from "react";
 import { Menu, Moon, Sun, X } from "lucide-react";
 
-import { Brand, notice, ThemeToggle, useTheme } from "@/components/app/brand";
+import {
+  Brand,
+  Footer,
+  notice,
+  ThemeToggle,
+  useTheme,
+} from "@/components/app/brand";
 import { isOutside, menuReducer } from "@/components/menu";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -73,7 +79,6 @@ export function Frame({
   // The hospital desk has its own name and no phone menu.
   const desk = current === "desk";
   const links = desk ? [deskLink] : citizenLinks;
-  const footer = desk ? [deskLink, developer, about] : [...links, about];
   const home = desk ? "#/desk" : "#top";
   const name = desk ? "Demo Hospital" : "SvaGrant";
 
@@ -298,24 +303,7 @@ export function Frame({
         {children}
       </main>
       {/* The developer page is one screenful of its own. */}
-      <footer hidden={current === "developer"} className="border-t">
-        <div className="wrap flex flex-wrap justify-between gap-x-8 gap-y-4 py-8 text-frame">
-          <div>
-            <Brand name={name} href={home} />
-          </div>
-          <nav aria-label="Footer" className="flex flex-wrap gap-x-6">
-            {footer.map((l) => (
-              <a
-                key={l.href}
-                href={l.href}
-                className="flex min-h-11 items-center text-muted-foreground hover:text-foreground"
-              >
-                {l.label}
-              </a>
-            ))}
-          </nav>
-        </div>
-      </footer>
+      <Footer hidden={current === "developer"} />
     </div>
   );
 }

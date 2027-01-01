@@ -28,6 +28,30 @@ export function Brand({
   );
 }
 
+const footerLink =
+  "inline-flex min-h-11 items-center text-foreground underline underline-offset-4";
+
+export function Footer({ hidden }: { hidden?: boolean }) {
+  return (
+    <footer hidden={hidden} className="border-t">
+      <p className="wrap py-4 text-frame text-muted-foreground">
+        Made by{" "}
+        <a href="https://github.com/tropicalbee" className={footerLink}>
+          tropicalbee
+        </a>
+        . The source code is on{" "}
+        <a
+          href="https://github.com/tropicalbee/SvaGrant"
+          className={footerLink}
+        >
+          GitHub
+        </a>
+        .
+      </p>
+    </footer>
+  );
+}
+
 // The page's class is the one truth, so that every switch on screen agrees.
 const watch = (changed: () => void) => {
   const observer = new MutationObserver(changed);

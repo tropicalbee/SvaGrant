@@ -5,7 +5,7 @@ import { Brand, notice, ThemeToggle } from "@/components/app/brand";
 import { isOutside, menuReducer } from "@/components/menu";
 import { Button } from "@/components/ui/button";
 
-// The header and footer of the landing page.
+// The header of the landing page.
 const links = [
   { href: "#why", label: "Why" },
   { href: "#how", label: "How it works" },
@@ -17,14 +17,6 @@ const links = [
 const screens = [
   { href: "#/wallet", label: "ID wallet" },
   { href: "#/developer", label: "Developer view" },
-];
-
-const footerLinks = [
-  ...links,
-  { href: "#/visits", label: "Visits" },
-  screens[0],
-  { href: "#/desk", label: "Hospital desk" },
-  screens[1],
 ];
 
 const linkClass =
@@ -151,34 +143,5 @@ export function Header() {
         </nav>
       </header>
     </>
-  );
-}
-
-export function Footer() {
-  return (
-    <footer>
-      <div className="wrap flex flex-col gap-6 py-10 md:flex-row md:items-start md:justify-between">
-        <div>
-          <Brand />
-          <p className="text-frame text-muted-foreground">
-            An identity and consent gateway for AI agents.
-          </p>
-        </div>
-        <nav aria-label="Footer" className="flex flex-wrap gap-x-6 text-frame">
-          {footerLinks.map((l) => (
-            <a
-              key={l.href}
-              href={l.href}
-              className={`${linkClass} flex min-h-11 items-center`}
-            >
-              {l.label}
-            </a>
-          ))}
-        </nav>
-      </div>
-      <div className="border-t">
-        <p className="wrap py-4 text-frame text-muted-foreground">{notice}</p>
-      </div>
-    </footer>
   );
 }
