@@ -180,7 +180,7 @@ On 31 December 2026 a test killed services, the agent or the database in the mid
 
 The first run failed in the two database cases: the hospital and the wallet sign-in ended when the database stopped and did not come back. That is fixed. In the second and third case the agent waited for a form that nobody would send, so the test ended it and a new agent finished the booking. Since 1 January 2027 the agent sends such a booking again by itself. All eight cases ran again that day, without the test stepping in, and each ended with one booking.
 
-Each case ran only once or twice, so a rare timing problem could be missed. A connection that goes silent without closing was not tested. Raw output: [first run](evaluation/evidence/crash-20261231T094711Z.json), [run with the fix](evaluation/evidence/crash-20261231T105500Z.json) on commit `9ed7809`, [all eight again](evaluation/evidence/crash-20270101T133756Z.json) on 1 January 2027. That last file names commit `cd10de8`, but the agent was the one with the fix, which was not committed yet.
+Each case ran only once or twice, so a rare timing problem could be missed. A connection that goes silent without closing was not tested. Raw output: [first run](evaluation/evidence/crash-20261231T094711Z.json), [run with the fix](evaluation/evidence/crash-20261231T105500Z.json) on commit `9ed7809`, [all eight again](evaluation/evidence/crash-20270101T140829Z.json) on 1 January 2027 on commit `d92c415`.
 
 ### Runs on real services
 

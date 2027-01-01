@@ -1,14 +1,14 @@
 {
   "test": "crash and restart on the real services",
-  "startedAt": "2027-01-01T13:37:56.334Z",
-  "commit": "cd10de8e8c0568144180f263370bd1a5edae63ea",
+  "startedAt": "2027-01-01T14:08:29.879Z",
+  "commit": "d92c415131e9f174676d3a21801c04b892b90fb2",
   "dirty": false,
   "node": "v25.9.0",
   "scenarios": [
     {
       "name": "gateway killed after the hospital booked",
       "scenario": 1,
-      "seconds": 72,
+      "seconds": 73,
       "agentRuns": [
         "EXECUTION_UNKNOWN",
         "SUCCEEDED"
@@ -56,7 +56,7 @@
     {
       "name": "gateway killed before the call reached the hospital",
       "scenario": 2,
-      "seconds": 194,
+      "seconds": 195,
       "agentRuns": [
         "EXECUTION_UNKNOWN",
         "EXECUTION_UNKNOWN",
@@ -105,7 +105,7 @@
     {
       "name": "hospital killed as the call arrived",
       "scenario": 3,
-      "seconds": 133,
+      "seconds": 132,
       "agentRuns": [
         "EXECUTION_UNKNOWN",
         "SUCCEEDED"
@@ -149,7 +149,7 @@
     {
       "name": "hospital's answer lost",
       "scenario": 4,
-      "seconds": 13,
+      "seconds": 12,
       "agentRuns": [
         "SUCCEEDED"
       ],
@@ -265,7 +265,7 @@
     {
       "name": "database stopped at the last yes",
       "scenario": 6,
-      "seconds": 25,
+      "seconds": 26,
       "agentRuns": [
         "SUCCEEDED"
       ],
@@ -328,7 +328,7 @@
     {
       "name": "all services killed while waiting for the last yes",
       "scenario": 7,
-      "seconds": 19,
+      "seconds": 21,
       "agentRuns": [
         "SUCCEEDED"
       ],
@@ -383,7 +383,7 @@
     {
       "name": "agent killed before it heard the answer",
       "scenario": 8,
-      "seconds": 12,
+      "seconds": 15,
       "agentRuns": [
         "killed",
         "SUCCEEDED"
