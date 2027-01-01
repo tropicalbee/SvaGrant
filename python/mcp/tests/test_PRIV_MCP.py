@@ -26,6 +26,8 @@ from conftest import (
 from mcp import types
 from svagrant_agent.tools import Gateway
 
+from svagrant_mcp import server
+
 NAMES = {
     "discover_services",
     "get_service_requirements",
@@ -412,3 +414,16 @@ def test_PRIV_05_invalid_host_configuration_fails_before_serving(
     assert result.stdout == ""
     assert result.stderr == "MCP startup or transport failed\n"
     assert TOKEN not in result.stderr
+
+
+@pytest.mark.anyio
+async def test_AUTH_initialize_tells_client_what_states_mean(gateway: Gateway) -> None:
+    async with session(gateway) as client:
+        result = await client.initialize()
+    assert result.instructions == server.INSTRUCTIONS
+    assert "ACTIVE means that the owner gave the permission" in result.instructions
+    assert "READY_FOR_EXECUTION that the person concerned said yes" in (
+        result.instructions
+    )
+    # A pass shows ACTIVE before the invited person has answered.
+    assert "nothing about an invited second person" in result.instructions
