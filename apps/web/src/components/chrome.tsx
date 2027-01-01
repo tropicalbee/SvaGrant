@@ -1,11 +1,11 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import { Menu, X } from "lucide-react";
 
-import { Brand, notice, PageFooter, ThemeToggle } from "@/components/app/brand";
+import { Brand, notice, ThemeToggle } from "@/components/app/brand";
 import { isOutside, menuReducer } from "@/components/menu";
 import { Button } from "@/components/ui/button";
 
-// The header and footer of the landing page.
+// The header of the landing page.
 const links = [
   { href: "#why", label: "Why" },
   { href: "#how", label: "How it works" },
@@ -17,14 +17,6 @@ const links = [
 const screens = [
   { href: "#/wallet", label: "ID wallet" },
   { href: "#/developer", label: "Developer view" },
-];
-
-const footerLinks = [
-  ...links,
-  { href: "#/visits", label: "Visits" },
-  screens[0],
-  { href: "#/desk", label: "Hospital desk" },
-  screens[1],
 ];
 
 const linkClass =
@@ -152,8 +144,4 @@ export function Header() {
       </header>
     </>
   );
-}
-
-export function Footer() {
-  return <PageFooter links={footerLinks} />;
 }

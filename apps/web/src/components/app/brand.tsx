@@ -28,37 +28,26 @@ export function Brand({
   );
 }
 
-export function PageFooter({
-  links,
-  hidden,
-}: {
-  links: { href: string; label: string }[];
-  hidden?: boolean;
-}) {
+const footerLink =
+  "inline-flex min-h-11 items-center text-foreground underline underline-offset-4";
+
+export function Footer({ hidden }: { hidden?: boolean }) {
   return (
     <footer hidden={hidden} className="border-t">
-      <div className="wrap flex flex-wrap justify-between gap-x-8 gap-y-4 py-8 text-frame text-muted-foreground">
-        <nav aria-label="Footer" className="flex flex-wrap gap-x-6">
-          {links.map((l) => (
-            <a
-              key={l.href}
-              href={l.href}
-              className="flex min-h-11 items-center hover:text-foreground"
-            >
-              {l.label}
-            </a>
-          ))}
-        </nav>
-        <p className="flex min-h-11 items-center gap-1">
-          Made by
-          <a
-            href="https://github.com/tropicalbee"
-            className="flex min-h-11 items-center text-foreground underline underline-offset-4"
-          >
-            tropicalbee
-          </a>
-        </p>
-      </div>
+      <p className="wrap py-4 text-frame text-muted-foreground">
+        Made by{" "}
+        <a href="https://github.com/tropicalbee" className={footerLink}>
+          tropicalbee
+        </a>
+        . The source code is on{" "}
+        <a
+          href="https://github.com/tropicalbee/SvaGrant"
+          className={footerLink}
+        >
+          GitHub
+        </a>
+        .
+      </p>
     </footer>
   );
 }

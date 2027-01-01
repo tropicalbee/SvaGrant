@@ -3,7 +3,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test } from "vitest";
 
-import { Footer, Header } from "@/components/chrome";
+import { Footer } from "@/components/app/brand";
+import { Header } from "@/components/chrome";
 
 import { Frame } from "./frame";
 
@@ -65,15 +66,16 @@ test("the desk keeps its row, having no menu", () => {
   expect(html).not.toMatch(/max-\[759px\]:hidden/);
 });
 
-test("both footers name the maker and leave the logo to the header", () => {
+test("both footers are one line with the maker and the source code", () => {
   for (const html of [
     frame({ current: "visits" }),
     renderToStaticMarkup(<Footer />),
   ]) {
     const footer = /<footer[\s\S]*<\/footer>/.exec(html)![0];
     expect(footer).toMatch(
-      /Made by<a href="https:\/\/github\.com\/tropicalbee"[^>]*>tropicalbee</,
+      /Made by <a href="https:\/\/github\.com\/tropicalbee"[^>]*>tropicalbee</,
     );
+    expect(footer.match(/<a /g)).toHaveLength(2);
     expect(footer).not.toContain("<svg");
   }
 });

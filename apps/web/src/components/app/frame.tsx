@@ -3,8 +3,8 @@ import { Menu, Moon, Sun, X } from "lucide-react";
 
 import {
   Brand,
+  Footer,
   notice,
-  PageFooter,
   ThemeToggle,
   useTheme,
 } from "@/components/app/brand";
@@ -79,7 +79,6 @@ export function Frame({
   // The hospital desk has its own name and no phone menu.
   const desk = current === "desk";
   const links = desk ? [deskLink] : citizenLinks;
-  const footer = desk ? [deskLink, developer, about] : [...links, about];
   const home = desk ? "#/desk" : "#top";
   const name = desk ? "Demo Hospital" : "SvaGrant";
 
@@ -304,7 +303,7 @@ export function Frame({
         {children}
       </main>
       {/* The developer page is one screenful of its own. */}
-      <PageFooter links={footer} hidden={current === "developer"} />
+      <Footer hidden={current === "developer"} />
     </div>
   );
 }
