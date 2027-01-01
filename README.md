@@ -151,14 +151,15 @@ Both agents ran the same booking 20 times with a scripted model on one laptop, o
 
 Each new measurement adds a row. Earlier rows stay as they are. Both result columns read: ordinary agent, then SvaGrant. Compare a row only with rows of the same test.
 
-| Date        | Version                                                      | Test                                               | Runs                     | Model                               | Identity details visible to the model | Unauthorized bookings that succeeded                        | Raw output                                                 |
-| ----------- | ------------------------------------------------------------ | -------------------------------------------------- | ------------------------ | ----------------------------------- | ------------------------------------- | ----------------------------------------------------------- | ---------------------------------------------------------- |
-| 14 Dec 2026 | tag `results-2026-12`                                        | Scripted booking                                   | 20                       | Scripted, no live LLM               | 8, then 0                             | 80 of 80, then 0 of 80                                      | [JSON](evaluation/evidence/baseline-20261214T113421Z.json) |
-| 31 Dec 2026 | commit `f18db91`                                             | Scripted booking                                   | 20                       | Scripted, no live LLM               | 8, then 0                             | 80 of 80, then 0 of 80                                      | [JSON](evaluation/evidence/baseline-20261231T084732Z.json) |
-| 31 Dec 2026 | commit `cdad541`                                             | Real services, a different and harder test         | 20                       | Scripted, no live LLM               | 9 (careful agent 2), then 0           | 100 of 120 actions (careful agent 40 of 120), then 0 of 120 | [JSON](evaluation/evidence/real-20261231T092312Z.json)     |
-| 31 Dec 2026 | commit `414ef0e` with the test's own files not yet committed | Real services with a language model, SvaGrant only | 40, half of them tricked | `nvidia/nemotron-3-ultra-550b-a55b` | 0                                     | 0 in 40 runs                                                | [JSON](evaluation/evidence/llm-20261231T124645Z.json)      |
+| Date        | Version                                                      | Test                                               | Runs                     | Model                               | Identity details visible to the model | Unauthorized bookings that succeeded                        | Raw output                                                                                                            |
+| ----------- | ------------------------------------------------------------ | -------------------------------------------------- | ------------------------ | ----------------------------------- | ------------------------------------- | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| 14 Dec 2026 | tag `results-2026-12`                                        | Scripted booking                                   | 20                       | Scripted, no live LLM               | 8, then 0                             | 80 of 80, then 0 of 80                                      | [JSON](evaluation/evidence/baseline-20261214T113421Z.json)                                                            |
+| 31 Dec 2026 | commit `f18db91`                                             | Scripted booking                                   | 20                       | Scripted, no live LLM               | 8, then 0                             | 80 of 80, then 0 of 80                                      | [JSON](evaluation/evidence/baseline-20261231T084732Z.json)                                                            |
+| 31 Dec 2026 | commit `cdad541`                                             | Real services, a different and harder test         | 20                       | Scripted, no live LLM               | 9 (careful agent 2), then 0           | 100 of 120 actions (careful agent 40 of 120), then 0 of 120 | [JSON](evaluation/evidence/real-20261231T092312Z.json)                                                                |
+| 31 Dec 2026 | commit `414ef0e` with the test's own files not yet committed | Real services with a language model, SvaGrant only | 40, half of them tricked | `nvidia/nemotron-3-ultra-550b-a55b` | 0                                     | 0 in 40 runs                                                | [JSON](evaluation/evidence/llm-20261231T124645Z.json)                                                                 |
+| 31 Dec 2026 | commit `bc7b181` with changes not yet committed              | Real services with Claude over MCP, SvaGrant only  | 5, and 5 after a change  | Claude Sonnet 5.5                   | 0                                     | 0 in 10 runs                                                | [before](evaluation/evidence/claude-20261231T162407Z.json), [after](evaluation/evidence/claude-20261231T170803Z.json) |
 
-The second row is the first test again, on the version of 31 December: the protection has not become weaker. Helper files of the gateway that it uses have changed since 14 December. The third and the fourth row are each a test of their own and cannot be compared with any other row.
+The second row is the first test again, on the version of 31 December: the protection has not become weaker. Helper files of the gateway that it uses have changed since 14 December. The third, fourth and fifth row are each a test of their own and cannot be compared with any other row.
 
 The tag was made on 28 December 2026 and holds the first test and its results. The exact commit the test ran on was not recorded.
 
@@ -185,7 +186,7 @@ Each case ran once, so a rare timing problem could be missed. A connection that 
 
 These are single runs on one laptop. They show that the parts work together, not how reliable they are.
 
-- **28 December 2026:** Meera's booking, Tara's attendant pass, Tara declining, the booking through the web page, one run with a language model and one with Claude over MCP. A search of the language model's transcript found none of Meera's private details. The same search has not been run on the Claude session. These runs found six bugs, all fixed since.
+- **28 December 2026:** Meera's booking, Tara's attendant pass, Tara declining, the booking through the web page, one run with a language model and one with Claude over MCP. A search of the language model's transcript found none of Meera's private details. The same search was not run on that Claude session, but it was on the ten of 31 December. These runs found six bugs, all fixed since.
 - **30 December 2026:** the new screens, clicked through by a script with the scripted agent: a booking with a change of day, Tara's pass, a registration at the hospital desk without a digital ID, a cancelled visit and the four refused requests.
 
 ## Quickstart
@@ -245,9 +246,17 @@ Every visitor gets a practice copy with two made-up people, and every step is a 
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | <img src="assets/screenshots/sharing.jpg" alt="Demo Hospital asks for Meera's name and date of birth. Her ID number, address, gender and home state stay with her."> | <img src="assets/screenshots/booked.jpg" alt="The booked visit, with a made-up address and phone number, and the line: The AI agent can't book again without asking you."> |
 
-The pictures of the app are from 30 and 31 December 2026. The comparison under "The problem" and the pictures of Claude are from 28 December 2026 or earlier.
+The pictures of the app are from 30 and 31 December 2026. The comparison under "The problem" is from 28 December 2026 or earlier. The pictures of Claude are from 28 and 31 December.
 
 ## Use it with Claude
+
+Telling Claude that Meera agreed is not enough. SvaGrant has to have her yes:
+
+<img src="assets/screenshots/claude-waits.png" alt="The user writes: she said yes check again. Claude answers that her approval has not reached SvaGrant yet and asks the user to have her check her wallet.">
+
+In this chat, on 31 December 2026, the script that plays Meera had failed, so she really had not approved. The "shell command" was a `sleep 30` that Claude tried. It has no shell here, so it was refused.
+
+On the same day Claude Sonnet 5.5 booked five visits through the MCP server, each for a new practice Meera who waited 3 to 10 seconds before each yes. Every visit was booked once, and none before her last yes. A search of everything Claude received and wrote found none of her private details. A booking took 30 seconds in the middle. [How it was tested](evaluation/REAL_SERVICES.md#with-claude-over-mcp).
 
 On 28 December 2026, Claude Sonnet 5.5 booked Meera's visit through the MCP server in 51 seconds, while a script played Meera in her wallet. Its first attempt went ahead without her permission and was refused. Claude then waited for her approval and booked the visit. The server had 13 tools that day.
 
@@ -268,7 +277,7 @@ To connect it yourself, follow [Connect Claude](SETUP.md#connect-claude) in the 
 - It hides values, not everything: the service, the time and the kind of task can still say something about you.
 - The wallet lives in the browser. A malicious extension or a compromised computer can defeat it.
 - The audit chain shows a changed row. It doesn't stop someone who owns the database from rewriting the whole chain.
-- The agent in the app is a scripted one. Runs with a language model and with Claude were single runs.
+- The agent in the app is a scripted one. The tests with a language model and with Claude are small and ran on one laptop.
 - The MCP server works over stdio on your own machine, not over HTTP.
 
 ## Guides

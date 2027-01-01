@@ -148,7 +148,7 @@ From that folder in PowerShell:
 claude --restricted --strict-mcp-config --mcp-config mcp.json --tools '""' --allowedTools "mcp__svagrant__*"
 ```
 
-`--tools '""'` removes Claude's file and command tools, so it can only use SvaGrant. The file holds a token, so never commit it. `/mcp` shows whether the server is connected.
+`--tools '""'` removes Claude's file and command tools, so it can only use SvaGrant. The file holds a token, so never commit it. `/mcp` shows whether the server is connected. That takes a few seconds: a request sent before it finds no SvaGrant tools.
 
 Someone still has to approve as Meera. In the run described in the README, a script did that.
 
