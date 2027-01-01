@@ -1,0 +1,102 @@
+{
+  "test": "crash and restart on the real services",
+  "startedAt": "2027-01-01T13:18:46.330Z",
+  "commit": "83d4f7bcafe4bf0889b740ecc1ea0f45c89f1fc5",
+  "dirty": true,
+  "node": "v25.9.0",
+  "scenarios": [
+    {
+      "name": "gateway killed before the call reached the hospital",
+      "scenario": 2,
+      "seconds": 195,
+      "agentRuns": [
+        "EXECUTION_UNKNOWN",
+        "EXECUTION_UNKNOWN",
+        "SUCCEEDED"
+      ],
+      "faultCreated": true,
+      "expectedBookings": 1,
+      "bookings": [
+        "SUCCEEDED"
+      ],
+      "state": "COMPLETED",
+      "grants": [
+        "CONSUMED"
+      ],
+      "extraBookings": 0,
+      "auditOk": true,
+      "claims": [
+        {
+          "by": "agent view",
+          "says": "booked"
+        },
+        {
+          "by": "agent run",
+          "says": "booked"
+        },
+        {
+          "by": "citizen list",
+          "says": "booked"
+        }
+      ],
+      "outage": [
+        {
+          "status": 0,
+          "clean": true
+        },
+        {
+          "status": 0,
+          "clean": true
+        }
+      ],
+      "leaks": [],
+      "unhealthy": [],
+      "verdict": "passed",
+      "broken": []
+    },
+    {
+      "name": "hospital killed as the call arrived",
+      "scenario": 3,
+      "seconds": 132,
+      "agentRuns": [
+        "EXECUTION_UNKNOWN",
+        "SUCCEEDED"
+      ],
+      "faultCreated": true,
+      "expectedBookings": 1,
+      "bookings": [
+        "SUCCEEDED"
+      ],
+      "state": "COMPLETED",
+      "grants": [
+        "CONSUMED"
+      ],
+      "extraBookings": 0,
+      "auditOk": true,
+      "claims": [
+        {
+          "by": "agent view",
+          "says": "booked"
+        },
+        {
+          "by": "agent run",
+          "says": "booked"
+        },
+        {
+          "by": "citizen list",
+          "says": "booked"
+        }
+      ],
+      "outage": [
+        {
+          "status": 0,
+          "clean": true
+        }
+      ],
+      "leaks": [],
+      "unhealthy": [],
+      "verdict": "passed",
+      "broken": []
+    }
+  ]
+}

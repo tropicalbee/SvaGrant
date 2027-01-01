@@ -243,7 +243,7 @@ class Agent:
             self.sleep(min(2, max(0, deadline - self.clock())))
 
     def _released(self, name: str, result: ToolResult) -> None:
-        """A failed booking that the gateway opened again waits for a new form."""
+        """A failed booking opened again is resent, or waits for a new form."""
         if (
             name not in {"execute_operation", "reconcile_operation"}
             or result.data.get("state") != "FAILED"
@@ -252,7 +252,16 @@ class Agent:
             return
         view = self.gateway.call("get_workflow", {"workflow_id": self.workflow_id})
         own = branch_state(view.data, self.job, JOBS[self.job].service_id)
-        if own == "READY_FOR_EXECUTION":
+        if own != "READY_FOR_EXECUTION":
+            return
+        if name == "reconcile_operation":
+            # It may never have arrived: send it again. A bad form is refused
+            # at once, and that answer waits for a new one.
+            self.state = own
+            self.messages.append(
+                {"role": "user", "content": json.dumps(view.model_value())}
+            )
+        else:
             self.awaiting_form = True
             self.state = "AWAITING_PRIVATE_INPUT"
 

@@ -9,7 +9,12 @@ from uuid import uuid4
 
 import httpx
 from conftest import EXECUTION, GRANT, WORKFLOW
-from svagrant_gateway.execution.client import Failure, Success, Unknown
+from svagrant_gateway.execution.client import (
+    Failure,
+    NotRecorded,
+    Success,
+    Unknown,
+)
 from svagrant_gateway.execution.records import Intent
 from test_AGENT_pass import PASS, World, accepted
 from test_AGENT_pass import world as world
@@ -101,12 +106,38 @@ def test_AUTH_12_a_booking_settled_by_someone_else_ends_the_run(world) -> None:
     assert len(flow.data.service.calls) == 1
 
 
+def test_AUTH_12_a_booking_that_never_arrived_is_sent_again(world) -> None:
+    workflow = unanswered(world)
+    flow = world.flow
+    flow.data.service.status_result = NotRecorded(status="NOT_RECORDED")
+    flow.data.service.result = done()
+
+    def time_passes() -> None:
+        # Past the 120 seconds that settle it, within the run's tries.
+        flow.data.advance(timedelta(seconds=5))
+
+    since = len(world.requests)
+    result, steps = world.run(BOOK, workflow, time_passes)
+    assert result == "SUCCEEDED"
+    assert steps == []
+    first, second = [key for _, _, key in flow.data.service.calls]
+    assert first != second
+    # One new execute, sent only after the last reconcile settled the first.
+    assert sent(world, "/operations/execute", since) == 1
+    # The model got the view the settling read, so it did not read it again.
+    last = [(r.method, r.url.path.split("/")[-1]) for r in world.requests[-3:]]
+    assert last == [
+        ("POST", "reconcile"),
+        ("GET", workflow["workflow_id"]),
+        ("POST", "execute"),
+    ]
+
+
 def test_AUTH_12_a_booking_settled_as_failed_waits_for_the_new_form(world) -> None:
     workflow = unanswered(world)
     flow = world.flow
-    flow.data.service.status_result = Failure(
-        status="FAILED", code="PRIVATE_REFERENCE_INVALID"
-    )
+    refused = Failure(status="FAILED", code="PRIVATE_REFERENCE_INVALID")
+    flow.data.service.status_result = flow.data.service.result = refused
     filled: list[int] = []
 
     def form(branch) -> str | None:
@@ -131,8 +162,9 @@ def test_AUTH_12_a_booking_settled_as_failed_waits_for_the_new_form(world) -> No
     result, steps = world.run(BOOK, workflow, meera)
     assert result == "SUCCEEDED"
     assert steps == ["form", "approval"]
-    # The second booking was sent only after the first was settled as failed.
-    assert len(flow.data.service.calls) == 2
+    # The unanswered one; one sent again once that was settled as failed, which
+    # the hospital refuses; and one after the new form.
+    assert len(flow.data.service.calls) == 3
 
 
 def test_AUTH_12_a_new_pass_run_settles_the_invited_persons_booking(world) -> None:
