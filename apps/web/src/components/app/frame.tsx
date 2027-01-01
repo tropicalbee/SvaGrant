@@ -18,7 +18,7 @@ const developer: Link = {
   screen: "developer",
 };
 const citizenLinks: Link[] = [
-  { href: "#/visits", label: "Visits", screen: "visits" },
+  { href: "#/visits", label: "Home", screen: "visits" },
   { href: "#/wallet", label: "ID wallet", screen: "wallet" },
   developer,
 ];
@@ -282,7 +282,10 @@ export function Frame({
             {onSignOut && (
               <button
                 type="button"
-                onClick={onSignOut}
+                onClick={() => {
+                  send("link");
+                  onSignOut();
+                }}
                 className={cn(menuRow, "w-full cursor-pointer text-left")}
               >
                 {signOutLabel}

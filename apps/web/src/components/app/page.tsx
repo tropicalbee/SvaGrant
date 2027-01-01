@@ -2,10 +2,10 @@ import { ChevronLeft } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
-// The one column, 640 px wide (docs/DESIGN.md). A short window starts it
+// The one column, 560 px wide on a laptop (docs/DESIGN.md). A short window starts it
 // closer to the header, so that the answers stay on screen.
 export const column =
-  "mx-auto flex w-full max-w-[688px] flex-col px-4 pt-6 pb-12 min-[760px]:px-6 min-[760px]:pt-10 min-[760px]:pb-18 min-[760px]:[@media(max-height:759px)]:pt-7";
+  "mx-auto flex w-full max-w-[688px] min-[760px]:max-w-[608px] flex-col px-4 pt-6 pb-12 min-[760px]:px-6 min-[760px]:pt-10 min-[760px]:pb-18 min-[760px]:[@media(max-height:759px)]:pt-7";
 
 export function Page({
   title,
@@ -13,6 +13,8 @@ export function Page({
   back,
   status,
   notice,
+  wide,
+  aside,
   children,
 }: {
   /** A line above the title. */
@@ -22,10 +24,14 @@ export function Page({
   back?: { href: string; label: string; onClick?: () => void };
   /** The lead says what is loading, and is read out. */
   status?: boolean;
+  /** As wide as the header. Only the person's home. */
+  wide?: boolean;
+  /** Beside the rest on a laptop, below it on a phone. */
+  aside?: React.ReactNode;
   children?: React.ReactNode;
 }) {
   return (
-    <div className={column}>
+    <div className={cn(column, wide && "min-[760px]:max-w-[1248px]")}>
       {back && (
         <a
           href={back.href}
@@ -37,7 +43,7 @@ export function Page({
         </a>
       )}
       {notice}
-      <h1 tabIndex={-1} className="text-title font-medium text-balance">
+      <h1 tabIndex={-1} className="text-title font-semibold text-balance">
         {title}
       </h1>
       {lead && (
@@ -48,7 +54,20 @@ export function Page({
           {lead}
         </p>
       )}
-      <div className="mt-6 flex flex-col gap-4">{children}</div>
+      <div
+        className={cn(
+          "mt-6 flex flex-col gap-4",
+          wide &&
+            "min-[1024px]:grid min-[1024px]:grid-cols-[minmax(0,1fr)_340px] min-[1024px]:items-start min-[1024px]:gap-8",
+        )}
+      >
+        {wide ? (
+          <div className="flex min-w-0 flex-col gap-4">{children}</div>
+        ) : (
+          children
+        )}
+        {aside}
+      </div>
     </div>
   );
 }
@@ -100,7 +119,7 @@ export function Facts({
       {items.map(({ label, value }) => (
         <div
           key={label}
-          className="flex min-h-13 items-center justify-between gap-4 border-t py-2 first:border-t-0"
+          className="flex min-h-13 items-center justify-between min-[760px]:min-h-11 gap-4 border-t py-2 first:border-t-0"
         >
           <dt className="shrink-0 text-muted-foreground">{label}</dt>
           <dd className="min-w-0 text-right font-medium">{value}</dd>

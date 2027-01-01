@@ -294,6 +294,22 @@ test("the desk says how many wait and shows no ticket to copy", () => {
   expect(out).not.toContain("4B7E");
 });
 
+describe("Meera's home", () => {
+  test("leads straight to the visit that needs an answer, and only then", () => {
+    const home = (screen: string) =>
+      html(
+        <List
+          data={{ visits: [data(screen)], waiting: [], active: undefined }}
+        />,
+      );
+    expect(home("permission")).toMatch(
+      /<a[^>]*href="#\/visits\/w"[^>]*>Answer now</,
+    );
+    expect(home("permission")).not.toContain("Book another visit");
+    expect(home("booked")).not.toContain("Answer now");
+  });
+});
+
 describe("see what gets stopped", () => {
   const steps = [
     { said: "May I book a visit for Meera?", by: "AI agent to SvaGrant" },

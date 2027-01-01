@@ -1,10 +1,11 @@
-import { lazy, Suspense, type ComponentType } from "react";
+import { lazy, Suspense, useEffect, type ComponentType } from "react";
 import { MotionConfig } from "motion/react";
 
 import { Frame, type Screen } from "@/components/app/frame";
 import meera from "@/assets/meera-face.webp";
 import { usePerson, useStaff } from "@/api/person";
 import { Actions } from "@/components/app/actions";
+import { LoadingPage } from "@/components/app/loading";
 import { column, Page, Panel, PanelBody } from "@/components/app/page";
 import { Footer, Header } from "@/components/chrome";
 import { Faq } from "@/components/faq";
@@ -20,7 +21,7 @@ import { useTitle } from "@/screens/use";
 function NotLoaded() {
   return (
     <div className={column}>
-      <h1 tabIndex={-1} className="text-title font-medium">
+      <h1 tabIndex={-1} className="text-title font-semibold">
         This screen did not load
       </h1>
       <p className="mt-2">
@@ -98,6 +99,12 @@ function NeedsServers() {
 }
 
 function Landing() {
+  // The next screens load behind this page, so that "Try it as Meera" does not
+  // wait. A failure shows when the screen itself is opened.
+  useEffect(() => {
+    void import("@/screens/start").catch(() => {});
+    void import("@/screens/visits").catch(() => {});
+  }, []);
   return (
     <div id="top" className="min-h-dvh bg-page">
       <Header />
@@ -154,9 +161,12 @@ export function App() {
                 : `${route.page}-${person?.name ?? ""}`
             }
             fallback={
-              <p role="status" className={column}>
-                Loading
-              </p>
+              <LoadingPage
+                title="One moment"
+                what="Loading this page."
+                rows={3}
+                wide={route.page === "visits" && !route.id}
+              />
             }
           >
             {unavailable ? (

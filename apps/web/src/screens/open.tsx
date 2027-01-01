@@ -13,11 +13,15 @@ import { CopyEnded, Password, passwordProblem, Question } from "./parts";
 export function OpenWallet({
   only,
   back,
+  title = "Open your ID wallet",
+  button = "Open my ID wallet",
   done,
 }: {
   /** The invited person signs in as herself. */
   only?: Persona;
   back?: () => void;
+  title?: string;
+  button?: string;
   done: () => void;
 }) {
   const [persona, setPersona] = useState<Persona>(only ?? "meera");
@@ -84,7 +88,7 @@ export function OpenWallet({
 
   return (
     <Question
-      title="Open your ID wallet"
+      title={title}
       lead={
         only
           ? "Sign in as yourself to get your pass."
@@ -119,7 +123,7 @@ export function OpenWallet({
       }
       no={back && { label: "Go back", onClick: back }}
       yes={{
-        label: "Open my ID wallet",
+        label: button,
         type: "submit",
       }}
       sending={busy ? "yes" : undefined}

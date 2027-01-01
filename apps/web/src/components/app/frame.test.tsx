@@ -22,7 +22,7 @@ describe("signed in", () => {
   const menu = menuOf(html);
 
   test("the menu starts with who it is and ends with sign out", () => {
-    const at = ["Signed in as", "Meera", "Visits", "Dark mode", "Sign out"].map(
+    const at = ["Signed in as", "Meera", "Home", "Dark mode", "Sign out"].map(
       (words) => menu.indexOf(words),
     );
     expect(at.every((place) => place >= 0)).toBe(true);
