@@ -1,5 +1,5 @@
 // The other views of a run and of the project.
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { CircleCheck, CircleX } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -11,15 +11,15 @@ import { changeRow, checkRows, TOOL_OF, TOOLS, type Run } from "./model";
 export function Heading({ title, lead }: { title: string; lead: string }) {
   return (
     <>
-      <h1 tabIndex={-1} className="text-title font-medium text-balance">
+      <h1 tabIndex={-1} className="text-title font-semibold text-balance">
         {title}
       </h1>
-      <p className="mt-1 text-head leading-normal">{lead}</p>
+      <p className="mt-2 text-head leading-normal min-[761px]:mt-1">{lead}</p>
     </>
   );
 }
 
-const view = "mt-5 max-w-3xl text-frame";
+const view = "mt-6 max-w-3xl text-frame min-[761px]:mt-5";
 const cell = "border-t py-3 pr-3 align-top [overflow-wrap:anywhere]";
 
 export function Receipt({ run }: { run: Run }) {
@@ -41,6 +41,19 @@ export function Receipt({ run }: { run: Run }) {
     </>
   );
 }
+
+/** A long name breaks after "_" and not inside a word. */
+const Name = ({ children }: { children: string }) =>
+  children.split("_").map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && (
+        <>
+          _<wbr />
+        </>
+      )}
+      {part}
+    </Fragment>
+  ));
 
 const short = (hash: string) => `${hash.slice(0, 8)}…${hash.slice(-6)}`;
 
@@ -129,7 +142,7 @@ export function Audit({ run }: { run: Run }) {
                   >
                     <td className={cell}>{row.chain_seq}</td>
                     <td className={cell}>
-                      {row.event_type}
+                      <Name>{row.event_type}</Name>
                       {bad.includes(row.chain_seq) && (
                         <strong className="block font-medium">Changed</strong>
                       )}
@@ -221,8 +234,15 @@ export function Tools() {
       <table className={cn(view, "w-full text-left")}>
         <thead>
           <tr>
-            {["Tool", "What it does", "Name in the calls"].map((name) => (
-              <th key={name} scope="col" className="py-2 pr-3 font-medium">
+            {["Tool", "What it does", "Name in the calls"].map((name, i) => (
+              <th
+                key={name}
+                scope="col"
+                className={cn(
+                  "py-2 pr-3 font-medium",
+                  i === 2 && "max-[760px]:hidden",
+                )}
+              >
                 {name}
               </th>
             ))}
@@ -238,10 +258,26 @@ export function Tools() {
                   "font-mono font-normal min-[761px]:whitespace-nowrap",
                 )}
               >
-                {tool}
+                <Name>{tool}</Name>
               </th>
-              <td className={cell}>{does}</td>
-              <td className={cn(cell, here(tool) && "font-mono")}>
+              <td className={cell}>
+                {does}
+                {here(tool) && (
+                  <span className="mt-1 block text-muted-foreground min-[761px]:hidden">
+                    In the calls:{" "}
+                    <span className="font-mono">
+                      <Name>{here(tool)!}</Name>
+                    </span>
+                  </span>
+                )}
+              </td>
+              <td
+                className={cn(
+                  cell,
+                  "max-[760px]:hidden",
+                  here(tool) && "font-mono",
+                )}
+              >
                 {here(tool) ?? "The same"}
               </td>
             </tr>

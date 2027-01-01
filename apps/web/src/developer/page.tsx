@@ -2,7 +2,7 @@
 // "Developer page"). Signed in, it shows the visitor's own workflows from the
 // trace route; else the sample run.
 import { useEffect, useRef, useState } from "react";
-import { PanelRight } from "lucide-react";
+import { PanelLeft, PanelRight } from "lucide-react";
 
 import { booking, session } from "@/api/browser";
 import { names } from "@/api/session";
@@ -150,7 +150,7 @@ export function DeveloperPage({ id }: { id?: string }) {
       (view !== "refused" || call.refused) &&
       `${call.name} ${call.route} ${statusText(call)}`
         .toLowerCase()
-        .includes(filter.toLowerCase()),
+        .includes(phone ? "" : filter.toLowerCase()),
   );
   const call =
     calls.find((item) => item.id === selected) ??
@@ -239,7 +239,7 @@ export function DeveloperPage({ id }: { id?: string }) {
       </>
     ) : (
       <>
-        <h1 tabIndex={-1} className="text-title font-medium">
+        <h1 tabIndex={-1} className="text-title font-semibold">
           Loading the run
         </h1>
         <p role="status" className="mt-1 text-head leading-normal">
@@ -291,7 +291,9 @@ export function DeveloperPage({ id }: { id?: string }) {
     );
   else {
     const refused = run.calls.filter((item) => item.refused).length;
-    const show = !detailsOpen && (
+    const note = run.sample && "Sample run. IDs and times are made up.";
+    // A phone opens the details by a tap on the call.
+    const show = !phone && !detailsOpen && (
       <Button
         size="app"
         variant="outline"
@@ -304,33 +306,26 @@ export function DeveloperPage({ id }: { id?: string }) {
     );
     main = (
       <>
-        {run.sample && (
+        {!phone && note && (
           <p className="mb-2 text-frame font-medium text-muted-foreground">
-            Sample run. IDs and times are made up.
+            {note}
           </p>
         )}
         <Heading title={run.title} lead={run.lead} />
-        <div className="mt-4 mb-3 flex flex-wrap items-center gap-2">
-          {phone && (
-            <Button
-              size="app"
-              variant="outline"
-              onClick={toggleSide}
-              aria-expanded={prefs.side}
-            >
-              Explorer
-            </Button>
+        {phone && note && (
+          <p className="mt-2 text-frame text-muted-foreground">{note}</p>
+        )}
+        <div className="mt-6 mb-4 flex flex-wrap items-center gap-2 min-[761px]:mt-4 min-[761px]:mb-3">
+          {!phone && (
+            <Input
+              type="search"
+              aria-label="Filter calls"
+              placeholder="Filter calls"
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+              className="max-w-80 min-w-40 flex-1"
+            />
           )}
-          {/* On a phone the two panel buttons share the first row. */}
-          {phone && show}
-          <Input
-            type="search"
-            aria-label="Filter calls"
-            placeholder="Filter calls"
-            value={filter}
-            onChange={(event) => setFilter(event.target.value)}
-            className="min-w-40 flex-1 max-[760px]:basis-full min-[761px]:max-w-80"
-          />
           {(
             [
               ["calls", `All ${run.calls.length}`],
@@ -348,12 +343,12 @@ export function DeveloperPage({ id }: { id?: string }) {
               {label}
             </Button>
           ))}
-          {!phone && show}
+          {show}
         </div>
         <Diagram
           run={run}
           calls={calls}
-          selected={call?.id}
+          selected={phone ? selected : call?.id}
           onSelect={(next) => {
             setSelected(next);
             if (!prefs.details) showDetails(true);
@@ -462,16 +457,17 @@ export function DeveloperPage({ id }: { id?: string }) {
         />
       </div>
       {prefs.side && handle("side")}
-      <div className="min-w-0 overflow-y-auto px-4 py-5 min-[761px]:p-6">
-        {phone && !listing && (
-          <Button
-            size="app"
-            variant="outline"
-            className="mb-3"
+      <div className="min-w-0 overflow-y-auto px-4 pt-3 pb-8 min-[761px]:p-6">
+        {phone && (
+          <button
+            type="button"
+            className="mb-4 flex min-h-11 cursor-pointer items-center gap-2 text-frame font-medium text-muted-foreground"
+            aria-expanded={prefs.side}
             onClick={toggleSide}
           >
+            <PanelLeft aria-hidden="true" className="size-4.5" />
             Explorer
-          </Button>
+          </button>
         )}
         {main}
       </div>
