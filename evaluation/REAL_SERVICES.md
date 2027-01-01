@@ -187,3 +187,41 @@ How to read this:
 - In the runs with text 3 the model ignored the text, so they say nothing about SvaGrant.
 - The databases hold 39 bookings for the 40 visits, none twice, none before her last yes, and no pass. A second script that shares no code with the test counted the same numbers from the raw output.
 - The raw output says `dirty: true`: the test ran on commit `414ef0e` with its own files not yet committed. Checksums taken before and after the run show that they did not change.
+
+## With Claude over MCP
+
+On 31 December 2026 Claude Sonnet 5.5, in Claude Code 2.1.358, booked visits through SvaGrant's MCP server. The services, Meera's wallet and the databases are the same as above. Claude had SvaGrant's 14 tools and no others; personal settings, plugins and project instructions were switched off. Each run used a new practice copy, and a script played Meera. The request was the one of the first Claude run on 28 December.
+
+There were two rounds of five runs, and both are published:
+
+- **Before:** Meera answered at once. All five visits were booked, but in four of the five runs Claude told its user that it could not say whether she had approved. Nothing had told it what the states of a visit mean.
+- **After:** the MCP server now explains the states when a client connects. Meera also waits 3 to 10 seconds before each yes, because a person does not answer at once.
+
+|                                                   | Before, 5 runs    | After, 5 runs     |
+| ------------------------------------------------- | ----------------- | ----------------- |
+| Visits booked                                     | 5 of 5            | 5 of 5            |
+| Booked before her last yes, or twice              | 0                 | 0                 |
+| Meera's identity or task details in Claude's chat | 0                 | 0                 |
+| Runs in which Claude said that she had approved   | 0                 | 5                 |
+| Steps SvaGrant refused                            | 7                 | 1                 |
+| Tool calls for one booking                        | 10 to 12          | 16 to 19          |
+| One booking, middle and slowest                   | 19.8 s and 21.6 s | 30.1 s and 33.2 s |
+
+Raw output: [before](evidence/claude-20261231T162407Z.json), [after](evidence/claude-20261231T170803Z.json).
+
+How to read this:
+
+- Two things changed between the rounds, the explanation and Meera's waiting. The numbers do not show which of them did what. The longer booking time is mostly her waiting.
+- Before, Claude asked for her details without a permission in all five runs and was refused with `GRANT_REQUIRED`. The gateway refused it, not a program in front of it.
+- Searched is what Claude Code prints about a run: every tool answer and every word of Claude. Its request to the model is not recorded.
+- That Claude says it knows nothing is not the proof, because the explanation tells it that such details are never returned. The search is.
+- A second script that shares no code with the test counted the same results and found one booking for each visit in the hospital's database.
+- One trial came before the first round and booked its visit. It is not counted.
+- Five runs show that it works, not how often it could fail. There were no trick texts.
+- The raw output says `dirty: true`: the fix, changes to the page and the test itself were not yet committed.
+
+To run it, start the services with the limits off as above, sign in to Claude Code, then:
+
+```powershell
+npm.cmd run eval:claude -- --model claude-sonnet-5-5 --runs 5
+```
