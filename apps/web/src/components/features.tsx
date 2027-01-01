@@ -2,6 +2,7 @@ import { Lock, LockOpen } from "lucide-react";
 
 import meeraFace from "@/assets/meera-face.webp";
 import { cn } from "@/lib/utils";
+import { scripted } from "@/scripted/on";
 
 // Each piece is an illustration: static, not focusable, described by its label.
 function Piece({
@@ -91,6 +92,12 @@ export function Features() {
         >
           Open Meera's ID wallet
         </a>
+        {scripted && (
+          <p className="mt-2 max-w-[60ch] text-body text-muted-foreground">
+            This demo leaves out family, switching person and the hospital desk.
+            The whole app has them.
+          </p>
+        )}
 
         {/* The 1px gap over bg-border draws the lines between cells. */}
         <div className="mt-6 grid gap-px overflow-hidden rounded-xl border bg-border md:grid-cols-2 lg:mt-8 lg:grid-cols-3">
