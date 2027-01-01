@@ -462,7 +462,10 @@ export function createServer({
       case "POST /citizen/workflows/:id/cancel":
         if (!open(visit!, at)) return conflict();
         visit!.cancelledAt = at;
-        if (visit!.grant !== "REVOKED") visit!.grant &&= "CANCELLED";
+        if (visit!.grant === "ACTIVE") {
+          visit!.grant = "REVOKED";
+          record(state, visit!, at, "GRANT_REVOKED");
+        } else if (visit!.grant !== "REVOKED") visit!.grant &&= "CANCELLED";
         record(state, visit!, at, "WORKFLOW_CANCELLED");
         return reply(200, workflowView(visit!, at));
       case "POST /citizen/workflows/:id/visit/cancel":

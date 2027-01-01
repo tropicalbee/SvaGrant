@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { shown } from "@/api/visible";
 import { codeOf, type LiveError } from "@/live/http";
+import { scripted } from "@/scripted/on";
 
 export function useTitle(title: string) {
   useEffect(() => {
@@ -22,6 +23,7 @@ export function useLoad<T>(load: () => Promise<T>, key: string, every = 5000) {
   const [slow, setSlow] = useState(false);
   const [round, setRound] = useState(0);
   const ask = useRef(load);
+  const waiting = useRef<(() => void)[]>([]);
   ask.current = load;
 
   useEffect(() => {
@@ -33,7 +35,8 @@ export function useLoad<T>(load: () => Promise<T>, key: string, every = 5000) {
       // A hidden page asks nothing.
       await shown();
       if (gone) return;
-      let wait = every;
+      // The scripted demo answers from the page itself: nothing to spare.
+      let wait = scripted ? 1000 : every;
       try {
         const data = await ask.current();
         if (gone) return;
@@ -51,6 +54,8 @@ export function useLoad<T>(load: () => Promise<T>, key: string, every = 5000) {
             error: code,
           }));
         if (code === "GUEST_ENDED" || code === "SIGNED_OUT") return;
+      } finally {
+        if (!gone) waiting.current.splice(0).forEach((done) => done());
       }
       timer = setTimeout(() => void next(), wait);
     };
@@ -67,7 +72,12 @@ export function useLoad<T>(load: () => Promise<T>, key: string, every = 5000) {
     data: current.data,
     error: "error" in current ? current.error : undefined,
     slow,
-    reload: () => setRound((n) => n + 1),
+    /** Done when the new data, or the failure, is there. */
+    reload: () =>
+      new Promise<void>((done) => {
+        waiting.current.push(done);
+        setRound((n) => n + 1);
+      }),
   };
 }
 

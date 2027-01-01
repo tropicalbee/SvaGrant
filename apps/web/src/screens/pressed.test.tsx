@@ -24,7 +24,9 @@ const page = vi.hoisted(() => ({
   reauth: undefined as unknown as () => Promise<void>,
   demonstrate: undefined as unknown as (...args: unknown[]) => unknown,
 }));
-const wired = vi.hoisted((): { gateway?: object } => ({}));
+const wired = vi.hoisted(
+  (): { gateway?: object; stopVisit?: (id?: string) => Promise<void> } => ({}),
+);
 // Who is signed in, and every sign-out.
 const signed = vi.hoisted(
   (): { who: string | null; outs: (string | null)[] } => ({
@@ -579,4 +581,48 @@ test("a no at the last question is not carried to a second link", async () => {
     html(<GuestVisit data={data(ref, "said-no")} reload={() => {}} />);
   expect(said("old")).toContain(checked);
   expect(said("new")).not.toContain(checked);
+});
+
+test("stopping from the form waits for the new state before it goes there", async () => {
+  // The old state would open the form again, which can no longer load.
+  const order: string[] = [];
+  wired.stopVisit = async () => void order.push("stopped");
+  location.hash = "#/visits/w/stop";
+  html(
+    <OwnerVisit
+      data={visit("form")}
+      part="stop"
+      reload={async () => {
+        await settled();
+        order.push(`new state, at ${location.hash}`);
+      }}
+    />,
+  );
+  page.question!.yes!.onClick!();
+  await settled();
+  await settled();
+  await settled();
+  expect(order).toEqual(["stopped", "new state, at #/visits/w/stop"]);
+  expect(location.hash).toBe("#/visits/w");
+});
+
+test("taking the permission back stops the whole visit, and the agent with it", async () => {
+  // Only withdrawn, the agent kept waiting, and no new visit could be started.
+  const stopped: string[] = [];
+  wired.stopVisit = async (id) => void stopped.push(id!);
+  html(
+    <OwnerVisit
+      data={
+        {
+          ...(visit("form") as object),
+          grant: { grant_id: "g", status: "ACTIVE" },
+        } as Parameters<typeof OwnerVisit>[0]["data"]
+      }
+      part="take-back"
+      reload={() => {}}
+    />,
+  );
+  page.question!.yes!.onClick!();
+  await settled();
+  expect(stopped).toEqual(["w"]);
 });

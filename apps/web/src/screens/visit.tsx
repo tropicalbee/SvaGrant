@@ -54,7 +54,11 @@ import { SoFar } from "./so-far";
 import { go, useAnswer, useNarrow, useTitle, type Answering } from "./use";
 
 type Owner = Extract<VisitData, { owner: true }>;
-type Props = { data: Owner; answer: Answering; reload: () => void };
+type Props = {
+  data: Owner;
+  answer: Answering;
+  reload: () => void | Promise<void>;
+};
 
 // Said once, in the tab that pressed yes.
 const bookedHere = new Set<string>();
@@ -109,7 +113,7 @@ export function OwnerVisit({
 }: {
   data: Owner;
   part?: Extract<Route, { page: "visits" }>["part"];
-  reload: () => void;
+  reload: () => void | Promise<void>;
 }) {
   const answer = useAnswer();
   const props = { data, answer, reload };
@@ -122,7 +126,7 @@ export function OwnerVisit({
       try {
         await booking.cancelVisit(id);
       } finally {
-        reload();
+        await reload();
       }
       go(`#/visits/${id}`);
     });
@@ -195,7 +199,7 @@ export function OwnerVisit({
                               await booking.gateway.chooseDesk(
                                 data.consent!.request_id,
                               );
-                              reload();
+                              await reload();
                             }),
                         },
                       ]
@@ -393,7 +397,7 @@ function Permission({ data, answer, reload }: Props) {
         onClick: () =>
           answer.run("no", async () => {
             await booking.stopVisit(id);
-            reload();
+            await reload();
           }),
       }}
       yes={{
@@ -401,7 +405,7 @@ function Permission({ data, answer, reload }: Props) {
         onClick: () =>
           answer.run("yes", async () => {
             await booking.allow(data.grant.grant_id, id, BOOK);
-            reload();
+            await reload();
           }),
       }}
       sending={answer.sending}
@@ -508,7 +512,7 @@ export function Form({
         setRound((n) => n + 1);
         return;
       }
-      reload();
+      await reload();
       if (change) go(`#/visits/${id}`);
     });
   };
@@ -669,7 +673,7 @@ function Confirm({ data, answer, reload }: Props) {
               onClick: () =>
                 answer.run("no", async () => {
                   await booking.stopVisit(id);
-                  reload();
+                  await reload();
                 }),
             }}
             yes={{
@@ -679,7 +683,7 @@ function Confirm({ data, answer, reload }: Props) {
                   bookedHere.add(id);
                   // A lost answer is settled by what the server says next.
                   await booking.gateway.approveOperation(data.op.operation_ref);
-                  reload();
+                  await reload();
                 }),
             }}
           />
@@ -928,7 +932,7 @@ function Ticket({ data }: { data: Owner }) {
   );
 }
 
-function Stop({ data, answer }: Props) {
+function Stop({ data, answer, reload }: Props) {
   const id = data.workflow.workflow_id;
   return (
     <Question
@@ -941,6 +945,8 @@ function Stop({ data, answer }: Props) {
         onClick: () =>
           answer.run("yes", async () => {
             await booking.stopVisit(id);
+            // First the new state: the old one would open the question again.
+            await reload();
             go(`#/visits/${id}`);
           }),
       }}
@@ -973,8 +979,9 @@ function TakeBack({ data, answer, reload }: Props) {
         label: "Yes, take it back",
         onClick: () =>
           answer.run("yes", async () => {
-            await booking.gateway.revokeGrant(data.grant.grant_id);
-            reload();
+            // Also ends the agent's run, which would block a new visit.
+            await booking.stopVisit(id);
+            await reload();
             // Ends on the screen that says nothing was booked.
             go(`#/visits/${id}`);
           }),
@@ -1004,7 +1011,7 @@ function StopLink({ data, answer, reload }: Props) {
             );
             if (found)
               await booking.gateway.stopInvitation(found.invitation_id);
-            reload();
+            await reload();
             go(`#/visits/${id}`);
           }),
       }}

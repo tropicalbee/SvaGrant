@@ -34,7 +34,7 @@ export function GuestVisit({
   reload,
 }: {
   data: Invited;
-  reload: () => void;
+  reload: () => void | Promise<void>;
 }) {
   const answer = useAnswer();
   const id = data.workflow.workflow_id;
@@ -48,7 +48,7 @@ export function GuestVisit({
     answer.run("no", async () => {
       if (screen === "confirm") declinedLast.add(op.operation_ref);
       await booking.gateway.declineOperation(op.operation_ref);
-      reload();
+      await reload();
     });
 
   if (screen === "share" && data.stopped)
@@ -75,7 +75,7 @@ export function GuestVisit({
             onClick: () =>
               answer.run("yes", async () => {
                 await booking.allow(grant.grant_id, id, PASS);
-                reload();
+                await reload();
               }),
           }}
           sending={answer.sending}
@@ -89,7 +89,7 @@ export function GuestVisit({
           onShared={reload}
           onRefused={async () => {
             await booking.refuse(data.consent!);
-            reload();
+            await reload();
           }}
         />
       ) : (
@@ -234,7 +234,7 @@ function Confirm({
   data: Invited;
   answer: ReturnType<typeof useAnswer>;
   no: () => void;
-  reload: () => void;
+  reload: () => void | Promise<void>;
 }) {
   const title = "Get this pass?";
   useTitle(title);
@@ -260,7 +260,7 @@ function Confirm({
               onClick: () =>
                 answer.run("yes", async () => {
                   await booking.gateway.approveOperation(data.op.operation_ref);
-                  reload();
+                  await reload();
                 }),
             }}
           />
