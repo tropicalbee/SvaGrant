@@ -120,6 +120,13 @@ test("the scripted wallet has no switch to another person", () => {
   expect(wallet()).toContain("Switch to another person");
 });
 
+test("the landing page says what the scripted demo leaves out", () => {
+  const left = "This demo leaves out family";
+  expect(html("")).toContain(left);
+  mode.scripted = false;
+  expect(html("")).not.toContain(left);
+});
+
 test("the scripted home does not lead to what needs the servers", () => {
   const home = () =>
     renderToStaticMarkup(
