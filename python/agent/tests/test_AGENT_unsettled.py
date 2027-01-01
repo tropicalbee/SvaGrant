@@ -133,6 +133,45 @@ def test_AUTH_12_a_booking_that_never_arrived_is_sent_again(world) -> None:
     ]
 
 
+def test_AUTH_12_a_refused_resend_waits_for_the_person(world) -> None:
+    """Her approval ran out before the booking was settled: ask once, not 30 times."""
+    workflow = unanswered(world)
+    flow = world.flow
+    flow.data.service.status_result = NotRecorded(status="NOT_RECORDED")
+    flow.data.service.result = done()
+    flow.data.advance(timedelta(minutes=16))
+    since = len(world.requests)
+    assert world.run(BOOK, workflow, lambda: None)[0] == "WAITING_FOR_HUMAN"
+    assert sent(world, "/operations/execute", since) == 1
+    # A new run finds the same old approval, and asks only once as well.
+    assert world.run(BOOK, workflow, lambda: None)[0] == "WAITING_FOR_HUMAN"
+    assert sent(world, "/operations/execute", since) == 2
+    # Only the first, unanswered one ever reached the hospital.
+    assert len(flow.data.service.calls) == 1
+
+
+def test_AUTH_12_a_resend_told_to_slow_down_is_tried_again(world) -> None:
+    workflow = unanswered(world)
+    flow = world.flow
+    flow.data.service.status_result = NotRecorded(status="NOT_RECORDED")
+    flow.data.service.result = done()
+    flow.data.advance(timedelta(minutes=3))
+    forward = world.bridge
+    limited: list[int] = []
+
+    def busy_once(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/operations/execute") and not limited:
+            limited.append(1)
+            error = {"code": "RATE_LIMITED", "message": "Too many requests"}
+            return httpx.Response(429, json={"error": error})
+        return forward(request)
+
+    world.bridge = busy_once
+    assert world.run(BOOK, workflow, lambda: None)[0] == "SUCCEEDED"
+    assert limited == [1]
+    assert len(flow.data.service.calls) == 2
+
+
 def test_AUTH_12_a_booking_settled_as_failed_waits_for_the_new_form(world) -> None:
     workflow = unanswered(world)
     flow = world.flow

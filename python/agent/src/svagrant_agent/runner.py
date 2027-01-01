@@ -122,6 +122,8 @@ class Agent:
         self.pending_grant: str | None = None
         # Set while a released operation waits for the citizen's private form.
         self.awaiting_form = False
+        # Set when the approval is from before this run or an earlier try.
+        self.old_approval = False
         self.workflow_id: str | None = None
         self.request_ids: set[str] = set()
         self.execution_ids: set[str] = set()
@@ -245,6 +247,18 @@ class Agent:
     def _released(self, name: str, result: ToolResult) -> None:
         """A failed booking opened again is resent, or waits for a new form."""
         if (
+            name == "execute_operation"
+            and self.old_approval
+            and self.state == "READY_FOR_EXECUTION"
+            and "error" in result.data
+            and result.status != 429
+        ):
+            # Refused, and the same call would be refused again: the approval
+            # ran out or was taken back. Only the person can change that.
+            self.awaiting_form = True
+            self.state = "AWAITING_PRIVATE_INPUT"
+            return
+        if (
             name not in {"execute_operation", "reconcile_operation"}
             or result.data.get("state") != "FAILED"
             or not self.workflow_id
@@ -258,6 +272,7 @@ class Agent:
             # It may never have arrived: send it again. A bad form is refused
             # at once, and that answer waits for a new one.
             self.state = own
+            self.old_approval = True
             self.messages.append(
                 {"role": "user", "content": json.dumps(view.model_value())}
             )
@@ -311,6 +326,7 @@ class Agent:
             )
             if result.status != 200:
                 return "FAILED_GATEWAY"
+            self.old_approval = self.state == "READY_FOR_EXECUTION"
         for turn in range(1, 31):
             if self.state in WAITING and not self.unreconciled:
                 result = self._human()
