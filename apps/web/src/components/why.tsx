@@ -55,15 +55,7 @@ const places: { place: string; without: Text; withIt: Text }[] = [
       " ",
       ["0125"],
     ],
-    withIt: [
-      ["Cardiology"],
-      " ",
-      ["heart check-up"],
-      " ",
-      ["Meera Raman"],
-      " ",
-      ["12 May 1964"],
-    ],
+    withIt: [["heart check-up"], " ", ["Meera Raman"], " ", ["12 May 1964"]],
   },
   {
     place: "What the AI agent may do",
@@ -74,7 +66,7 @@ const places: { place: string; without: Text; withIt: Text }[] = [
 
 function Entry({ side, text }: { side: string; text: Text }) {
   return (
-    <p className="text-body leading-8">
+    <p className="text-body leading-7">
       <span className="block text-frame leading-6 text-muted-foreground md:sr-only">
         {side}
       </span>
@@ -84,7 +76,7 @@ function Entry({ side, text }: { side: string; text: Text }) {
         ) : (
           <mark
             key={i}
-            className="rounded-sm bg-tag box-decoration-clone px-1.5 py-1 text-tag-foreground"
+            className="rounded-sm bg-tag px-1.5 py-0.5 whitespace-nowrap text-tag-foreground"
           >
             {part[0]}
           </mark>
@@ -95,7 +87,7 @@ function Entry({ side, text }: { side: string; text: Text }) {
 }
 
 const row =
-  "md:grid md:grid-cols-[150px_minmax(0,1.6fr)_minmax(0,1fr)] lg:grid-cols-[215px_minmax(0,1.6fr)_minmax(0,1fr)] md:items-stretch";
+  "md:grid md:grid-cols-[150px_minmax(0,1.6fr)_minmax(0,1fr)] lg:grid-cols-[224px_minmax(0,1.5fr)_minmax(0,1fr)] md:items-stretch";
 const withCell = "md:border-l md:bg-card md:px-6";
 
 export function Why() {
@@ -107,7 +99,7 @@ export function Why() {
         </h2>
         <p className="mt-4 max-w-[60ch] text-body text-muted-foreground">
           Meera asks an AI agent to book a heart check-up. This is what each
-          place can end up holding. The solid marks are her private details.
+          place can end up holding. The marked words are her private details.
         </p>
 
         <div className="mt-8 border-y md:overflow-hidden md:rounded-xl md:border">

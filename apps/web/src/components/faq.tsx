@@ -72,7 +72,7 @@ export function Faq() {
             alt="Meera and her daughter Tara talking over coffee, a phone lying on the table between them."
             width={1200}
             height={741}
-            loading="lazy"
+            fetchPriority="low"
             className="block h-auto w-full max-w-[440px]"
           />
         </div>

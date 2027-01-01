@@ -291,7 +291,7 @@ export function Shown({
           <CircleX aria-hidden="true" className="size-7" />
           <h1
             tabIndex={-1}
-            className="mt-3 text-title font-medium text-balance"
+            className="mt-3 text-title font-semibold text-balance"
           >
             {title}
           </h1>
