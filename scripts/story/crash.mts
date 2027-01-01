@@ -741,22 +741,13 @@ async function runScenario(world: World, scenario: number): Promise<Result> {
 
     // A run that ends is followed by a new one, as the page does.
     at("settle");
-    let readySince: number | undefined;
     for (;;) {
       if (Date.now() > deadline) throw new Error();
       const { state } = await view();
       if (agent.over) {
         if (lastResult && state === "COMPLETED") break;
         agent = newAgent(subject, workflowId);
-        readySince = undefined;
-      } else if (state === "READY_FOR_EXECUTION") {
-        // A run that saw a failed booking waits for a new form nobody sends.
-        readySince ??= Date.now();
-        if (Date.now() - readySince > 10000) {
-          agent.child.kill();
-          await agent.exited;
-        }
-      } else readySince = undefined;
+      }
       await sleep(2000);
     }
   } catch {
