@@ -2,10 +2,10 @@
 name = "svagrant-mcp"
 version = "0.0.0"
 requires-python = ">=3.13,<3.14"
-dependencies = ["mcp==2.3.0", "httpx==0.29.0", "pydantic==2.14.4", "cryptography==51.0.0"]
+dependencies = ["mcp==2.4.1", "httpx==0.29.0", "pydantic==2.14.4", "cryptography==51.0.1"]
 
 [dependency-groups]
-dev = ["pytest==9.2.0", "ruff==0.17.6", "pytest-cov==7.1.0"]
+dev = ["pytest==9.2.0", "ruff==0.17.8", "pytest-cov==7.1.0"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
