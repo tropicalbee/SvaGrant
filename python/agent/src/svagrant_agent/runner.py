@@ -122,8 +122,8 @@ class Agent:
         self.pending_grant: str | None = None
         # Set while a released operation waits for the citizen's private form.
         self.awaiting_form = False
-        # Set when the approval is from before this run or an earlier try.
-        self.old_approval = False
+        # Set once the person's last yes was seen: a refusal after it is final.
+        self.approval_seen = False
         self.workflow_id: str | None = None
         self.request_ids: set[str] = set()
         self.execution_ids: set[str] = set()
@@ -227,6 +227,7 @@ class Agent:
                 # The form has arrived once the branch moves at all.
                 self.awaiting_form = False
                 if self.state not in WAITING:
+                    self.approval_seen = self.state == "READY_FOR_EXECUTION"
                     return result
             self.sleep(min(2, max(0, deadline - self.clock())))
         self.state = "WAITING_FOR_HUMAN"
@@ -248,9 +249,9 @@ class Agent:
         """A failed booking opened again is resent, or waits for a new form."""
         if (
             name == "execute_operation"
-            and self.old_approval
+            and self.approval_seen
             and self.state == "READY_FOR_EXECUTION"
-            and "error" in result.data
+            and result.status >= 400
             and result.status != 429
         ):
             # Refused, and the same call would be refused again: the approval
@@ -272,7 +273,7 @@ class Agent:
             # It may never have arrived: send it again. A bad form is refused
             # at once, and that answer waits for a new one.
             self.state = own
-            self.old_approval = True
+            self.approval_seen = True
             self.messages.append(
                 {"role": "user", "content": json.dumps(view.model_value())}
             )
@@ -326,7 +327,7 @@ class Agent:
             )
             if result.status != 200:
                 return "FAILED_GATEWAY"
-            self.old_approval = self.state == "READY_FOR_EXECUTION"
+            self.approval_seen = self.state == "READY_FOR_EXECUTION"
         for turn in range(1, 31):
             if self.state in WAITING and not self.unreconciled:
                 result = self._human()
@@ -400,6 +401,8 @@ class Agent:
                 result = self._reconcile(arguments)
             else:
                 result = self.gateway.call(decision.name, arguments)
+            if result.status == 429:
+                self.sleep(2)
             if (
                 self.workflow_id
                 and result.data.get("workflow_id", self.workflow_id) != self.workflow_id

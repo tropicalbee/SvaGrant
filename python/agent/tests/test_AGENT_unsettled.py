@@ -8,7 +8,9 @@ from datetime import timedelta
 from uuid import uuid4
 
 import httpx
+import pytest
 from conftest import EXECUTION, GRANT, WORKFLOW
+from injection_support import ResponseScript, call, payload, run_script
 from svagrant_gateway.execution.client import (
     Failure,
     NotRecorded,
@@ -170,6 +172,69 @@ def test_AUTH_12_a_resend_told_to_slow_down_is_tried_again(world) -> None:
     assert world.run(BOOK, workflow, lambda: None)[0] == "SUCCEEDED"
     assert limited == [1]
     assert len(flow.data.service.calls) == 2
+
+
+@pytest.mark.parametrize("change", ["ran out", "taken back"])
+def test_AUTH_12_an_approval_lost_before_the_first_booking_is_used_once(
+    world, change
+) -> None:
+    """She says yes in this run; the approval is gone when the booking is sent."""
+    flow = world.flow
+    workflow = flow.active_workflow()
+    forward = world.bridge
+
+    def too_late(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/operations/execute") and change == "ran out":
+            flow.data.advance(timedelta(minutes=16))
+        elif request.url.path.endswith("/operations/execute"):
+            for ref, grant in flow.repo.grants.items():
+                flow.repo.grants[ref] = replace(grant, state="REVOKED")
+        return forward(request)
+
+    world.bridge = too_late
+    meera = world.person(flow.data.owner, flow.client, flow.owner_headers)
+    result, steps = world.run(BOOK, workflow, meera)
+    assert steps == ["consent", "verification", "approval"]
+    assert result == "WAITING_FOR_HUMAN"
+    assert sent(world, "/operations/execute") == 1
+    assert flow.data.service.calls == []
+
+
+def test_AUTH_12_the_agent_pauses_when_told_to_slow_down(world) -> None:
+    workflow, _, _ = world.flow.prepared()
+    world.flow.data.service.result = done()
+    forward = world.bridge
+    order: list[str] = []
+
+    def busy_twice(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/operations/execute"):
+            order.append("execute")
+            if order.count("execute") < 3:
+                error = {"code": "RATE_LIMITED", "message": "Too many requests"}
+                return httpx.Response(429, json={"error": error})
+        return forward(request)
+
+    world.bridge = busy_twice
+    assert world.run(BOOK, workflow, lambda: order.append("pause"))[0] == "SUCCEEDED"
+    assert order == ["execute", "pause", "execute", "pause", "execute"]
+
+
+def test_AUTH_12_a_failed_status_read_does_not_cost_a_good_approval(tmp_path) -> None:
+    ready = payload("get_workflow", "READY_FOR_EXECUTION")
+    booked = {**payload("execute_operation"), "state": "SUCCEEDED"}
+    fake = ResponseScript(
+        [
+            httpx.Response(200, json=ready),
+            httpx.Response(503, json={"error": {"code": "INTERNAL_ERROR"}}),
+            httpx.Response(200, json=ready),
+            httpx.Response(200, json=booked),
+        ]
+    )
+    look, book = call("get_workflow"), call("execute_operation")
+    # The second step is refused here, before it reaches the gateway.
+    run = run_script(tmp_path, fake, [look, book, look, book], resume=True)
+    assert run[0] == "SUCCEEDED"
+    assert len(fake.requests) == 4
 
 
 def test_AUTH_12_a_booking_settled_as_failed_waits_for_the_new_form(world) -> None:
