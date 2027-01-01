@@ -1,7 +1,7 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import { Menu, X } from "lucide-react";
 
-import { Brand, notice, ThemeToggle } from "@/components/app/brand";
+import { Brand, notice, PageFooter, ThemeToggle } from "@/components/app/brand";
 import { isOutside, menuReducer } from "@/components/menu";
 import { Button } from "@/components/ui/button";
 
@@ -155,30 +155,5 @@ export function Header() {
 }
 
 export function Footer() {
-  return (
-    <footer>
-      <div className="wrap flex flex-col gap-6 py-10 md:flex-row md:items-start md:justify-between">
-        <div>
-          <Brand />
-          <p className="text-frame text-muted-foreground">
-            An identity and consent gateway for AI agents.
-          </p>
-        </div>
-        <nav aria-label="Footer" className="flex flex-wrap gap-x-6 text-frame">
-          {footerLinks.map((l) => (
-            <a
-              key={l.href}
-              href={l.href}
-              className={`${linkClass} flex min-h-11 items-center`}
-            >
-              {l.label}
-            </a>
-          ))}
-        </nav>
-      </div>
-      <div className="border-t">
-        <p className="wrap py-4 text-frame text-muted-foreground">{notice}</p>
-      </div>
-    </footer>
-  );
+  return <PageFooter links={footerLinks} />;
 }

@@ -3,7 +3,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test } from "vitest";
 
-import { Header } from "@/components/chrome";
+import { Footer, Header } from "@/components/chrome";
 
 import { Frame } from "./frame";
 
@@ -63,6 +63,19 @@ test("the desk keeps its row, having no menu", () => {
   expect(menuOf(html)).toBe("");
   expect(html).not.toContain("Signed in as");
   expect(html).not.toMatch(/max-\[759px\]:hidden/);
+});
+
+test("both footers name the maker and leave the logo to the header", () => {
+  for (const html of [
+    frame({ current: "visits" }),
+    renderToStaticMarkup(<Footer />),
+  ]) {
+    const footer = /<footer[\s\S]*<\/footer>/.exec(html)![0];
+    expect(footer).toMatch(
+      /Made by<a href="https:\/\/github\.com\/tropicalbee"[^>]*>tropicalbee</,
+    );
+    expect(footer).not.toContain("<svg");
+  }
 });
 
 // The app's phone header must not reach the landing page's own header.

@@ -28,6 +28,41 @@ export function Brand({
   );
 }
 
+export function PageFooter({
+  links,
+  hidden,
+}: {
+  links: { href: string; label: string }[];
+  hidden?: boolean;
+}) {
+  return (
+    <footer hidden={hidden} className="border-t">
+      <div className="wrap flex flex-wrap justify-between gap-x-8 gap-y-4 py-8 text-frame text-muted-foreground">
+        <nav aria-label="Footer" className="flex flex-wrap gap-x-6">
+          {links.map((l) => (
+            <a
+              key={l.href}
+              href={l.href}
+              className="flex min-h-11 items-center hover:text-foreground"
+            >
+              {l.label}
+            </a>
+          ))}
+        </nav>
+        <p className="flex min-h-11 items-center gap-1">
+          Made by
+          <a
+            href="https://github.com/tropicalbee"
+            className="flex min-h-11 items-center text-foreground underline underline-offset-4"
+          >
+            tropicalbee
+          </a>
+        </p>
+      </div>
+    </footer>
+  );
+}
+
 // The page's class is the one truth, so that every switch on screen agrees.
 const watch = (changed: () => void) => {
   const observer = new MutationObserver(changed);
