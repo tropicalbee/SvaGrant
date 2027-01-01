@@ -9,7 +9,7 @@
 
 **Your AI agent books the visit. It never sees your ID.**
 
-[Setup guide](SETUP.md) | [How it was measured](evaluation/REAL_SERVICES.md)
+[Try the demo](https://svagrant.vercel.app) | [Setup guide](SETUP.md) | [How it was measured](evaluation/REAL_SERVICES.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/hero-dark.jpg">
@@ -233,11 +233,11 @@ To look at the landing page only, install the packages in `apps/web` and start t
 
 ## The app
 
-Every visitor gets a practice copy with two made-up people, and every step is a real request.
+Every visitor gets a practice copy with two made-up people, and every step is a real request. The [demo page](https://svagrant.vercel.app) needs no setup and shows the same screens for booking a visit and for the ID wallet. Its answers are scripted: there are no servers and no AI model behind it, and the front desk, the developer view and Tara's pass are left out.
 
 | Page           | What it is for                                                                                  |
 | -------------- | ----------------------------------------------------------------------------------------------- |
-| Visits         | Book a visit, answer the agent, bring a family member, change the day before booking, or cancel |
+| Home           | Book a visit, answer the agent, bring a family member, change the day before booking, or cancel |
 | ID wallet      | See who has your details, stop all sharing, take a permission back, look back over six months   |
 | Front desk     | The hospital's side: register someone who has no digital ID, find a visit, check a pass         |
 | Developer view | Every call as a diagram, the receipts, and an audit check that runs in your browser             |
@@ -246,7 +246,7 @@ Every visitor gets a practice copy with two made-up people, and every step is a 
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | <img src="assets/screenshots/sharing.jpg" alt="Demo Hospital asks for Meera's name and date of birth. Her ID number, address, gender and home state stay with her."> | <img src="assets/screenshots/booked.jpg" alt="The booked visit, with a made-up address and phone number, and the line: The AI agent can't book again without asking you."> |
 
-The pictures of the app are from 30 and 31 December 2026. The comparison under "The problem" is from 28 December 2026 or earlier. The pictures of Claude are from 28 and 31 December.
+These two pictures, the one at the top and the comparison under "The problem" were taken on the demo page on 1 January 2027. The two under "See it stop an agent" show the real services on 30 December 2026, before the colours changed. The pictures of Claude are from 28 and 31 December.
 
 ## Use it with Claude
 
